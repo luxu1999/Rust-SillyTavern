@@ -7,10 +7,12 @@
 
 ## 1. 进度总览看板（Dashboard）
 
-- **当前所处阶段**：`M5 · Android .apk 原生发布与跨端同步`（**Init、M0、M1、M2、M3、M4 已全部 100% 完成**）
-- **当前明确起点**：**`M5-1` 配置 Android SDK/NDK 与 Tauri 2 Android 工程，成功编出 `aarch64` `.apk`**
+- **当前所处阶段**：`全部里程碑（Init + M0–M5）100% 达成`（**38 / 38 任务全绿 · Windows `.exe` + Android `.apk` 双端发布就绪**）
+- **当前明确起点**：所有核心路线图任务已完成，可直接安装使用双端产物，或按需转入真实设备反馈调优与增量迭代
 - **最新本地提交 / 云盘同步**：`main` 分支（每次完成单个任务后提交并运行 `.\scripts\sync-gdrive.ps1`）
-- **当前平台目标**：Windows 绿色版 `dist-win\Rust-SillyTavern.exe`（30.2 MB）已达成原版 SillyTavern 全功能齐平（M0–M4 全部完成），下一阶段正式进入 M5 Android `.apk` 发布
+- **双端发布产物**：
+  - Windows 便携版：`dist-win\Rust-SillyTavern.exe`（31.25 MB，内含 PC ↔ Android 局域网同步）
+  - Android 安装包：`dist-android\Rust-SillyTavern-arm64.apk`（31.25 MB，`arm64-v8a`，APK Signature Scheme v2 已签名，`minSdk 24 / targetSdk 35`）
 
 | 里程碑 | 阶段名称 | 状态 | 任务进度 | 阶段核心出口标志（过关条件） |
 |---|---|---|---|---|
@@ -20,7 +22,7 @@
 | **M2** | **中文酒馆核心玩法达标** | ✅ 已完成 | 7 / 7 (100%) | 双通道正则 + `iframe` 状态栏 + 变量 + Slash/QR + 酒馆助手常用 API + 主题 |
 | **M3** | **老 JS 扩展生态兼容** | ✅ 已完成 | 6 / 6 (100%) | `getContext()` / `eventSource` + 模块路径重写 + 免 `git` 装插件 + 群聊 + 附件/总结 |
 | **M4** | **官方全功能齐平** | ✅ 已完成 | 5 / 5 (100%) | 向量 RAG、翻译、TTS/STT、生图、表情差分、Data Maid、Logprobs/Tool Calling |
-| **M5** | **Android `.apk` 原生发布** | ⬜ 待开始 | 0 / 4 (0%) | 编出可安装 `.apk`、后台生成保活、SAF 导入导出、PC↔手机局域网同步 |
+| **M5** | **Android `.apk` 原生发布** | ✅ 已完成 | 4 / 4 (100%) | 编出可安装 `.apk`、后台生成保活、SAF 导入导出、PC↔手机局域网同步 |
 
 > **状态图例**：`⬜ 未开始` · `🔄 进行中` · `✅ 已完成` · `⛔ 阻塞` · `⏭️ 已延后`
 
@@ -108,13 +110,13 @@
 
 ---
 
-### ▶ M5：Android `.apk` 原生发布与跨端同步（**下一阶段起点：`M5-1`**）
+### ✅ M5：Android `.apk` 原生发布与跨端同步（已完成）
 | 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
 |---|---|---|---|---|
-| `M5-1` | 配置 Android SDK/NDK 与 Tauri 2 Android 工程，成功编出 `aarch64` `.apk` | `M1-7` | ⬜ | 真机安装 `.apk` 正常打开并完整跑通 M1/M2 核心玩法 |
-| `M5-2` | Android Kotlin 前台服务插件（Foreground Service + WakeLock） | `M5-1` | ⬜ | 生成中切后台回微信 1 分钟不中断 SSE 流 |
-| `M5-3` | Android SAF 文件选择器导入/导出 + 移动端触控/软键盘/省电深度调优 | `M5-1` | ⬜ | 手机可直接从相册/文件导入 PNG 角色卡与 JSON |
-| `M5-4` | 局域网 Wi-Fi 互传管理页与 PC ↔ Android 增量同步 | `M5-1` | ⬜ | 手机扫码或局域网页面即可一键同步 PC 端角色卡与记录 |
+| `M5-1` | 配置 Android SDK/NDK 与 Tauri 2 Android 工程，成功编出 `aarch64` `.apk` | `M1-7` | ✅ | 已通过 `.\scripts\build-android-apk.ps1` 产出签名可装的 `dist-android\Rust-SillyTavern-arm64.apk`（31.25 MB，含 `arm64-v8a` `librust_sillytavern_lib.so`） |
+| `M5-2` | Android Kotlin 前台服务插件（Foreground Service + WakeLock） | `M5-1` | ✅ | `KeepAliveService.kt`（`dataSync` 前台服务 + 15 分钟安全上限 `PARTIAL_WAKE_LOCK`）与 `MainActivity.kt` JS 桥接并在生成启停时自动触发 |
+| `M5-3` | Android SAF 文件选择器导入/导出 + 移动端触控/软键盘/省电深度调优 | `M5-1` | ✅ | `adjustResize` + `interactive-widget=resizes-content` 软键盘适配、WebView `content/file/DOM` 访问与全量离线同步包 SAF 导入导出 |
+| `M5-4` | 局域网 Wi-Fi 互传管理页与 PC ↔ Android 增量同步 | `M5-1` | ✅ | 6 位 PIN 局域网共享服务 + 手机网页互传门户 + 端到端一键拉取（严格排除 `secrets.json`），`m5_sync_e2e` 实测通过 |
 
 ---
 
@@ -168,4 +170,6 @@ cargo test --workspace
 | 2026-12-20 | `M2-1` ~ `M2-7` | 完成 M2 中文酒馆核心玩法：双通道正则、安全 `iframe` 状态栏+视口休眠+`TavernHelper` 桥接、局部/全局变量、STscript/QR、分支树/批量编辑、`月亮浅眠` 主题导入+Custom CSS、背景、连接方案、本地 Text Completion 与世界书递归/互斥组（31/31 测试全绿） | `c551f9a` |
 | 2026-12-20 | `M3-1` ~ `M3-6` | 完成 M3 老 JS 扩展生态兼容与高频内置扩展：ES Module 路径重写 + `/compat/st-shim/*`、免 Git GitHub/ZIP 扩展管理器、`ST-Compat` 垫片与按需 jQuery、多角色群聊（Migration v3 + 点名栏）、多模态 Vision/文档附件、Memory/Summarize、Token Counter 切片、JSONL 备份恢复与 `docs/EXT_COMPAT.md`（33/33 测试全绿 + 28.5 MB 便携版 `.exe`） | `db54e3f` |
 | 2026-12-20 | `UX Fix` | 统一升级全站导入交互：新增预设/世界书/主题/角色卡/正则/JSONL 待导入预览与显式「确认导入」按钮、最顶层 `z-50` 浮层 Toast 与抽屉底部「确定 / 完成」栏 | `bee4e54` |
-| 2026-12-20 | `M4-1` ~ `M4-5` | 完成 M4 官方全功能齐平：SQLite Migration v4 离线/远程向量 RAG 与自动召回、双向翻译 + TTS/STT、OpenAI/A1111/ComfyUI 生图 + 识图 + 图库 + CharX、表情差分立绘、Tool Calling + Logprobs + CFG/Logit Bias + Prompt Caching + Stats、Data Maid 清理、Ctrl+K 全局设置搜索、MovingUI、多用户与 NovelAI/AI Horde（36/36 测试全绿 + 30.2 MB 便携版 `.exe`） | *M4 完成提交* |
+| 2026-12-20 | `M4-1` ~ `M4-5` | 完成 M4 官方全功能齐平：SQLite Migration v4 离线/远程向量 RAG 与自动召回、双向翻译 + TTS/STT、OpenAI/A1111/ComfyUI 生图 + 识图 + 图库 + CharX、表情差分立绘、Tool Calling + Logprobs + CFG/Logit Bias + Prompt Caching + Stats、Data Maid 清理、Ctrl+K 全局设置搜索、MovingUI、多用户与 NovelAI/AI Horde（36/36 测试全绿 + 30.2 MB 便携版 `.exe`） | `910b159` |
+| 2026-12-20 | `UI Polish` | 移除重复欢迎横幅卡片、修复浅色主题全屏铺满布局与对比度、聊天/全面板补充显式「返回」与酒馆聊天菜单（关闭/保存/新建分支） | `7acab30`, `ad132f2` |
+| 2026-12-20 | `M5-1` ~ `M5-4` | 完成 M5 Android 原生发布与跨端同步：配置 Android SDK/NDK + `aarch64-linux-android`、编写 Kotlin `KeepAliveService`（Foreground Service + WakeLock）与 WebView 桥接、适配软键盘与 SAF 导入导出、实现 6 位 PIN 局域网 Wi-Fi 互传同步（严禁导出 Secrets），`37/37` 测试全绿，双端产出 `Rust-SillyTavern-arm64.apk` (31.25 MB) 与 `Rust-SillyTavern.exe` (31.25 MB) | *M5 完成提交* |

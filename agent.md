@@ -221,9 +221,9 @@ D:\GAME\Rust-SillyTavern\
 - [x] `P0` `M0` 搭建 Tauri 2 外壳 + 进程内嵌 `axum` Loopback HTTP 服务（随机端口 + Session Token）
 - [x] `P0` `M0` 搭建 SQLite（WAL + FTS5）初始化与版本化 Migration 框架
 - [x] `P0` `M1` Windows `.exe`（NSIS 安装包 + 绿色便携版）打包与自动化校验
-- [ ] `P1` `M5` Android `.apk`（Tauri 2 + NDK `aarch64`）编译打包
-- [ ] `P1` `M5` Android 生成期 Foreground Service + WakeLock 保活插件
-- [ ] `P1` `M5` Android SAF 文件导入导出 + 局域网 Wi-Fi 互传管理页
+- [x] `P1` `M5` Android `.apk`（Tauri 2 + NDK `aarch64`）编译打包
+- [x] `P1` `M5` Android 生成期 Foreground Service + WakeLock 保活插件
+- [x] `P1` `M5` Android SAF 文件导入导出 + 局域网 Wi-Fi 互传管理页
 
 ### 5.2 数据资产与无损兼容层（`crates/assets` + `crates/storage`）
 - [x] `P0` `M1` 角色卡导入/导出：PNG `tEXt`/`iTXt`（CharaCard v1 / v2 / v3）与 JSON（`serde(flatten)` 无损）
@@ -330,7 +330,7 @@ D:\GAME\Rust-SillyTavern\
 - [x] `P0` `M1` Loopback 随机 Session Token 与严格 Origin 校验
 - [x] `P1` `M2` 角色卡 `iframe` 沙箱权限策略（默认隔离敏感 API，可按角色/全局信任授权）
 - [x] `P2` `M4` 多用户账户体系（独立数据目录、密码登录，兼容局域网共享部署模式）
-- [ ] `P2` `M5` 局域网 Web 管理与增量同步（PC ↔ Android 一键同步角色卡、世界书、预设与聊天记录）
+- [x] `P2` `M5` 局域网 Web 管理与增量同步（PC ↔ Android 一键同步角色卡、世界书、预设与聊天记录）
 
 ---
 
@@ -356,4 +356,4 @@ D:\GAME\Rust-SillyTavern\
   - `node` / `pnpm`：Node `v24.15.0` / pnpm `11.21.0`
   - `rust`：**项目独立安装于 `.toolchain/`**（`rustc 1.100.1` / `cargo 1.100.1` / `clippy` / `rustfmt`，默认目标 `x86_64-pc-windows-msvc`；执行 `. .\scripts\use-rust.ps1` 激活当前终端）
   - Windows 原生构建依赖：Visual Studio Community 2022（C++ x86/x64 工具链）、Windows SDK `10.0.26100.0`、Edge WebView2 Runtime `159.0.4402.55`
-  - Android SDK / NDK：M5 阶段安装配置
+  - Android SDK / NDK（M5 已配置并验证通过）：Android Studio JBR (OpenJDK `21.0.10`)、Android SDK (`D:\StudioS\SDK`, Platforms `android-35` / `android-36`)、NDK `27.2.12479018`、项目 `.toolchain/` 内 `aarch64-linux-android` Rust 目标；执行 `.\scripts\build-android-apk.ps1` 一键产出 `dist-android\Rust-SillyTavern-arm64.apk`

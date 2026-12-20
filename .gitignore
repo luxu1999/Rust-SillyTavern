@@ -12,6 +12,7 @@ node_modules/
 dist/
 **/dist/
 dist-win/
+dist-android/
 .vite/
 *.local
 .pnpm-store/
@@ -19,6 +20,7 @@ dist-win/
 # Tauri & Mobile builds
 src-tauri/gen/schemas/
 src-tauri/gen/android/app/build/
+src-tauri/gen/android/app/src/main/jniLibs/
 src-tauri/gen/android/.gradle/
 src-tauri/gen/android/local.properties
 *.apk

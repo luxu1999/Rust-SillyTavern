@@ -5,6 +5,7 @@ pub mod generate;
 pub mod m2_api;
 pub mod m3_api;
 pub mod m4_api;
+pub mod m5_sync;
 
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::routing::{get, patch, post, put};
@@ -246,6 +247,13 @@ pub fn api_router() -> Router<AppState> {
         .route("/data-maid/clean", post(m4_api::clean_data_maid))
         .route("/users", get(m4_api::list_users).post(m4_api::create_user))
         .route("/users/{id}", axum::routing::delete(m4_api::delete_user))
+        // M5-4: Cross-Device LAN Wi-Fi Sync & Migration Bundle
+        .route("/sync/bundle", get(m5_sync::export_sync_bundle_api))
+        .route("/sync/import", post(m5_sync::import_sync_bundle_api))
+        .route("/sync/lan/status", get(m5_sync::lan_sync_status))
+        .route("/sync/lan/start", post(m5_sync::start_lan_sync))
+        .route("/sync/lan/stop", post(m5_sync::stop_lan_sync))
+        .route("/sync/pull-remote", post(m5_sync::pull_from_remote_peer))
         // Prompt Inspector & LLM Streaming Gateway
         .route("/prompt/preview", post(generate::preview_prompt))
         .route("/llm/models", post(generate::list_models))

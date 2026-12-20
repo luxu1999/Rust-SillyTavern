@@ -19,6 +19,7 @@ const SETTINGS_INDEX: readonly SettingEntry[] = [
   { titleZh: 'Tokenizer 分词引擎设置', titleEn: 'Tokenizer Engine', keywords: 'tokenizer tiktoken cl100k o200k 分词', drawer: 'formatting' },
   { titleZh: '世界书导入与条目编辑 (World Info / Lorebook)', titleEn: 'World Info / Lorebook', keywords: 'world info lorebook 递归 互斥 世界书 条目', drawer: 'world-info' },
   { titleZh: '主题 JSON 导入 & Custom CSS', titleEn: 'Themes & Custom CSS', keywords: 'theme css smarttheme color 主题 配色 样式 月亮浅眠', drawer: 'user-settings' },
+  { titleZh: 'PC ↔ Android 局域网 Wi-Fi 互传同步 & 迁移包', titleEn: 'LAN Wi-Fi Cross-Device Sync', keywords: 'lan wifi sync android mobile transfer 同步 局域网 互传 手机', drawer: 'user-settings' },
   { titleZh: '聊天记录快照备份与恢复', titleEn: 'Chat Backups', keywords: 'backup restore jsonl 备份 恢复 快照', drawer: 'user-settings' },
   { titleZh: 'Data Maid 数据清理 & 数据库 VACUUM', titleEn: 'Data Maid Storage Cleaner', keywords: 'data maid clean orphan vacuum 清理 体检 数据库', drawer: 'user-settings' },
   { titleZh: 'MovingUI 布局对齐与气泡风格', titleEn: 'MovingUI & Bubble Style', keywords: 'movingui layout bubble flat document 布局 气泡 宽度', drawer: 'user-settings' },

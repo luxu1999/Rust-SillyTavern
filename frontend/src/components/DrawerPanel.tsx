@@ -14,6 +14,7 @@ import { ExtensionsHubPanel } from '@/features/extensions/ExtensionsHubPanel';
 import { BackgroundsPanel } from '@/features/backgrounds/BackgroundsPanel';
 import { ThemeSettingsSection } from '@/features/settings/ThemeSettingsSection';
 import { BackupsSection } from '@/features/settings/BackupsSection';
+import { LanSyncSection } from '@/features/settings/LanSyncSection';
 import { M4SettingsSections } from '@/features/settings/M4SettingsSections';
 
 interface DrawerPanelProps {
@@ -171,6 +172,7 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
         {drawerId === 'user-settings' && (
           <div className="space-y-4">
             <ThemeSettingsSection />
+            <LanSyncSection />
             <BackupsSection />
             <M4SettingsSections />
 

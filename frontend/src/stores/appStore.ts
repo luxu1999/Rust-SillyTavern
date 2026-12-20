@@ -101,6 +101,23 @@ const DEFAULT_AUTHOR_NOTE: AuthorNoteConfig = {
 
 let activeAbortController: AbortController | null = null;
 
+function notifyAndroidKeepAlive(active: boolean, label?: string) {
+  const bridge = (
+    window as unknown as {
+      __RST_ANDROID_KEEPALIVE__?: { start?: (msg: string) => void; stop?: () => void };
+    }
+  ).__RST_ANDROID_KEEPALIVE__;
+  try {
+    if (active) {
+      bridge?.start?.(label || 'Rust-SillyTavern 正在后台生成回复…');
+    } else {
+      bridge?.stop?.();
+    }
+  } catch {
+    // ignore non-Android platforms
+  }
+}
+
 export const useAppStore = create<AppDataState>((set, get) => ({
   initialized: false,
   characters: [],
@@ -397,6 +414,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
     if (imageAttachments.length > 0 || textAttachments.length > 0) {
       m3State.clearPendingAttachments();
     }
+    notifyAndroidKeepAlive(true, 'Rust-SillyTavern 正在后台生成回复…');
     void stEventSource.emit(ST_EVENT_TYPES.GENERATION_STARTED, mode);
 
     const m4State = useM4Store.getState();
@@ -466,6 +484,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
           set((s) => ({ streamingReasoning: s.streamingReasoning + delta }));
         },
         onDone: (payload) => {
+          notifyAndroidKeepAlive(false);
           if (payload.mode === 'impersonate') {
             set({
               isGenerating: false,
@@ -515,6 +534,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
           }
         },
         onError: (error) => {
+          notifyAndroidKeepAlive(false);
           set({
             isGenerating: false,
             streamingText: '',
@@ -540,6 +560,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
     }
     activeAbortController?.abort();
     activeAbortController = null;
+    notifyAndroidKeepAlive(false);
     set({ isGenerating: false, streamingMode: null });
   },
 
