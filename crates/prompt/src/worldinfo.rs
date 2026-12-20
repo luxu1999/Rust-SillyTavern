@@ -1,3 +1,6 @@
+use std::collections::{HashMap, HashSet};
+
+use rand::Rng as _;
 use serde::{Deserialize, Serialize};
 
 use rst_assets::{SelectiveLogic, Worldbook, WorldbookEntry, WorldbookPosition};
@@ -12,6 +15,10 @@ pub struct WorldInfoConfig {
     pub default_token_budget: usize,
     pub default_case_sensitive: bool,
     pub default_match_whole_words: bool,
+    pub recursive_scanning: bool,
+    pub max_recursion_steps: usize,
+    /// When `true`, skips random probability rolls (treats entries with `probability > 0` as passing) for deterministic tests.
+    pub deterministic_probability: bool,
     pub tokenizer: TokenizerKind,
     pub wi_format: String,
 }
@@ -23,6 +30,9 @@ impl Default for WorldInfoConfig {
             default_token_budget: 2048,
             default_case_sensitive: false,
             default_match_whole_words: true,
+            recursive_scanning: true,
+            max_recursion_steps: 3,
+            deterministic_probability: false,
             tokenizer: TokenizerKind::Cl100kBase,
             wi_format: "{0}".to_string(),
         }
@@ -63,55 +73,128 @@ pub struct WorldInfoEvaluation {
     pub total_tokens: usize,
 }
 
-/// Evaluates active SillyTavern worldbooks against recent chat messages (newest last).
+/// Evaluates active SillyTavern worldbooks against recent chat messages (newest last),
+/// supporting recursive scanning, probability checks, `delay` floor gating, and Inclusion Groups.
 pub fn evaluate_worldbooks(
     worldbooks: &[(&str, &Worldbook)],
     recent_messages: &[String],
     config: &WorldInfoConfig,
     macro_ctx: &mut MacroContext,
 ) -> WorldInfoEvaluation {
-    let mut candidates: Vec<(&str, &Worldbook, &WorldbookEntry)> = Vec::new();
-    for (wb_name, wb) in worldbooks {
+    let mut all_candidates: Vec<(usize, &str, &Worldbook, &WorldbookEntry)> = Vec::new();
+    for (wb_idx, (wb_name, wb)) in worldbooks.iter().enumerate() {
         for entry in wb.entries.values() {
             if !entry.disable && !entry.content.trim().is_empty() {
-                candidates.push((wb_name, wb, entry));
+                all_candidates.push((wb_idx, wb_name, wb, entry));
             }
         }
     }
 
     // Deterministic SillyTavern priority order: lower `order` first, tie-break by `uid`.
-    // Note: for budget insertion, SillyTavern orders higher-priority entries first; here
-    // we sort by `(order, uid)` so output ordering is deterministic and predictable.
-    candidates.sort_by_key(|(_, _, e)| (e.order, e.uid));
+    all_candidates.sort_by_key(|(wb_idx, _, _, e)| (e.order, e.uid, *wb_idx));
+
+    let msg_count = recent_messages.len() as u32;
+    let max_steps = if config.recursive_scanning {
+        config.max_recursion_steps.clamp(1, 8)
+    } else {
+        1
+    };
+
+    // Track triggered entries `(wb_idx, uid)` across recursion passes.
+    let mut triggered_ids: HashSet<(usize, i64)> = HashSet::new();
+    let mut matched_list: Vec<(usize, &str, &Worldbook, &WorldbookEntry, String)> = Vec::new();
+    let mut recursion_buffer = String::new();
+
+    for step in 0..max_steps {
+        let mut newly_added_text = String::new();
+        let mut any_new = false;
+
+        for &(wb_idx, wb_name, wb, entry) in &all_candidates {
+            if triggered_ids.contains(&(wb_idx, entry.uid)) {
+                continue;
+            }
+            if step > 0 && entry.exclude_recursion {
+                continue;
+            }
+            // Delay gating: entry is inactive until chat has at least `delay` messages.
+            if let Some(delay) = entry.delay
+                && delay > 0
+                && msg_count < delay
+            {
+                continue;
+            }
+
+            let scan_depth = entry
+                .scan_depth
+                .or(wb.scan_depth)
+                .map(|d| d as usize)
+                .unwrap_or(config.default_scan_depth);
+
+            let mut haystack = build_haystack(recent_messages, scan_depth);
+            if !recursion_buffer.is_empty() {
+                haystack.push('\n');
+                haystack.push_str(&recursion_buffer);
+            }
+
+            let case_sensitive = entry
+                .case_sensitive
+                .unwrap_or(config.default_case_sensitive);
+            let whole_words = entry
+                .match_whole_words
+                .unwrap_or(config.default_match_whole_words);
+
+            let trigger_reason = if entry.constant && step == 0 {
+                Some("constant".to_string())
+            } else {
+                match_entry_keys(entry, &haystack, case_sensitive, whole_words).map(|r| {
+                    if step > 0 {
+                        format!("recursion#{step}:{r}")
+                    } else {
+                        r
+                    }
+                })
+            };
+
+            let Some(reason) = trigger_reason else {
+                continue;
+            };
+
+            // Probability check
+            if entry.use_probability && entry.probability < 100 {
+                if entry.probability == 0 {
+                    continue;
+                }
+                if !config.deterministic_probability {
+                    let roll = rand::rng().random_range(1..=100);
+                    if roll > entry.probability {
+                        continue;
+                    }
+                }
+            }
+
+            triggered_ids.insert((wb_idx, entry.uid));
+            matched_list.push((wb_idx, wb_name, wb, entry, reason));
+            any_new = true;
+
+            if !entry.prevent_recursion {
+                newly_added_text.push('\n');
+                newly_added_text.push_str(&entry.content);
+            }
+        }
+
+        if !any_new || newly_added_text.is_empty() {
+            break;
+        }
+        recursion_buffer.push_str(&newly_added_text);
+    }
+
+    // Apply SillyTavern Inclusion Groups: at most one entry per non-empty `group`.
+    let resolved_list = resolve_inclusion_groups(matched_list, config.deterministic_probability);
 
     let mut eval = WorldInfoEvaluation::default();
     let mut used_budget_tokens = 0usize;
 
-    for (wb_name, wb, entry) in candidates {
-        let scan_depth = entry
-            .scan_depth
-            .or(wb.scan_depth)
-            .map(|d| d as usize)
-            .unwrap_or(config.default_scan_depth);
-
-        let haystack = build_haystack(recent_messages, scan_depth);
-        let case_sensitive = entry
-            .case_sensitive
-            .unwrap_or(config.default_case_sensitive);
-        let whole_words = entry
-            .match_whole_words
-            .unwrap_or(config.default_match_whole_words);
-
-        let trigger_reason = if entry.constant {
-            Some("constant".to_string())
-        } else {
-            match_entry_keys(entry, &haystack, case_sensitive, whole_words)
-        };
-
-        let Some(reason) = trigger_reason else {
-            continue;
-        };
-
+    for (_wb_idx, wb_name, wb, entry, reason) in resolved_list {
         let expanded = expand_macros(&entry.content, macro_ctx);
         let formatted = if config.wi_format.contains("{0}") {
             config.wi_format.replace("{0}", &expanded)
@@ -152,7 +235,7 @@ pub fn evaluate_worldbooks(
         }
 
         eval.triggered.push(TriggeredEntryTrace {
-            worldbook_name: (*wb_name).to_string(),
+            worldbook_name: wb_name.to_string(),
             uid: entry.uid,
             comment: entry.comment.clone(),
             reason,
@@ -164,6 +247,63 @@ pub fn evaluate_worldbooks(
     }
 
     eval
+}
+
+type MatchedEntry<'a> = (usize, &'a str, &'a Worldbook, &'a WorldbookEntry, String);
+
+fn resolve_inclusion_groups<'a>(
+    items: Vec<MatchedEntry<'a>>,
+    deterministic: bool,
+) -> Vec<MatchedEntry<'a>> {
+    let mut grouped: HashMap<String, Vec<usize>> = HashMap::new();
+    for (idx, item) in items.iter().enumerate() {
+        let g = item.3.group.trim();
+        if !g.is_empty() {
+            grouped.entry(g.to_string()).or_default().push(idx);
+        }
+    }
+
+    let mut rejected: HashSet<usize> = HashSet::new();
+    for indices in grouped.values() {
+        if indices.len() <= 1 {
+            continue;
+        }
+        let winner = if deterministic {
+            *indices
+                .iter()
+                .max_by_key(|&&i| (items[i].3.group_weight, std::cmp::Reverse(items[i].3.order)))
+                .unwrap_or(&indices[0])
+        } else {
+            let total_weight: u32 = indices
+                .iter()
+                .map(|&i| items[i].3.group_weight.max(1))
+                .sum();
+            let mut pick = rand::rng().random_range(0..total_weight.max(1));
+            let mut chosen = indices[0];
+            for &i in indices {
+                let w = items[i].3.group_weight.max(1);
+                if pick < w {
+                    chosen = i;
+                    break;
+                }
+                pick -= w;
+            }
+            chosen
+        };
+
+        for &i in indices {
+            if i != winner {
+                rejected.insert(i);
+            }
+        }
+    }
+
+    items
+        .into_iter()
+        .enumerate()
+        .filter(|(idx, _)| !rejected.contains(idx))
+        .map(|(_, item)| item)
+        .collect()
 }
 
 fn role_from_st_code(code: Option<u8>) -> PromptRole {
@@ -237,7 +377,6 @@ fn match_entry_keys(
 }
 
 fn key_matches(key: &str, haystack: &str, case_sensitive: bool, whole_words: bool) -> bool {
-    // Support SillyTavern JS-style regex keys: `/pattern/flags`
     if let Some((pattern, flags)) = parse_js_regex_literal(key) {
         let mut pat = String::new();
         if flags.contains('i') {
@@ -260,7 +399,6 @@ fn key_matches(key: &str, haystack: &str, case_sensitive: bool, whole_words: boo
         return false;
     }
 
-    // For CJK / non-ASCII keys, whole-word ASCII `\b` boundaries do not apply (matching SillyTavern).
     let is_ascii_word_key = key
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ' ');
@@ -360,5 +498,40 @@ mod tests {
         assert_eq!(eval.at_depth.len(), 1);
         assert_eq!(eval.at_depth[0].depth, 2);
         assert_eq!(eval.triggered.len(), 3);
+    }
+
+    #[test]
+    fn recursive_scanning_and_inclusion_groups_work() {
+        let json = r#"{
+            "name": "RecursionLore",
+            "entries": {
+                "0": { "uid": 0, "key": ["蒙德"], "content": "蒙德由西风骑士团守护。", "order": 10, "position": 0 },
+                "1": { "uid": 1, "key": ["西风骑士团"], "content": "琴是西风骑士团代理团长。", "order": 20, "position": 0 },
+                "2": { "uid": 2, "key": ["蒙德"], "content": "Weather Sunny", "group": "weather", "groupWeight": 20, "order": 30, "position": 0 },
+                "3": { "uid": 3, "key": ["蒙德"], "content": "Weather Rainy", "group": "weather", "groupWeight": 80, "order": 40, "position": 0 }
+            }
+        }"#;
+        let wb = Worldbook::from_json_str(json).expect("wb");
+        let msgs = vec!["我们到达了蒙德。".to_string()];
+        let mut macro_ctx = MacroContext::default();
+        let cfg = WorldInfoConfig {
+            deterministic_probability: true,
+            ..Default::default()
+        };
+        let eval = evaluate_worldbooks(&[("RecursionLore", &wb)], &msgs, &cfg, &mut macro_ctx);
+
+        assert!(
+            eval.before_char
+                .iter()
+                .any(|s| s.contains("琴是西风骑士团代理团长"))
+        );
+        // Only ONE weather group entry should survive
+        let weather_count = eval
+            .before_char
+            .iter()
+            .filter(|s| s.starts_with("Weather "))
+            .count();
+        assert_eq!(weather_count, 1);
+        assert!(eval.before_char.contains(&"Weather Rainy".to_string()));
     }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -22,12 +22,19 @@ import {
   Search,
   Home,
   Trash2,
+  GitBranch,
+  CheckSquare,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { api, type SearchHit } from '@/api/client';
+import { m2Api, type RegexScript } from '@/api/m2Client';
 import { MESSAGES } from '@/i18n/messages';
 import { useAppStore } from '@/stores/appStore';
+import { useM2Store } from '@/stores/m2Store';
 import { useUiStore } from '@/stores/uiStore';
 import { ChatMessageItem } from '@/features/chat/ChatMessageItem';
+import { executeStScript, SLASH_COMMANDS_CATALOG } from '@/features/stscript/engine';
 
 export function ChatStage() {
   const locale = useUiStore((s) => s.locale);
@@ -37,6 +44,8 @@ export function ChatStage() {
 
   const activeChat = useAppStore((s) => s.activeChat);
   const activeCharacter = useAppStore((s) => s.activeCharacter);
+  const personas = useAppStore((s) => s.personas);
+  const activePersonaId = useAppStore((s) => s.activePersonaId);
   const chats = useAppStore((s) => s.chats);
   const isGenerating = useAppStore((s) => s.isGenerating);
   const streamingText = useAppStore((s) => s.streamingText);
@@ -55,10 +64,20 @@ export function ChatStage() {
   const clearError = useAppStore((s) => s.clearError);
   const openPromptInspector = useAppStore((s) => s.openPromptInspector);
 
+  const globalRegex = useM2Store((s) => s.regexScripts);
+  const presetRegex = useM2Store((s) => s.presetRegexScripts);
+  const quickReplySets = useM2Store((s) => s.quickReplySets);
+  const allowIframeScripts = useM2Store((s) => s.allowIframeScripts);
+  const toast = useM2Store((s) => s.toast);
+  const setBranchModalOpen = useM2Store((s) => s.setBranchModalOpen);
+  const showToast = useM2Store((s) => s.showToast);
+
   const [draft, setDraft] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  const [bulkMode, setBulkMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const scrollParentRef = useRef<HTMLDivElement>(null);
   const jsonlInputRef = useRef<HTMLInputElement>(null);
 
@@ -66,7 +85,28 @@ export function ChatStage() {
   const zh = locale === 'zh-CN';
   const messages = activeChat?.messages ?? [];
 
-  // Populate draft when impersonate finishes
+  // Combine Display Regex scripts in ST priority: Global -> Preset -> Character Scoped
+  const displayRegexScripts = useMemo<RegexScript[]>(() => {
+    const cardExt = activeCharacter?.card.data.extensions as
+      | { regex_scripts?: RegexScript[] }
+      | undefined;
+    const cardList = Array.isArray(cardExt?.regex_scripts) ? cardExt.regex_scripts : [];
+    return [...globalRegex.map((r) => r.script), ...presetRegex, ...cardList];
+  }, [globalRegex, presetRegex, activeCharacter]);
+
+  const activeQrButtons = useMemo(
+    () => quickReplySets.filter((s) => s.enabled).flatMap((s) => s.items),
+    [quickReplySets],
+  );
+
+  // Slash command autocomplete suggestions when draft starts with `/`
+  const slashSuggestions = useMemo(() => {
+    const trimmed = draft.trimStart();
+    if (!trimmed.startsWith('/') || trimmed.includes(' ')) return [];
+    const q = trimmed.toLowerCase();
+    return SLASH_COMMANDS_CATALOG.filter((c) => c.name.startsWith(q)).slice(0, 6);
+  }, [draft]);
+
   useEffect(() => {
     if (impersonateDraft !== null) {
       setDraft(impersonateDraft);
@@ -74,25 +114,59 @@ export function ChatStage() {
     }
   }, [impersonateDraft, clearImpersonateDraft]);
 
+  useEffect(() => {
+    setBulkMode(false);
+    setSelectedIds([]);
+  }, [activeChat?.id]);
+
   const rowVirtualizer = useVirtualizer({
     count: messages.length,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => 140,
+    estimateSize: () => 150,
     overscan: 6,
   });
 
-  // Auto-scroll to bottom when new messages arrive or streaming progresses
   useEffect(() => {
     const el = scrollParentRef.current;
     if (!el || !activeChat) return;
     el.scrollTop = el.scrollHeight;
   }, [activeChat?.id, messages.length, streamingText, streamingReasoning]);
 
-  const handleSend = () => {
-    if (!draft.trim() || isGenerating) return;
-    const text = draft;
+  const handleSend = async () => {
+    const trimmed = draft.trim();
+    if (!trimmed || isGenerating) return;
     setDraft('');
-    void sendUserMessageAndGenerate(text);
+
+    // Execute STscript pipeline when input begins with `/`
+    if (trimmed.startsWith('/')) {
+      try {
+        const res = await executeStScript(trimmed);
+        if (res.toast) {
+          showToast(res.toast);
+        } else if (res.output) {
+          showToast(res.output);
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
+
+    await sendUserMessageAndGenerate(trimmed);
+  };
+
+  const handleRunQr = async (script: string) => {
+    if (!script.trim()) return;
+    if (script.trim().startsWith('/')) {
+      try {
+        const res = await executeStScript(script);
+        if (res.toast) showToast(res.toast);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err));
+      }
+    } else {
+      await sendUserMessageAndGenerate(script);
+    }
   };
 
   const handleImportJsonl = async (file: File | undefined) => {
@@ -127,6 +201,21 @@ export function ChatStage() {
     if (activeChat) await openChat(activeChat.id);
   };
 
+  const handleBranchHere = async (mesIndex: number) => {
+    if (!activeChat) return;
+    const branched = await m2Api.branchChat(activeChat.id, mesIndex);
+    await refreshChats();
+    await openChat(branched.id);
+    showToast(zh ? `已从 #${mesIndex} 创建分支「${branched.title}」` : `Branched: ${branched.title}`);
+  };
+
+  const handleBulkAction = async (action: 'hide' | 'unhide' | 'delete') => {
+    if (selectedIds.length === 0 || !activeChat) return;
+    await m2Api.bulkMessages(selectedIds, action);
+    setSelectedIds([]);
+    await openChat(activeChat.id);
+  };
+
   const runSearch = async () => {
     if (!searchQuery.trim()) {
       setSearchHits([]);
@@ -139,6 +228,12 @@ export function ChatStage() {
   const avatarUrl = activeCharacter?.avatar_file
     ? `/api/thumbnails/${encodeURIComponent(activeCharacter.avatar_file)}`
     : undefined;
+  const charName =
+    activeCharacter?.name || activeChat?.header.character_name || 'Assistant';
+  const userName =
+    personas.find((p) => p.id === activePersonaId)?.name ||
+    activeChat?.header.user_name ||
+    'User';
 
   return (
     <main
@@ -160,7 +255,7 @@ export function ChatStage() {
                   <Home className="h-3.5 w-3.5" />
                 </button>
                 <span className="truncate font-semibold text-[var(--SmartThemeBodyColor)]">
-                  {activeCharacter?.name || activeChat.header.character_name || activeChat.title}
+                  {charName}
                 </span>
                 <span className="hidden rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-[var(--rst-muted)] sm:inline">
                   {messages.length} {zh ? '楼' : 'msgs'}
@@ -173,7 +268,7 @@ export function ChatStage() {
                   {t.appName}
                 </span>
                 <span className="rounded bg-[var(--rst-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--rst-accent)]">
-                  M1 MVP
+                  M2
                 </span>
               </>
             )}
@@ -182,6 +277,30 @@ export function ChatStage() {
           <div className="flex flex-wrap items-center gap-1">
             {activeChat && (
               <>
+                <button
+                  type="button"
+                  title={zh ? '分支树' : 'Branches'}
+                  onClick={() => setBranchModalOpen(true)}
+                  className="rounded border border-[var(--SmartThemeBorderColor)] bg-white/5 p-1 hover:bg-white/10"
+                >
+                  <GitBranch className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  title={zh ? '批量编辑模式' : 'Bulk Edit'}
+                  onClick={() => {
+                    setBulkMode((v) => !v);
+                    setSelectedIds([]);
+                  }}
+                  className={[
+                    'rounded border p-1',
+                    bulkMode
+                      ? 'border-[var(--rst-accent)] bg-[var(--rst-accent-soft)] text-[var(--rst-accent)]'
+                      : 'border-[var(--SmartThemeBorderColor)] bg-white/5 hover:bg-white/10',
+                  ].join(' ')}
+                >
+                  <CheckSquare className="h-3.5 w-3.5" />
+                </button>
                 <button
                   type="button"
                   title={zh ? 'Prompt Inspector 审计' : 'Prompt Inspector'}
@@ -237,14 +356,13 @@ export function ChatStage() {
               }}
             />
 
-            {/* Health Pill */}
             <div className="ml-1 flex items-center">
               {health.kind === 'loading' && (
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--rst-muted)]" />
               )}
               {health.kind === 'ok' && (
                 <span
-                  title={`Rust-SillyTavern v${health.data.version} · ${health.data.storage.journal_mode.toUpperCase()} / FTS5`}
+                  title={`Rust-SillyTavern v${health.data.version} · ${health.data.storage.journal_mode.toUpperCase()} / FTS5 · Schema v${health.data.storage.schema_version}`}
                   className="inline-flex items-center text-[var(--rst-success)]"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
@@ -263,6 +381,48 @@ export function ChatStage() {
             </div>
           </div>
         </div>
+
+        {/* Bulk Edit Toolbar */}
+        {bulkMode && activeChat && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--rst-accent)]/40 bg-[var(--rst-accent-soft)] px-4 py-2 text-xs">
+            <span>
+              {zh ? `批量编辑：已选中 ${selectedIds.length} 楼` : `Bulk Edit: ${selectedIds.length} selected`}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSelectedIds(messages.map((m) => m.id))}
+                className="rounded border border-white/15 px-2 py-0.5 hover:bg-white/10"
+              >
+                {zh ? '全选' : 'All'}
+              </button>
+              <button
+                type="button"
+                disabled={selectedIds.length === 0}
+                onClick={() => void handleBulkAction('hide')}
+                className="inline-flex items-center gap-1 rounded border border-white/15 px-2 py-0.5 hover:bg-white/10 disabled:opacity-40"
+              >
+                <EyeOff className="h-3 w-3" /> {zh ? '隐藏' : 'Hide'}
+              </button>
+              <button
+                type="button"
+                disabled={selectedIds.length === 0}
+                onClick={() => void handleBulkAction('unhide')}
+                className="inline-flex items-center gap-1 rounded border border-white/15 px-2 py-0.5 hover:bg-white/10 disabled:opacity-40"
+              >
+                <Eye className="h-3 w-3" /> {zh ? '显示' : 'Unhide'}
+              </button>
+              <button
+                type="button"
+                disabled={selectedIds.length === 0}
+                onClick={() => void handleBulkAction('delete')}
+                className="inline-flex items-center gap-1 rounded bg-red-500/75 px-2 py-0.5 text-white disabled:opacity-40"
+              >
+                <Trash2 className="h-3 w-3" /> {zh ? '删除' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* FTS5 Search Popover */}
         {searchOpen && (
@@ -308,6 +468,16 @@ export function ChatStage() {
           </div>
         )}
 
+        {/* Script / Echo Toast */}
+        {toast && (
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--rst-accent)]/40 bg-[var(--rst-accent-soft)] px-4 py-1.5 text-xs text-[var(--SmartThemeBodyColor)]">
+            <span className="break-all">{toast}</span>
+            <button type="button" onClick={() => showToast(null)} className="px-1.5">
+              ✕
+            </button>
+          </div>
+        )}
+
         {/* Error Toast Banner */}
         {lastError && (
           <div className="flex items-center justify-between gap-2 border-b border-red-500/40 bg-red-500/15 px-4 py-2 text-xs text-red-200">
@@ -328,15 +498,15 @@ export function ChatStage() {
             <div className="space-y-4">
               <section className="rounded-xl border border-[var(--SmartThemeBorderColor)] bg-gradient-to-br from-white/[0.05] to-white/[0.02] p-5 shadow-sm">
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--rst-accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--rst-accent)]">
-                  Rust-SillyTavern · M1 Windows MVP
+                  Rust-SillyTavern · M2 中文酒馆核心玩法就绪
                 </div>
                 <h1 className="mt-2 text-lg font-semibold text-[var(--SmartThemeBodyColor)]">
                   {t.welcomeTitle}
                 </h1>
                 <p className="mt-1.5 text-sm leading-relaxed text-[var(--SmartThemeEmColor)]">
                   {zh
-                    ? '可以直接导入你现有的角色卡（PNG/JSON）、世界书、Chat Completion 预设和 .jsonl 聊天记录；配置好 API Key 后即可流畅流式对话。'
-                    : 'Import your existing SillyTavern character cards (PNG/JSON), worldbooks, Chat Completion presets, and .jsonl logs, configure your API key, and start chatting.'}
+                    ? '现已支持双通道正则、安全 iframe 状态栏 + 酒馆助手 TavernHelper API 桥接、局部/全局变量、Slash 管道命令、快捷回复、分支树、批量编辑、ST 主题导入（含 Custom CSS）与本地 Text Completion 模型。'
+                    : 'Dual-channel Regex, sandboxed iframe Status Bars + TavernHelper bridge, Variables, STscript, Quick Replies, Branch Trees, Bulk Edit, ST Theme JSON, and local Text Completion are active.'}
                 </p>
 
                 <div className="mt-4 flex flex-wrap gap-2 text-xs">
@@ -370,6 +540,13 @@ export function ChatStage() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => toggleDrawer('user-settings')}
+                    className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-white/5 px-3.5 py-2 hover:bg-white/10"
+                  >
+                    {zh ? '导入主题 / CSS' : 'Themes'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => jsonlInputRef.current?.click()}
                     className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-white/5 px-3.5 py-2 hover:bg-white/10"
                   >
@@ -378,7 +555,6 @@ export function ChatStage() {
                 </div>
               </section>
 
-              {/* Recent Chats */}
               <section className="space-y-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--rst-muted)]">
                   {zh ? `最近聊天 (${chats.length})` : `Recent Chats (${chats.length})`}
@@ -432,7 +608,6 @@ export function ChatStage() {
             </div>
           ) : (
             <div>
-              {/* Virtualized message rows */}
               <div
                 style={{
                   height: `${rowVirtualizer.getTotalSize()}px`,
@@ -442,6 +617,7 @@ export function ChatStage() {
               >
                 {rowVirtualizer.getVirtualItems().map((vRow) => {
                   const msg = messages[vRow.index];
+                  const depthFromNewest = Math.max(0, messages.length - 1 - vRow.index);
                   return (
                     <div
                       key={msg.id}
@@ -458,19 +634,31 @@ export function ChatStage() {
                     >
                       <ChatMessageItem
                         message={msg}
+                        depthFromNewest={depthFromNewest}
                         avatarUrl={avatarUrl}
+                        charName={charName}
+                        userName={userName}
+                        displayRegexScripts={displayRegexScripts}
+                        allowIframeScripts={allowIframeScripts}
+                        bulkMode={bulkMode}
+                        selected={selectedIds.includes(msg.id)}
                         zh={zh}
+                        onToggleSelect={(id) =>
+                          setSelectedIds((prev) =>
+                            prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+                          )
+                        }
                         onEdit={handleEditMessage}
                         onToggleHidden={handleToggleHidden}
                         onDelete={handleDeleteMessage}
                         onSwipe={handleSwipe}
+                        onBranchHere={handleBranchHere}
                       />
                     </div>
                   );
                 })}
               </div>
 
-              {/* Live Streaming Bubble */}
               {isGenerating && (
                 <article className="mes mt-2 flex gap-3 rounded-xl border border-[var(--rst-accent)]/50 bg-black/30 p-3.5">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--rst-accent)]/50 bg-sky-500/20 text-xs font-bold text-sky-200">
@@ -478,7 +666,7 @@ export function ChatStage() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold text-[var(--rst-accent)]">
-                      {activeCharacter?.name || activeChat.header.character_name || 'Assistant'}{' '}
+                      {charName}{' '}
                       <span className="text-xs font-normal text-[var(--rst-muted)]">
                         {zh ? '生成中…' : 'Streaming…'}
                       </span>
@@ -489,9 +677,7 @@ export function ChatStage() {
                       </div>
                     )}
                     <div className="mes_text prose prose-invert mt-1.5 max-w-none break-words text-sm leading-relaxed text-[var(--SmartThemeBodyColor)]">
-                      <Markdown remarkPlugins={[remarkGfm]}>
-                        {streamingText || '▍'}
-                      </Markdown>
+                      <Markdown remarkPlugins={[remarkGfm]}>{streamingText || '▍'}</Markdown>
                     </div>
                   </div>
                 </article>
@@ -509,42 +695,68 @@ export function ChatStage() {
             type="button"
             disabled={!activeChat || isGenerating}
             onClick={() => void runGenerate('regenerate')}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2.5 py-1 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35"
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-1 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35"
           >
-            <RotateCcw className="h-3 w-3" /> {zh ? '重新生成 (Swipe)' : 'Regenerate'}
+            <RotateCcw className="h-3 w-3" /> {zh ? '重新生成' : 'Regen'}
           </button>
           <button
             type="button"
             disabled={!activeChat || isGenerating}
             onClick={() => void runGenerate('continue')}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2.5 py-1 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35"
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-1 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35"
           >
-            <FastForward className="h-3 w-3" /> {zh ? '继续生成' : 'Continue'}
+            <FastForward className="h-3 w-3" /> {zh ? '继续' : 'Continue'}
           </button>
           <button
             type="button"
             disabled={!activeChat || isGenerating}
             onClick={() => void runGenerate('impersonate')}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2.5 py-1 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35"
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-1 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35"
           >
-            <UserPen className="h-3 w-3" /> {zh ? '代写回复' : 'Impersonate'}
+            <UserPen className="h-3 w-3" /> {zh ? '代写' : 'Impersonate'}
           </button>
-          <button
-            type="button"
-            disabled={!activeChat}
-            onClick={() => void openPromptInspector()}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2.5 py-1 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35"
-          >
-            <FileSearch className="h-3 w-3" /> {zh ? '检查 Prompt' : 'Inspect Prompt'}
-          </button>
+          {activeQrButtons.map((qr) => (
+            <button
+              key={qr.id}
+              type="button"
+              title={qr.message}
+              onClick={() => void handleRunQr(qr.message)}
+              className="rounded-md border border-[var(--rst-accent)]/40 bg-[var(--rst-accent-soft)] px-2.5 py-1 text-[var(--SmartThemeBodyColor)] hover:brightness-110"
+            >
+              {qr.label}
+            </button>
+          ))}
         </div>
+
+        {/* Slash Command Autocomplete Popup */}
+        {slashSuggestions.length > 0 && (
+          <div className="border-t border-[var(--SmartThemeBorderColor)] bg-slate-950/90 px-3 py-1.5 text-xs">
+            <div className="flex flex-wrap gap-1.5">
+              {slashSuggestions.map((cmd) => (
+                <button
+                  key={cmd.name}
+                  type="button"
+                  onClick={() => setDraft(`${cmd.name} `)}
+                  className="rounded border border-[var(--SmartThemeBorderColor)] bg-white/5 px-2 py-1 text-left hover:border-[var(--rst-accent)]"
+                >
+                  <span className="font-mono font-semibold text-[var(--rst-accent)]">
+                    {cmd.name}
+                  </span>{' '}
+                  <span className="text-[11px] text-[var(--rst-muted)]">
+                    {zh ? cmd.descriptionZh : cmd.descriptionEn}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Bottom Composer (#form_sheld) */}
         <form
           id="form_sheld"
           onSubmit={(e) => {
             e.preventDefault();
-            handleSend();
+            void handleSend();
           }}
           className="flex items-end gap-1.5 border-t border-[var(--SmartThemeBorderColor)] bg-black/35 px-3 py-2.5"
         >
@@ -585,13 +797,13 @@ export function ChatStage() {
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                handleSend();
+                void handleSend();
               }
             }}
             placeholder={
               zh
-                ? '输入消息，Enter 发送，Shift+Enter 换行…'
-                : 'Type a message (Enter to send, Shift+Enter for newline)…'
+                ? '输入消息或 /斜杠命令（Enter 发送，Shift+Enter 换行）…'
+                : 'Type a message or /slash command (Enter to send)…'
             }
             className="max-h-36 min-h-[40px] flex-1 resize-none rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/35 px-3 py-2 text-sm text-[var(--SmartThemeBodyColor)] placeholder:text-[var(--rst-muted)] focus:border-[var(--rst-accent)] focus:outline-none"
           />

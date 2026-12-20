@@ -9,10 +9,11 @@ struct Migration {
     sql: &'static str,
 }
 
-const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "initial_core_schema_and_fts5",
-    sql: r#"
+const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "initial_core_schema_and_fts5",
+        sql: r#"
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY NOT NULL,
     value_json TEXT NOT NULL,
@@ -108,9 +109,56 @@ CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE ON messages BEGIN
     INSERT INTO messages_fts(rowid, content, name) VALUES (new.id, new.content, new.name);
 END;
 "#,
-}];
+    },
+    Migration {
+        version: 2,
+        name: "m2_regex_themes_qr_variables_profiles",
+        sql: r#"
+CREATE TABLE IF NOT EXISTS regex_scripts (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'global',
+    raw_json TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
 
-pub const LATEST_VERSION: u32 = 1;
+CREATE TABLE IF NOT EXISTS themes (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    raw_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS quick_reply_sets (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'global',
+    raw_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS variables_global (
+    key TEXT PRIMARY KEY NOT NULL,
+    value_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS connection_profiles (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    raw_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+"#,
+    },
+];
+
+pub const LATEST_VERSION: u32 = 2;
 
 fn ensure_migrations_table(conn: &Connection) -> StorageResult<()> {
     conn.execute_batch(

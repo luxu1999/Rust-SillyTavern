@@ -37,6 +37,10 @@ pub async fn stream_chat_completion(
             ProviderKind::GoogleGemini => {
                 providers::gemini::stream_gemini(&client, &config, &messages, &tx).await
             }
+            ProviderKind::TextCompletion => {
+                providers::text_completion::stream_text_completion(&client, &config, &messages, &tx)
+                    .await
+            }
         };
         if let Err(err) = result {
             let _ = tx.send(Err(err)).await;
@@ -57,6 +61,9 @@ pub async fn list_models(config: &LlmRequestConfig) -> LlmResult<Vec<ModelInfo>>
             providers::anthropic::list_anthropic_models(&client, config).await
         }
         ProviderKind::GoogleGemini => providers::gemini::list_gemini_models(&client, config).await,
+        ProviderKind::TextCompletion => {
+            providers::text_completion::list_text_completion_models(&client, config).await
+        }
     }
 }
 

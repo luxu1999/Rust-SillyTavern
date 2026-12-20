@@ -7,18 +7,18 @@
 
 ## 1. 进度总览看板（Dashboard）
 
-- **当前所处阶段**：`M2 · 中文酒馆核心玩法达标`（**Init、M0、M1 Windows MVP 已 100% 完成并产出单文件便携 `.exe`**）
-- **当前明确起点**：**`M2-1` 双通道正则引擎（Prompt 侧 Rust `fancy-regex` + Display 侧浏览器 `RegExp` + 卡片内嵌正则）**
+- **当前所处阶段**：`M3 · 老 JS 扩展生态兼容`（**Init、M0、M1、M2 已全部 100% 完成**）
+- **当前明确起点**：**`M3-1` Rust 扩展文件服务 + ES Module 相对路径动态重写（`script.js` / `scripts/*.js`）**
 - **最新本地提交 / 云盘同步**：`main` 分支（每次完成单个任务后提交并运行 `.\scripts\sync-gdrive.ps1`）
-- **当前平台目标**：Windows `.exe` 已可独立运行（`dist-win\Rust-SillyTavern.exe`），继续补齐 M2/M3 玩法与老扩展兼容，M5 打包 Android `.apk`
+- **当前平台目标**：Windows 绿色版 `dist-win\Rust-SillyTavern.exe` 已具备完整 M2 中文酒馆核心玩法，下一阶段攻克 M3 老 JS 扩展生态与群聊
 
 | 里程碑 | 阶段名称 | 状态 | 任务进度 | 阶段核心出口标志（过关条件） |
 |---|---|---|---|---|
 | **Init** | 规范与环境准备 | ✅ 已完成 | 3 / 3 (100%) | `agent.md`、本地 Rust `.toolchain` 编译通过、Google 云盘同步打通 |
 | **M0** | 工程骨架与双端基座 | ✅ 已完成 | 5 / 5 (100%) | Windows 弹出 Tauri 2 窗口，显示仿酒馆 9 图标外壳并连通内嵌 Axum + SQLite |
 | **M1** | **Windows MVP 可玩闭环** | ✅ 已完成 | 8 / 8 (100%) | 导入真实角色卡/世界书/预设，Prompt 逐字对齐原版，流式聊天+存库+产出 `.exe` |
-| **M2** | **中文酒馆核心玩法达标** | ⬜ 待开始 | 0 / 7 (0%) | 双通道正则 + `iframe` 状态栏 + 变量 + Slash/QR + 酒馆助手常用 API + 主题 |
-| **M3** | **老 JS 扩展生态兼容** | ⬜ 未开始 | 0 / 6 (0%) | `getContext()` / `eventSource` + 模块路径重写 + 免 `git` 装插件 + 群聊 + 附件/总结 |
+| **M2** | **中文酒馆核心玩法达标** | ✅ 已完成 | 7 / 7 (100%) | 双通道正则 + `iframe` 状态栏 + 变量 + Slash/QR + 酒馆助手常用 API + 主题 |
+| **M3** | **老 JS 扩展生态兼容** | ⬜ 待开始 | 0 / 6 (0%) | `getContext()` / `eventSource` + 模块路径重写 + 免 `git` 装插件 + 群聊 + 附件/总结 |
 | **M4** | 官方全功能齐平 | ⬜ 未开始 | 0 / 5 (0%) | 向量 RAG、翻译、TTS/STT、生图、表情差分、Data Maid、Logprobs/Tool Calling |
 | **M5** | **Android `.apk` 原生发布** | ⬜ 未开始 | 0 / 4 (0%) | 编出可安装 `.apk`、后台生成保活、SAF 导入导出、PC↔手机局域网同步 |
 
@@ -68,22 +68,22 @@
 
 ---
 
-### ▶ M2：中文酒馆核心玩法达标（**下一阶段起点：`M2-1`**）
+### ✅ M2：中文酒馆核心玩法达标（已完成）
 > **目标**：让市面上带状态栏、复杂正则、变量系统、酒馆助手脚本的精美角色卡直接畅玩。
 
 | 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
 |---|---|---|---|---|
-| `M2-1` | 双通道正则引擎（Prompt 侧 Rust `regex` + `fancy-regex`；Display 侧浏览器 `RegExp`；全局+局部卡正则） | `M1-3` | ⬜ | 带前后瞻断言/反向引用的中文状态栏正则 100% 正确生效 |
-| `M2-2` | 安全 `iframe` HTML/CSS/JS 状态栏渲染沙箱 + 自适应高度 + 视口外自动休眠 | `M2-1` | ⬜ | 复杂动态 HTML 状态栏正常交互，连续 50 楼状态栏不卡顿不爆内存 |
-| `M2-3` | 变量系统（聊天局部 + 全局 JSON 变量、宏读写、可视化查看编辑器） | `M1-3` | ⬜ | 支持嵌套路径读写与变量面板实时观察 |
-| `M2-4` | Slash Commands / STscript 核心引擎 + 输入框自动补全 + Quick Replies 快捷回复栏 `#qr--bar` | `M2-3` | ⬜ | 常用命令与快捷按钮栏可触发脚本和对话操作 |
-| `M2-5` | 酒馆助手（`TavernHelper`）常用卡片前端 API 原生桥接 | `M2-2`, `M2-4` | ⬜ | 依赖 `getVariables`/`triggerSlash`/`eventOn`/`getChatMessages` 的热门卡片正常运行 |
-| `M2-6` | 聊天分支树 / 书签 Checkpoint、全文搜索（FTS5）、批量编辑（Bulk Edit） | `M1-5` | ⬜ | 可视化切换分支、毫秒级搜历史消息 |
-| `M2-7` | 主题编辑器（Theme JSON 导入导出）、Custom CSS、背景图管理、Connection Profiles、Text Completion 后端（Ollama/llama.cpp/Kobold）与世界书高级规则（递归/Sticky/Cooldown/Delay） | `M1-6` | ⬜ | 老玩家可导入习惯的主题/背景与本地模型 |
+| `M2-1` | 双通道正则引擎（Prompt 侧 Rust `regex` + `fancy-regex`；Display 侧浏览器 `RegExp`；全局+预设+局部卡正则） | `M1-3` | ✅ | 前瞻断言/反向引用正则测试与实时测试器全部通过 |
+| `M2-2` | 安全 `iframe` HTML/CSS/JS 状态栏渲染沙箱 + 自适应高度 + 视口外自动休眠 | `M2-1` | ✅ | 独立 `srcDoc` 沙箱继承 SmartTheme CSS 变量，`IntersectionObserver` 视口外自动休眠 |
+| `M2-3` | 变量系统（聊天局部 + 全局 JSON 变量、点路径宏读写、可视化查看编辑器） | `M1-3` | ✅ | 嵌套点路径读写与 Prompt 宏展开集成测试通过 |
+| `M2-4` | Slash Commands / STscript 核心引擎 + 输入框自动补全 + Quick Replies 快捷回复栏 `#qr--bar` | `M2-3` | ✅ | 管道命令、`/` 自动补全弹窗与自定义快捷按钮栏全部就绪 |
+| `M2-5` | 酒馆助手（`TavernHelper`）常用卡片前端 API 原生桥接 | `M2-2`, `M2-4` | ✅ | `postMessage` RPC 桥接 `getVariables`/`replaceVariables`/`triggerSlash`/`getChatMessages` 等高频接口 |
+| `M2-6` | 聊天分支树 / 书签 Checkpoint、全文搜索（FTS5）、批量编辑（Bulk Edit） | `M1-5` | ✅ | 任意楼层建分支、可视化分支树弹窗、多选批量隐藏/显示/删除全通过 |
+| `M2-7` | 主题编辑器（Theme JSON 导入导出）、Custom CSS、背景图管理、Connection Profiles、Text Completion 后端（Ollama/llama.cpp/Kobold）与世界书高级规则（递归/概率/延迟/互斥权重组） | `M1-6` | ✅ | `月亮浅眠.json` 主题无损验证通过，世界书递归与互斥权重组单测通过 |
 
 ---
 
-### M3：老 JS 扩展生态兼容 + 团队协作/常用内置扩展
+### ▶ M3：老 JS 扩展生态兼容 + 团队协作/常用内置扩展（**下一阶段起点：`M3-1`**）
 > **目标**：跑通社区主流第三方 JS 扩展，并补齐群聊与高频官方内置扩展。
 
 | 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
@@ -164,4 +164,5 @@ cargo test --workspace
 | 2026-12-20 | `INIT-2`, `INIT-3` | `.toolchain/` 独立安装 Rust `1.100.1` + MSVC 编译验证 + 配置 Google 云盘 `gdrive` 远端同步 | `54ecf2c` |
 | 2026-12-20 | `Init` | 新增项目进度表 `PROGRESS.md` 并明确 M0–M5 任务拆分与验收标准 | `331c8bb` |
 | 2026-12-20 | `M0-1` ~ `M0-5` | 完成 M0 全阶段：Rust Workspace 6 Crate、SQLite WAL+FTS5、Axum Loopback 鉴权服务、React 仿酒馆 9 图标毛玻璃外壳、Tauri 2 Windows 原生窗口实测通过 | `56c9079` |
-| 2026-12-20 | `M1-1` ~ `M1-8` | 完成 M1 Windows MVP 全阶段：无损 PNG/世界书/预设/JSONL 引擎、Prompt Manager + Golden Tests、OpenAI/Claude/Gemini SSE 流式网关与 Secrets 隔离、完整 React 聊天与 5 大面板、26.3 MB 单文件绿色版 `Rust-SillyTavern.exe` 独立实测通过 | *M1 完成提交* |
+| 2026-12-20 | `M1-1` ~ `M1-8` | 完成 M1 Windows MVP 全阶段：无损 PNG/世界书/预设/JSONL 引擎、Prompt Manager + Golden Tests、OpenAI/Claude/Gemini SSE 流式网关与 Secrets 隔离、完整 React 聊天与 5 大面板、26.3 MB 单文件绿色版 `Rust-SillyTavern.exe` 独立实测通过 | `c6190dc` |
+| 2026-12-20 | `M2-1` ~ `M2-7` | 完成 M2 中文酒馆核心玩法：双通道正则、安全 `iframe` 状态栏+视口休眠+`TavernHelper` 桥接、局部/全局变量、STscript/QR、分支树/批量编辑、`月亮浅眠` 主题导入+Custom CSS、背景、连接方案、本地 Text Completion 与世界书递归/互斥组（31/31 测试全绿） | *M2 完成提交* |

@@ -230,10 +230,10 @@ D:\GAME\Rust-SillyTavern\
 - [ ] `P1` `M2` 角色卡 CharX（`.charx` ZIP 含多资产）导入/导出
 - [x] `P0` `M1` 世界书（World Info / Lorebook）JSON 导入/导出与无损保留
 - [x] `P0` `M1` 预设（Chat Completion Preset & Text Completion Preset）JSON 导入/导出
-- [ ] `P0` `M1` 正则脚本（全局正则 & 角色卡内嵌 `extensions.regex_scripts`）JSON 导入/导出
+- [x] `P0` `M1` 正则脚本（全局正则 & 角色卡内嵌 `extensions.regex_scripts`）JSON 导入/导出
 - [x] `P0` `M1` 聊天记录 `.jsonl` 实时无损导入/导出（含 `swipes`、`swipe_id`、`swipe_info`、`extra`）
-- [ ] `P1` `M2` 主题（Theme JSON）与 Custom CSS 导入/导出
-- [ ] `P1` `M2` 背景图与角色头像缩略图自动生成与缓存（`thumbnails`）
+- [x] `P1` `M2` 主题（Theme JSON）与 Custom CSS 导入/导出
+- [x] `P1` `M2` 背景图与角色头像缩略图自动生成与缓存（`thumbnails`）
 - [ ] `P1` `M3` 自动聊天备份（`chat-backups`）与一键全量迁移备份包（导出/恢复）
 - [ ] `P2` `M4` 数据清理工具（Data Maid：扫描清理孤儿聊天、无用备份、冗余缓存图片）
 
@@ -241,10 +241,10 @@ D:\GAME\Rust-SillyTavern\
 - [x] `P0` `M1` 统一流式 SSE 代理、中断取消（Abort）、错误诊断与重试机制
 - [x] `P0` `M1` **Chat Completion** 主流适配器：OpenAI（及任意 OpenAI Compatible / Custom URL）、Anthropic Claude、Google Gemini、OpenRouter、DeepSeek
 - [ ] `P1` `M2` 更多 Chat Completion 适配器：Azure OpenAI、Volcengine（火山引擎）、MiniMax、NanoGPT、Mistral、Cohere、xAI、Groq
-- [ ] `P1` `M2` **Text Completion** 后端适配器：Ollama、llama.cpp、KoboldCpp、TextGenWebUI（Oobabooga）、vLLM、TabbyAPI / Aphrodite
+- [x] `P1` `M2` **Text Completion** 后端适配器：Ollama、llama.cpp、KoboldCpp、TextGenWebUI（Oobabooga）、vLLM、TabbyAPI / Aphrodite
 - [ ] `P2` `M4` 特色后端：NovelAI、AI Horde
 - [x] `P0` `M1` Secrets 密钥隔离存储（API Key 不随普通配置明文导出）
-- [ ] `P1` `M2` Connection Manager / Connection Profiles（API 配置方案一键切换与绑定预设）
+- [x] `P1` `M2` Connection Manager / Connection Profiles（API 配置方案一键切换与绑定预设）
 - [ ] `P1` `M2` Prompt Caching（Claude / OpenAI / Gemini 缓存头与断点支持）
 - [x] `P1` `M2` 推理思考块（Reasoning / Thinking）原生协议解析（Claude Thinking、DeepSeek R1、Gemini Thinking、`<think>` 标签）
 - [ ] `P2` `M3` Tool Calling / Function Calling 调度框架
@@ -258,7 +258,7 @@ D:\GAME\Rust-SillyTavern\
   - [x] `P0` `M1` 主键/次键、正则键、大小写敏感/全词匹配、Selective 逻辑（AND ANY / NOT ALL / NOT ANY / AND ALL）
   - [x] `P0` `M1` 插入位置（`before_char` / `after_char` / `before_an` / `after_an` / `@D` 指定深度 / `EM Top/Bottom`）与 Order 排序
   - [x] `P0` `M1` 扫描深度、Token 预算控制、常驻（Constant）与禁用
-  - [ ] `P1` `M2` 递归触发（防递归、禁止被递归、最大递归步数）、触发概率（Probability）、Sticky / Cooldown / Delay 时效控制、Inclusion Group 互斥权重组
+  - [x] `P1` `M2` 递归触发（防递归、禁止被递归、最大递归步数）、触发概率（Probability）、Sticky / Cooldown / Delay 时效控制、Inclusion Group 互斥权重组
   - [ ] `P1` `M2` 作用域绑定：全局世界书、角色主/辅世界书、聊天绑定世界书、人设绑定世界书
 - [x] `P0` `M1` 基础宏系统（`{{char}}`、`{{user}}`、`{{persona}}`、`{{scenario}}`、`{{time}}`、`{{date}}`、`{{random}}`、`{{pick}}`、`{{roll}}`、`{{lastMessage}}`、`{{getvar}}` / `{{setvar}}` 等）
 - [x] `P0` `M1` **Author's Note**（作者注释：支持聊天/角色级设置、插入深度与角色类型）与 **Character's Note**
@@ -274,9 +274,9 @@ D:\GAME\Rust-SillyTavern\
 - [x] `P0` `M1` 基础对话操作：发送、停止生成、继续生成（Continue）、重新生成（Regenerate）、代写（Impersonate）、静默续写、隐藏楼层（Hide / Exclude from Prompt）
 - [x] `P0` `M1` **Swipes**（单楼层多候选回复生成、左右切换、删除单条 Swipe）与 **Swipe Picker** 网格选择
 - [x] `P0` `M1` 消息编辑、删除、回溯重来、插入系统/旁白消息
-- [ ] `P1` `M2` **聊天分支与书签（Branches & Checkpoints / Bookmarks）**，支持可视化分支树切换
+- [x] `P1` `M2` **聊天分支与书签（Branches & Checkpoints / Bookmarks）**，支持可视化分支树切换
 - [x] `P1` `M2` 聊天记录全文搜索（基于 SQLite FTS5）与按楼层跳转
-- [ ] `P1` `M2` 批量编辑模式（Bulk Edit Overlay：多选删除/隐藏/分支）
+- [x] `P1` `M2` 批量编辑模式（Bulk Edit Overlay：多选删除/隐藏/分支）
 - [ ] `P1` `M3` **群聊（Group Chats）**：多角色成员管理、发言策略（自然顺序 / 列表顺序 / 手动点名 / 静音 / 合并卡片模式）、群聊头像合成
 - [ ] `P2` `M4` 聊天统计（Stats：总字数、消息数、生成耗时/Tokens per second）、输入区 Markdown 快捷格式化、全键盘快捷键与无障碍（a11y）
 
@@ -284,25 +284,25 @@ D:\GAME\Rust-SillyTavern\
 - [x] `P0` `M1` 角色卡库：网格/列表切换、搜索、排序、收藏（Favorites）、标签（Tags）多条件过滤与管理
 - [x] `P0` `M1` 角色卡编辑器：名称、描述、性格、场景、首条消息（First Message）、多开场白（Alternate Greetings）、示例对话、创作者备注、标签、系统提示词覆写
 - [x] `P0` `M1` **用户人设（Persona Management）**：多套人设（头像/名称/描述/位置）、设为默认、锁定到指定角色或单个聊天、绑定人设世界书
-- [ ] `P1` `M2` **背景管理（Backgrounds）**：上传、文件夹分类、批量管理、绑定角色/聊天专属背景、模糊/亮度/适应方式
+- [x] `P1` `M2` **背景管理（Backgrounds）**：上传、文件夹分类、批量管理、绑定角色/聊天专属背景、模糊/亮度/适应方式
 - [ ] `P2` `M3` **角色图库（Gallery）** 与 **资产管理（Assets）**（支持 CharX 内嵌多图/音频等）
 
 ### 5.7 前端高级玩法核心（中文酒馆核心竞争力，原生一等公民）
-- [ ] `P0` `M2` **双通道 Regex 引擎**：
-  - [ ] `P0` `M2` 支持全局正则 + 角色卡局部正则（Scoped Regex），导入卡片自动识别并可一键开关
-  - [ ] `P0` `M2` 完整支持作用对象（用户输入 / AI 输出 / Slash 命令 / 世界书）、仅影响展示（Markdown Only）vs 仅影响提示词（Prompt Only）、最小/最大生效深度、宏替换模式、测试预览器
-- [ ] `P0` `M2` **HTML / CSS / JS 状态栏与富文本沙箱渲染**：
-  - [ ] `P0` `M2` 检测消息中的 HTML/代码块，按安全策略在独立 `iframe` 中无缝自适应高度渲染（自动继承主题 CSS 变量）
-  - [ ] `P0` `M2` 视口外旧楼层 `iframe` 自动休眠/恢复机制（保障 PC 与 Android 手机流畅不发热）
-- [ ] `P0` `M2` **变量系统（Variables）**：支持聊天局部变量（Local）与全局变量（Global），支持 JSON 嵌套路径读写、可视化变量查看/编辑器
-- [ ] `P1` `M2` **Slash Commands / STscript 核心引擎**：解析管道 `|`、变量赋值 `/setvar` `/getvar`、条件 `/if`、弹窗 `/popup`、触发生成 `/trigger`、发送消息 `/send` `/sendas`、控制流与输入框自动补全（Autocomplete）
-- [ ] `P1` `M2` **Quick Replies（快捷回复）**：全局与聊天级 QR 集合、底部快捷按钮栏 `#qr--bar`、自动执行触发器（启动/发送前/收到回复后）、绑定 STscript
-- [ ] `P1` `M2` **酒馆助手（JS-Slash-Runner / `TavernHelper`）核心卡片 API 原生桥接**：为 `iframe` 内角色卡脚本提供 `getVariables` / `replaceVariables` / `triggerSlash` / `eventOn` / `eventEmit` / `getChatMessages` / `setChatMessages` / `getLorebookEntries` 等高频接口
+- [x] `P0` `M2` **双通道 Regex 引擎**：
+  - [x] `P0` `M2` 支持全局正则 + 角色卡局部正则（Scoped Regex），导入卡片自动识别并可一键开关
+  - [x] `P0` `M2` 完整支持作用对象（用户输入 / AI 输出 / Slash 命令 / 世界书）、仅影响展示（Markdown Only）vs 仅影响提示词（Prompt Only）、最小/最大生效深度、宏替换模式、测试预览器
+- [x] `P0` `M2` **HTML / CSS / JS 状态栏与富文本沙箱渲染**：
+  - [x] `P0` `M2` 检测消息中的 HTML/代码块，按安全策略在独立 `iframe` 中无缝自适应高度渲染（自动继承主题 CSS 变量）
+  - [x] `P0` `M2` 视口外旧楼层 `iframe` 自动休眠/恢复机制（保障 PC 与 Android 手机流畅不发热）
+- [x] `P0` `M2` **变量系统（Variables）**：支持聊天局部变量（Local）与全局变量（Global），支持 JSON 嵌套路径读写、可视化变量查看/编辑器
+- [x] `P1` `M2` **Slash Commands / STscript 核心引擎**：解析管道 `|`、变量赋值 `/setvar` `/getvar`、条件 `/if`、弹窗 `/popup`、触发生成 `/trigger`、发送消息 `/send` `/sendas`、控制流与输入框自动补全（Autocomplete）
+- [x] `P1` `M2` **Quick Replies（快捷回复）**：全局与聊天级 QR 集合、底部快捷按钮栏 `#qr--bar`、自动执行触发器（启动/发送前/收到回复后）、绑定 STscript
+- [x] `P1` `M2` **酒馆助手（JS-Slash-Runner / `TavernHelper`）核心卡片 API 原生桥接**：为 `iframe` 内角色卡脚本提供 `getVariables` / `replaceVariables` / `triggerSlash` / `eventOn` / `eventEmit` / `getChatMessages` / `setChatMessages` / `getLorebookEntries` 等高频接口
 
 ### 5.8 界面个性化与定制
 - [x] `P0` `M1` 默认暗色毛玻璃主题（贴近原版酒馆审美）+ 全量 `--SmartTheme*` CSS 变量体系
-- [ ] `P1` `M2` 主题编辑器（配色、字体、字号、聊天气泡风格：默认/扁平/文档模式、聊天区域宽度、头像形状）与 Theme JSON 导入/导出
-- [ ] `P1` `M2` **Custom CSS** 实时编辑与生效
+- [x] `P1` `M2` 主题编辑器（配色、字体、字号、聊天气泡风格：默认/扁平/文档模式、聊天区域宽度、头像形状）与 Theme JSON 导入/导出
+- [x] `P1` `M2` **Custom CSS** 实时编辑与生效
 - [ ] `P1` `M2` **设置全局搜索（Setting Search）**（输入关键词直达任意面板配置项）
 - [ ] `P2` `M4` MovingUI 可拖拽/自定义面板布局与预设保存
 
@@ -328,7 +328,7 @@ D:\GAME\Rust-SillyTavern\
 
 ### 5.11 安全、多用户与跨端同步
 - [x] `P0` `M1` Loopback 随机 Session Token 与严格 Origin 校验
-- [ ] `P1` `M2` 角色卡 `iframe` 沙箱权限策略（默认隔离敏感 API，可按角色/全局信任授权）
+- [x] `P1` `M2` 角色卡 `iframe` 沙箱权限策略（默认隔离敏感 API，可按角色/全局信任授权）
 - [ ] `P2` `M4` 多用户账户体系（独立数据目录、密码登录，兼容局域网共享部署模式）
 - [ ] `P2` `M5` 局域网 Web 管理与增量同步（PC ↔ Android 一键同步角色卡、世界书、预设与聊天记录）
 

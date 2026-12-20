@@ -1,8 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-use rst_assets::{CharacterCard, ChatCompletionPreset, PersonaRecord, Worldbook};
+use rst_assets::{
+    CharacterCard, ChatCompletionPreset, PersonaRecord, RegexScript, Worldbook, regex_placement,
+};
 
 use crate::macros::{MacroContext, expand_macros};
+use crate::regex_engine::apply_prompt_regex_scripts;
 use crate::tokenizer::{TokenizerKind, count_tokens};
 use crate::worldinfo::{DepthInjection, TriggeredEntryTrace, WorldInfoConfig, evaluate_worldbooks};
 
@@ -64,6 +67,7 @@ pub struct PromptAssemblyInput<'a> {
     pub worldbooks: Vec<(&'a str, &'a Worldbook)>,
     pub chat_history: &'a [ChatTurnInput],
     pub author_note: Option<&'a AuthorNoteConfig>,
+    pub regex_scripts: &'a [RegexScript],
     pub tokenizer: TokenizerKind,
     pub macro_ctx: MacroContext,
 }
@@ -296,7 +300,21 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
     let mut trimmed_messages = 0usize;
 
     for (rev_idx, turn) in visible_turns.iter().rev().enumerate() {
-        let expanded = expand_macros(&turn.content, &mut macro_ctx);
+        let mut expanded = expand_macros(&turn.content, &mut macro_ctx);
+        if !input.regex_scripts.is_empty() {
+            let placement = match turn.role {
+                PromptRole::User => regex_placement::USER_INPUT,
+                PromptRole::Assistant => regex_placement::AI_OUTPUT,
+                PromptRole::System => regex_placement::WORLD_INFO,
+            };
+            expanded = apply_prompt_regex_scripts(
+                &expanded,
+                input.regex_scripts,
+                placement,
+                Some(rev_idx as u32),
+                &mut macro_ctx,
+            );
+        }
         let tok = count_tokens(&expanded, tokenizer) + 4;
         if rev_idx > 0 && history_tokens + tok > history_budget {
             trimmed_messages = visible_turns.len() - rev_idx;
@@ -545,6 +563,7 @@ mod tests {
             worldbooks: vec![("Lore", &wb)],
             chat_history: &history,
             author_note: None,
+            regex_scripts: &[],
             tokenizer: TokenizerKind::Cl100kBase,
             macro_ctx: MacroContext {
                 user_name: "Traveler".into(),

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -12,27 +12,49 @@ import {
   Trash2,
   Check,
   X,
+  GitBranch,
 } from 'lucide-react';
 import type { StoredMessage } from '@/api/client';
+import type { RegexScript } from '@/api/m2Client';
+import { applyDisplayRegexScripts, REGEX_PLACEMENT } from '@/features/regex/displayRegex';
+import { splitMessageSegments, StatusBarFrame } from '@/features/chat/StatusBarFrame';
 
 interface ChatMessageItemProps {
   message: StoredMessage;
+  depthFromNewest: number;
   avatarUrl?: string;
+  charName: string;
+  userName: string;
+  displayRegexScripts: RegexScript[];
+  allowIframeScripts: boolean;
+  bulkMode: boolean;
+  selected: boolean;
   zh: boolean;
+  onToggleSelect: (id: number) => void;
   onEdit: (id: number, content: string) => Promise<void>;
   onToggleHidden: (id: number, hidden: boolean) => Promise<void>;
   onDelete: (id: number) => Promise<void>;
   onSwipe: (id: number, nextSwipeId: number) => Promise<void>;
+  onBranchHere: (mesIndex: number) => Promise<void>;
 }
 
 export function ChatMessageItem({
   message,
+  depthFromNewest,
   avatarUrl,
+  charName,
+  userName,
+  displayRegexScripts,
+  allowIframeScripts,
+  bulkMode,
+  selected,
   zh,
+  onToggleSelect,
   onEdit,
   onToggleHidden,
   onDelete,
   onSwipe,
+  onBranchHere,
 }: ChatMessageItemProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
@@ -41,10 +63,27 @@ export function ChatMessageItem({
   const isUser = message.role === 'user';
   const swipeCount = Math.max(1, message.swipes.length);
 
+  // Display-channel Regex (runs in browser RegExp without mutating stored source text)
+  const displaySegments = useMemo(() => {
+    const placement = isUser ? REGEX_PLACEMENT.USER_INPUT : REGEX_PLACEMENT.AI_OUTPUT;
+    const transformed =
+      displayRegexScripts.length > 0
+        ? applyDisplayRegexScripts(
+            message.content,
+            displayRegexScripts,
+            placement,
+            depthFromNewest,
+            { charName, userName },
+          )
+        : message.content;
+    return splitMessageSegments(transformed);
+  }, [message.content, isUser, displayRegexScripts, depthFromNewest, charName, userName]);
+
   return (
     <article
       className={[
         'mes group flex gap-3 rounded-xl border p-3.5 transition',
+        selected ? 'ring-2 ring-[var(--rst-accent)]' : '',
         message.is_hidden
           ? 'border-dashed border-white/10 bg-black/10 opacity-55'
           : isUser
@@ -54,6 +93,17 @@ export function ChatMessageItem({
       data-mesid={String(message.mes_index)}
       {...{ mesid: String(message.mes_index) }}
     >
+      {bulkMode && (
+        <div className="flex items-start pt-2">
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={() => onToggleSelect(message.id)}
+            className="h-4 w-4 accent-[var(--rst-accent)]"
+          />
+        </div>
+      )}
+
       {/* Avatar */}
       {avatarUrl && !isUser ? (
         <img
@@ -116,6 +166,14 @@ export function ChatMessageItem({
               </div>
             )}
 
+            <button
+              type="button"
+              title={zh ? '从此楼层创建分支' : 'Branch from here'}
+              onClick={() => void onBranchHere(message.mes_index)}
+              className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--rst-accent)]"
+            >
+              <GitBranch className="h-3.5 w-3.5" />
+            </button>
             <button
               type="button"
               title={zh ? '编辑' : 'Edit'}
@@ -204,7 +262,21 @@ export function ChatMessageItem({
           </div>
         ) : (
           <div className="mes_text prose prose-invert mt-1.5 max-w-none break-words text-sm leading-relaxed text-[var(--SmartThemeBodyColor)] [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--rst-accent)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--SmartThemeQuoteColor)] [&_code]:rounded [&_code]:bg-black/40 [&_code]:px-1 [&_code]:py-0.5 [&_em]:text-[var(--SmartThemeEmColor)] [&_p]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-black/45 [&_pre]:p-3">
-            <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown>
+            {displaySegments.map((seg, idx) =>
+              seg.kind === 'html' ? (
+                <StatusBarFrame
+                  key={`html-${idx}`}
+                  html={seg.content}
+                  mesIndex={message.mes_index}
+                  allowScripts={allowIframeScripts}
+                  zh={zh}
+                />
+              ) : (
+                <Markdown key={`md-${idx}`} remarkPlugins={[remarkGfm]}>
+                  {seg.content}
+                </Markdown>
+              ),
+            )}
           </div>
         )}
       </div>

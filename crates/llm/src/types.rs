@@ -7,6 +7,7 @@ pub enum ProviderKind {
     OpenAiCompatible,
     Anthropic,
     GoogleGemini,
+    TextCompletion,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

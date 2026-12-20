@@ -17,7 +17,10 @@ pub struct MacroContext {
     pub last_message: String,
     pub last_user_message: String,
     pub last_char_message: String,
+    /// Chat-scoped local variables (dot-path JSON supported).
     pub variables: HashMap<String, String>,
+    /// Global variables shared across all chats.
+    pub global_variables: HashMap<String, String>,
     /// Optional fixed timestamp overrides for deterministic Golden Tests.
     pub fixed_time: Option<String>,
     pub fixed_date: Option<String>,
@@ -120,9 +123,17 @@ fn evaluate_single_macro(raw: &str, ctx: &mut MacroContext) -> Option<String> {
         _ => {}
     }
 
-    // Parameterized macros: `getvar::key`, `setvar::key::val`, `random::a::b`, `pick::a::b`, `roll:NdM`
+    // Parameterized macros: local & global variables (`getvar`, `setvar`, `addvar`, `getglobalvar`, `setglobalvar`, `addglobalvar`)
     if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "getvar::") {
         return Some(ctx.variables.get(rest.trim()).cloned().unwrap_or_default());
+    }
+    if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "getglobalvar::") {
+        return Some(
+            ctx.global_variables
+                .get(rest.trim())
+                .cloned()
+                .unwrap_or_default(),
+        );
     }
 
     if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "setvar::")
@@ -130,6 +141,32 @@ fn evaluate_single_macro(raw: &str, ctx: &mut MacroContext) -> Option<String> {
     {
         ctx.variables
             .insert(k.trim().to_string(), v.trim().to_string());
+        return Some(String::new());
+    }
+    if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "setglobalvar::")
+        && let Some((k, v)) = rest.split_once("::")
+    {
+        ctx.global_variables
+            .insert(k.trim().to_string(), v.trim().to_string());
+        return Some(String::new());
+    }
+
+    if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "addvar::")
+        && let Some((k, v)) = rest.split_once("::")
+    {
+        let key = k.trim().to_string();
+        let cur = ctx.variables.get(&key).cloned().unwrap_or_default();
+        let next = add_var_value(&cur, v.trim());
+        ctx.variables.insert(key, next);
+        return Some(String::new());
+    }
+    if let Some(rest) = strip_prefix_ignore_ascii_case(trimmed, "addglobalvar::")
+        && let Some((k, v)) = rest.split_once("::")
+    {
+        let key = k.trim().to_string();
+        let cur = ctx.global_variables.get(&key).cloned().unwrap_or_default();
+        let next = add_var_value(&cur, v.trim());
+        ctx.global_variables.insert(key, next);
         return Some(String::new());
     }
 
@@ -151,6 +188,21 @@ fn evaluate_single_macro(raw: &str, ctx: &mut MacroContext) -> Option<String> {
     }
 
     None
+}
+
+fn add_var_value(cur: &str, delta: &str) -> String {
+    if let (Ok(a), Ok(b)) = (cur.trim().parse::<f64>(), delta.trim().parse::<f64>()) {
+        let sum = a + b;
+        if (sum.fract()).abs() < f64::EPSILON {
+            format!("{}", sum as i64)
+        } else {
+            format!("{sum}")
+        }
+    } else if cur.is_empty() {
+        delta.to_string()
+    } else {
+        format!("{cur}{delta}")
+    }
 }
 
 fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {

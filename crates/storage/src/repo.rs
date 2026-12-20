@@ -82,6 +82,8 @@ pub struct StoredChatSummary {
     pub title: String,
     pub message_count: i64,
     pub last_message_preview: String,
+    pub parent_chat_id: Option<String>,
+    pub branch_from_mes_index: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -682,12 +684,14 @@ impl Storage {
             let sql = if character_id.is_some() {
                 "SELECT c.id, c.character_id, c.title, c.created_at, c.updated_at,
                         (SELECT count(*) FROM messages m WHERE m.chat_id = c.id) AS msg_count,
-                        COALESCE((SELECT content FROM messages m WHERE m.chat_id = c.id ORDER BY m.mes_index DESC LIMIT 1), '') AS last_preview
+                        COALESCE((SELECT content FROM messages m WHERE m.chat_id = c.id ORDER BY m.mes_index DESC LIMIT 1), '') AS last_preview,
+                        c.metadata_json
                  FROM chats c WHERE c.character_id = ?1 ORDER BY c.updated_at DESC"
             } else {
                 "SELECT c.id, c.character_id, c.title, c.created_at, c.updated_at,
                         (SELECT count(*) FROM messages m WHERE m.chat_id = c.id) AS msg_count,
-                        COALESCE((SELECT content FROM messages m WHERE m.chat_id = c.id ORDER BY m.mes_index DESC LIMIT 1), '') AS last_preview
+                        COALESCE((SELECT content FROM messages m WHERE m.chat_id = c.id ORDER BY m.mes_index DESC LIMIT 1), '') AS last_preview,
+                        c.metadata_json
                  FROM chats c ORDER BY c.updated_at DESC"
             };
 
@@ -695,6 +699,17 @@ impl Storage {
             let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<StoredChatSummary> {
                 let preview: String = row.get(6)?;
                 let short_preview: String = preview.chars().take(120).collect();
+                let meta_raw: String = row.get(7)?;
+                let header = serde_json::from_str::<ChatHeader>(&meta_raw).unwrap_or_default();
+                let parent_chat_id = header
+                    .chat_metadata
+                    .get("parent_chat_id")
+                    .and_then(Value::as_str)
+                    .map(ToString::to_string);
+                let branch_from_mes_index = header
+                    .chat_metadata
+                    .get("branch_from_mes_index")
+                    .and_then(Value::as_i64);
                 Ok(StoredChatSummary {
                     id: row.get(0)?,
                     character_id: row.get(1)?,
@@ -703,6 +718,8 @@ impl Storage {
                     updated_at: row.get(4)?,
                     message_count: row.get(5)?,
                     last_message_preview: short_preview,
+                    parent_chat_id,
+                    branch_from_mes_index,
                 })
             };
 

@@ -1,4 +1,8 @@
-export type ProviderKind = 'open_ai_compatible' | 'anthropic' | 'google_gemini';
+export type ProviderKind =
+  | 'open_ai_compatible'
+  | 'anthropic'
+  | 'google_gemini'
+  | 'text_completion';
 export type PromptRole = 'system' | 'user' | 'assistant';
 export type TokenizerKind = 'cl100k_base' | 'o200k_base' | 'char_estimate';
 export type GenerateMode = 'normal' | 'regenerate' | 'continue' | 'impersonate';
@@ -184,6 +188,8 @@ export interface StoredChatSummary {
   title: string;
   message_count: number;
   last_message_preview: string;
+  parent_chat_id: string | null;
+  branch_from_mes_index: number | null;
   created_at: number;
   updated_at: number;
 }

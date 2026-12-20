@@ -2,6 +2,7 @@ pub mod assets_api;
 pub mod characters;
 pub mod chats;
 pub mod generate;
+pub mod m2_api;
 
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::routing::{get, patch, post, put};
@@ -101,11 +102,64 @@ pub fn api_router() -> Router<AppState> {
         )
         .route("/chats/{id}/export", get(chats::export_chat_jsonl))
         .route("/chats/{id}/messages", post(chats::append_message))
+        .route("/chats/{id}/branch", post(m2_api::branch_chat))
+        .route(
+            "/chats/{id}/variables",
+            get(m2_api::get_chat_variables).put(m2_api::put_chat_variables),
+        )
+        .route("/messages/bulk", post(m2_api::bulk_messages))
         .route(
             "/messages/{id}",
             patch(chats::patch_message).delete(chats::delete_message),
         )
         .route("/search", get(chats::search_messages))
+        // M2: Regex scripts, Themes, Backgrounds, Global Variables, Quick Replies, Connection Profiles
+        .route(
+            "/regex",
+            get(m2_api::list_regex_scripts).post(m2_api::create_regex_script),
+        )
+        .route("/regex/test", post(m2_api::test_regex_script))
+        .route(
+            "/regex/{id}",
+            put(m2_api::update_regex_script).delete(m2_api::delete_regex_script),
+        )
+        .route(
+            "/themes",
+            get(m2_api::list_themes).post(m2_api::import_theme),
+        )
+        .route(
+            "/themes/{id}",
+            put(m2_api::update_theme).delete(m2_api::delete_theme),
+        )
+        .route("/themes/{id}/export", get(m2_api::export_theme))
+        .route(
+            "/backgrounds",
+            get(m2_api::list_backgrounds).post(m2_api::upload_background),
+        )
+        .route(
+            "/backgrounds/file/{filename}",
+            get(m2_api::serve_background).delete(m2_api::delete_background),
+        )
+        .route(
+            "/variables/global",
+            get(m2_api::get_global_variables).put(m2_api::put_global_variables),
+        )
+        .route(
+            "/quick-replies",
+            get(m2_api::list_quick_replies).post(m2_api::upsert_quick_reply),
+        )
+        .route(
+            "/quick-replies/{id}",
+            axum::routing::delete(m2_api::delete_quick_reply),
+        )
+        .route(
+            "/profiles",
+            get(m2_api::list_profiles).post(m2_api::upsert_profile),
+        )
+        .route(
+            "/profiles/{id}",
+            axum::routing::delete(m2_api::delete_profile),
+        )
         // Prompt Inspector & LLM Streaming Gateway
         .route("/prompt/preview", post(generate::preview_prompt))
         .route("/llm/models", post(generate::list_models))

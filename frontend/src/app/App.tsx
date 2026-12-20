@@ -3,7 +3,9 @@ import { TopNavBar } from '@/components/TopNavBar';
 import { DrawerPanel } from '@/components/DrawerPanel';
 import { ChatStage } from '@/components/ChatStage';
 import { PromptInspectorModal } from '@/features/chat/PromptInspectorModal';
+import { BranchTreeModal } from '@/features/chat/BranchTreeModal';
 import { useAppStore } from '@/stores/appStore';
+import { useM2Store } from '@/stores/m2Store';
 import { useUiStore } from '@/stores/uiStore';
 
 export function App() {
@@ -12,12 +14,29 @@ export function App() {
   const pinnedRight = useUiStore((s) => s.pinnedRight);
   const closeDrawer = useUiStore((s) => s.closeDrawer);
   const refreshHealth = useUiStore((s) => s.refreshHealth);
+
   const bootstrapAll = useAppStore((s) => s.bootstrapAll);
+  const activePresetId = useAppStore((s) => s.activePresetId);
+  const activeChatId = useAppStore((s) => s.activeChat?.id ?? null);
+
+  const bootstrapM2 = useM2Store((s) => s.bootstrapM2);
+  const loadPresetRegex = useM2Store((s) => s.loadPresetRegex);
+  const refreshChatVars = useM2Store((s) => s.refreshChatVars);
+  const activeBackgroundUrl = useM2Store((s) => s.activeBackgroundUrl);
 
   useEffect(() => {
     void refreshHealth();
     void bootstrapAll();
-  }, [refreshHealth, bootstrapAll]);
+    void bootstrapM2();
+  }, [refreshHealth, bootstrapAll, bootstrapM2]);
+
+  useEffect(() => {
+    void loadPresetRegex(activePresetId);
+  }, [activePresetId, loadPresetRegex]);
+
+  useEffect(() => {
+    void refreshChatVars(activeChatId);
+  }, [activeChatId, refreshChatVars]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -30,7 +49,14 @@ export function App() {
   }, [activeDrawer, closeDrawer]);
 
   return (
-    <div className="rst-app-backdrop relative flex h-full w-full flex-col overflow-hidden">
+    <div
+      className="rst-app-backdrop relative flex h-full w-full flex-col overflow-hidden bg-cover bg-center bg-no-repeat"
+      style={
+        activeBackgroundUrl
+          ? { backgroundImage: `url("${activeBackgroundUrl}")` }
+          : undefined
+      }
+    >
       <TopNavBar />
 
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -79,6 +105,7 @@ export function App() {
       </div>
 
       <PromptInspectorModal />
+      <BranchTreeModal />
     </div>
   );
 }

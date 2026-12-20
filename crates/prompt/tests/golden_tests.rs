@@ -56,6 +56,7 @@ fn run_golden_case(rel_path: &str) {
         worldbooks,
         chat_history: &history,
         author_note: case.author_note.as_ref(),
+        regex_scripts: &[],
         tokenizer: TokenizerKind::Cl100kBase,
         macro_ctx: MacroContext {
             fixed_date: Some("2026-12-20".into()),
@@ -113,6 +114,7 @@ fn golden_case3_context_budget_trims_oldest_messages_first() {
         worldbooks: vec![],
         chat_history: &history,
         author_note: None,
+        regex_scripts: &[],
         tokenizer: TokenizerKind::Cl100kBase,
         macro_ctx: MacroContext::default(),
     });
@@ -172,6 +174,7 @@ fn real_preset_worldbook_and_chat_assemble_cleanly() {
         worldbooks: vec![("Genshin", &wb)],
         chat_history: &history,
         author_note: None,
+        regex_scripts: &[],
         tokenizer: TokenizerKind::Cl100kBase,
         macro_ctx: MacroContext {
             char_name: parsed_chat.header.character_name.clone(),

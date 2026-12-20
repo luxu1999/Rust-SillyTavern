@@ -1,12 +1,14 @@
 import { useState } from 'react';
-import { KeyRound, RefreshCw, Zap, CheckCircle2, XCircle, Trash2 } from 'lucide-react';
+import { KeyRound, RefreshCw, Zap, CheckCircle2, XCircle, Trash2, BookmarkPlus } from 'lucide-react';
 import {
   api,
   type ConnectionTestResult,
   type ModelInfo,
   type ProviderKind,
 } from '@/api/client';
+import { m2Api } from '@/api/m2Client';
 import { useAppStore } from '@/stores/appStore';
+import { useM2Store } from '@/stores/m2Store';
 import { useUiStore } from '@/stores/uiStore';
 
 const QUICK_PRESETS: { label: string; provider: ProviderKind; base_url: string; model: string }[] =
@@ -47,6 +49,18 @@ const QUICK_PRESETS: { label: string; provider: ProviderKind; base_url: string; 
       base_url: 'https://generativelanguage.googleapis.com/v1beta',
       model: 'gemini-2.5-flash',
     },
+    {
+      label: 'llama.cpp (Text)',
+      provider: 'text_completion',
+      base_url: 'http://127.0.0.1:8080',
+      model: 'local-gguf',
+    },
+    {
+      label: 'KoboldCpp (Text)',
+      provider: 'text_completion',
+      base_url: 'http://127.0.0.1:5001',
+      model: 'koboldcpp',
+    },
   ];
 
 function secretIdForProvider(provider: ProviderKind): string {
@@ -61,7 +75,12 @@ export function ApiConnectionsPanel() {
   const secrets = useAppStore((s) => s.secrets);
   const setConnection = useAppStore((s) => s.setConnection);
   const refreshSecrets = useAppStore((s) => s.refreshSecrets);
+  const activePresetId = useAppStore((s) => s.activePresetId);
+  const setActivePresetId = useAppStore((s) => s.setActivePresetId);
+  const profiles = useM2Store((s) => s.profiles);
+  const refreshProfiles = useM2Store((s) => s.refreshProfiles);
 
+  const [profileName, setProfileName] = useState('');
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
@@ -158,6 +177,7 @@ export function ApiConnectionsPanel() {
             <option value="open_ai_compatible">OpenAI Compatible (OpenAI / DeepSeek / OpenRouter / 中转 / Ollama)</option>
             <option value="anthropic">Anthropic Claude (Messages API)</option>
             <option value="google_gemini">Google Gemini (Native v1beta)</option>
+            <option value="text_completion">Text Completion (Ollama / llama.cpp / KoboldCpp)</option>
           </select>
         </label>
 
@@ -308,6 +328,81 @@ export function ApiConnectionsPanel() {
               <p className="mt-1 opacity-85">{testResult.reply_preview}</p>
             )}
             {testResult.error && <p className="mt-1 break-all">{testResult.error}</p>}
+          </div>
+        )}
+      </div>
+
+      {/* Connection Profiles */}
+      <div className="space-y-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
+        <div className="font-semibold text-[var(--SmartThemeBodyColor)]">
+          {zh ? '连接方案 (Connection Profiles)' : 'Connection Profiles'}
+        </div>
+        <div className="flex gap-1.5">
+          <input
+            value={profileName}
+            onChange={(e) => setProfileName(e.target.value)}
+            placeholder={zh ? '为当前连接+预设命名…' : 'Profile name…'}
+            className="flex-1 rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+          />
+          <button
+            type="button"
+            onClick={async () => {
+              const name = profileName.trim() || `${connection.model || connection.provider}`;
+              await m2Api.upsertProfile({
+                id: '',
+                name,
+                provider: connection.provider,
+                base_url: connection.base_url,
+                model: connection.model,
+                secret_id: secretId,
+                preset_id: activePresetId,
+              });
+              setProfileName('');
+              await refreshProfiles();
+            }}
+            className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-2.5 py-1 font-medium text-slate-950"
+          >
+            <BookmarkPlus className="h-3.5 w-3.5" /> {zh ? '存为方案' : 'Save'}
+          </button>
+        </div>
+        {profiles.length > 0 && (
+          <div className="space-y-1">
+            {profiles.map((prof) => (
+              <div
+                key={prof.id}
+                className="flex items-center justify-between gap-2 rounded border border-white/5 bg-black/25 px-2.5 py-1.5"
+              >
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await setConnection({
+                      provider: prof.provider as ProviderKind,
+                      base_url: prof.base_url,
+                      model: prof.model,
+                    });
+                    if (prof.preset_id) await setActivePresetId(prof.preset_id);
+                  }}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <div className="truncate font-medium text-[var(--SmartThemeBodyColor)]">
+                    {prof.name}
+                  </div>
+                  <div className="truncate font-mono text-[10px] text-[var(--rst-muted)]">
+                    {prof.provider} · {prof.model}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await m2Api.deleteProfile(prof.id);
+                    await refreshProfiles();
+                  }}
+                  className="rounded p-1 text-[var(--rst-muted)] hover:text-red-300"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
       </div>

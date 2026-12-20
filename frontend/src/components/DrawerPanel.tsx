@@ -9,6 +9,9 @@ import { WorldInfoPanel } from '@/features/worldinfo/WorldInfoPanel';
 import { AiConfigPanel } from '@/features/presets/AiConfigPanel';
 import { ApiConnectionsPanel } from '@/features/api/ApiConnectionsPanel';
 import { PersonasPanel } from '@/features/personas/PersonasPanel';
+import { ExtensionsHubPanel } from '@/features/extensions/ExtensionsHubPanel';
+import { BackgroundsPanel } from '@/features/backgrounds/BackgroundsPanel';
+import { ThemeSettingsSection } from '@/features/settings/ThemeSettingsSection';
 
 interface DrawerPanelProps {
   drawerId: DrawerId;
@@ -119,6 +122,8 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
 
         {drawerId === 'user-settings' && (
           <div className="space-y-4">
+            <ThemeSettingsSection />
+
             <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
               <div className="mb-2 text-xs font-medium text-[var(--rst-muted)]">
                 {t.languageLabel}
@@ -196,28 +201,8 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
           </div>
         )}
 
-        {drawerId === 'extensions' && (
-          <div className="space-y-3">
-            <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
-              <div className="text-xs font-semibold text-[var(--SmartThemeBodyColor)]">
-                {t.classicExtensionsZone}
-              </div>
-              <p className="mt-1 text-xs leading-relaxed text-[var(--rst-muted)]">
-                {t.classicExtensionsHint}
-              </p>
-              {/* Preserved SillyTavern legacy extension mount points (agent.md Section 4.4) */}
-              <div id="extensions_settings" className="mt-2 space-y-2" />
-              <div id="extensions_settings2" className="mt-2 space-y-2" />
-            </div>
-          </div>
-        )}
-
-        {drawerId === 'backgrounds' && (
-          <div className="rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] bg-black/15 p-4 text-xs leading-relaxed text-[var(--rst-muted)]">
-            <div className="font-medium text-[var(--SmartThemeBodyColor)]">{info.title}</div>
-            <p className="mt-1.5">{info.subtitle}</p>
-          </div>
-        )}
+        {drawerId === 'extensions' && <ExtensionsHubPanel />}
+        {drawerId === 'backgrounds' && <BackgroundsPanel />}
       </div>
     </div>
   );

@@ -10,7 +10,10 @@ use serde_json::json;
 use tokio::sync::{mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
 
-use rst_assets::{ChatCompletionPreset, Worldbook};
+use rst_assets::{
+    ChatCompletionPreset, RegexScript, Worldbook, extract_character_regex_scripts,
+    extract_preset_regex_scripts,
+};
 use rst_llm::{
     ConnectionTestResult, LlmChunk, LlmRequestConfig, ModelInfo, ProviderKind,
     list_models as llm_list_models, stream_chat_completion, test_connection as llm_test_connection,
@@ -19,6 +22,7 @@ use rst_prompt::{
     AssembledPrompt, AuthorNoteConfig, ChatTurnInput, MacroContext, PromptAssemblyInput,
     PromptMessage, PromptRole, TokenizerKind, assemble_chat_prompt,
 };
+use rst_storage::flatten_vars_to_strings;
 
 use crate::AppState;
 use crate::routes::{ApiResult, api_err, internal_err};
@@ -85,7 +89,7 @@ fn resolve_llm_config(
     preset: &ChatCompletionPreset,
 ) -> LlmRequestConfig {
     let default_secret_id = match input.provider {
-        ProviderKind::OpenAiCompatible => "openai_api_key",
+        ProviderKind::OpenAiCompatible | ProviderKind::TextCompletion => "openai_api_key",
         ProviderKind::Anthropic => "anthropic_api_key",
         ProviderKind::GoogleGemini => "gemini_api_key",
     };
@@ -270,6 +274,26 @@ fn build_prompt_bundle(
         .map(|(name, wb)| (name.as_str(), wb))
         .collect();
 
+    // Collect active Regex Scripts in ST priority order: Global -> Preset -> Character Scoped.
+    let mut active_regex: Vec<RegexScript> = state
+        .storage
+        .list_regex_scripts()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| s.script)
+        .collect();
+    active_regex.extend(extract_preset_regex_scripts(&preset));
+    if let Some(ref card) = character {
+        active_regex.extend(extract_character_regex_scripts(card));
+    }
+
+    // Load local chat variables & global variables into MacroContext.
+    let local_vars_map = state
+        .storage
+        .get_chat_variables(&params.chat_id)
+        .unwrap_or_default();
+    let global_vars_map = state.storage.get_global_variables().unwrap_or_default();
+
     let assembled = assemble_chat_prompt(PromptAssemblyInput {
         preset: &preset,
         character: character.as_ref(),
@@ -277,10 +301,13 @@ fn build_prompt_bundle(
         worldbooks: wb_refs,
         chat_history: &history_turns,
         author_note: params.author_note.as_ref(),
+        regex_scripts: &active_regex,
         tokenizer: params.tokenizer,
         macro_ctx: MacroContext {
             char_name: char_name.clone(),
             user_name: user_name.clone(),
+            variables: flatten_vars_to_strings(&local_vars_map),
+            global_variables: flatten_vars_to_strings(&global_vars_map),
             ..Default::default()
         },
     });

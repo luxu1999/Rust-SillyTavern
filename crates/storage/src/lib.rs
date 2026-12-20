@@ -4,6 +4,7 @@
 pub mod error;
 pub mod migrations;
 pub mod repo;
+pub mod repo_m2;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,6 +18,10 @@ pub use error::{StorageError, StorageResult};
 pub use repo::{
     SearchHit, StoredCharacter, StoredCharacterSummary, StoredChatDetail, StoredChatSummary,
     StoredMessage, StoredPreset, StoredPresetSummary, StoredWorldbook, StoredWorldbookSummary,
+};
+pub use repo_m2::{
+    ConnectionProfile, QuickReplyItem, QuickReplySet, StoredRegexScript, StoredTheme,
+    flatten_vars_to_strings,
 };
 
 /// Thread-safe handle to the local SQLite database.
