@@ -1,0 +1,29 @@
+[package]
+name = "rst-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+chrono.workspace = true
+http.workspace = true
+rand.workspace = true
+rst-core.workspace = true
+rst-storage.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+reqwest.workspace = true
+tower = { workspace = true, features = ["util"] }
+uuid.workspace = true

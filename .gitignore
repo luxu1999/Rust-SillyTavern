@@ -30,6 +30,7 @@ src-tauri/gen/android/local.properties
 # Local runtime data & user assets (never commit user cards/chats/secrets!)
 data/
 user-data/
+/测试/
 secrets.json
 *.db
 *.db-wal

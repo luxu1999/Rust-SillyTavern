@@ -7,16 +7,16 @@
 
 ## 1. 进度总览看板（Dashboard）
 
-- **当前所处阶段**：`M0 · 工程骨架与双端基座`（准备启动 `M0-1`）
-- **当前明确起点**：**`M0-1` 初始化 Rust Workspace、统一换行符与基础 Crate 骨架**
+- **当前所处阶段**：`M1 · Windows MVP 可玩闭环`（**M0 工程骨架已 100% 完成并实测通过**）
+- **当前明确起点**：**`M1-1` 角色卡无损引擎（PNG `chara`/`ccv3` + JSON 解析/导出 + 缩略图缓存 + SQLite 索引）**
 - **最新本地提交 / 云盘同步**：`main` 分支（每次完成单个任务后提交并运行 `.\scripts\sync-gdrive.ps1`）
 - **当前平台目标**：Windows `.exe` 优先跑通（严格遵守 Android 跨平台护栏，M5 打包 `.apk`）
 
 | 里程碑 | 阶段名称 | 状态 | 任务进度 | 阶段核心出口标志（过关条件） |
 |---|---|---|---|---|
 | **Init** | 规范与环境准备 | ✅ 已完成 | 3 / 3 (100%) | `agent.md`、本地 Rust `.toolchain` 编译通过、Google 云盘同步打通 |
-| **M0** | 工程骨架与双端基座 | ⬜ 待开始 | 0 / 5 (0%) | Windows 弹出 Tauri 2 窗口，显示仿酒馆 9 图标外壳并连通内嵌 Axum + SQLite |
-| **M1** | **Windows MVP 可玩闭环** | ⬜ 未开始 | 0 / 8 (0%) | 导入真实角色卡/世界书/预设，Prompt 逐字对齐原版，流式聊天+存库+产出 `.exe` |
+| **M0** | 工程骨架与双端基座 | ✅ 已完成 | 5 / 5 (100%) | Windows 弹出 Tauri 2 窗口，显示仿酒馆 9 图标外壳并连通内嵌 Axum + SQLite |
+| **M1** | **Windows MVP 可玩闭环** | ⬜ 待开始 | 0 / 8 (0%) | 导入真实角色卡/世界书/预设，Prompt 逐字对齐原版，流式聊天+存库+产出 `.exe` |
 | **M2** | **中文酒馆核心玩法达标** | ⬜ 未开始 | 0 / 7 (0%) | 双通道正则 + `iframe` 状态栏 + 变量 + Slash/QR + 酒馆助手常用 API + 主题 |
 | **M3** | **老 JS 扩展生态兼容** | ⬜ 未开始 | 0 / 6 (0%) | `getContext()` / `eventSource` + 模块路径重写 + 免 `git` 装插件 + 群聊 + 附件/总结 |
 | **M4** | 官方全功能齐平 | ⬜ 未开始 | 0 / 5 (0%) | 向量 RAG、翻译、TTS/STT、生图、表情差分、Data Maid、Logprobs/Tool Calling |
@@ -39,20 +39,20 @@
 
 ---
 
-### ▶ M0：工程骨架与双端基座（**从这里开始！**）
+### ✅ M0：工程骨架与双端基座（已完成）
 > **目标**：把地基一次性打牢，在 Windows 上跑起一个“空的但结构完整的酒馆窗口”，证明 Tauri 2 + 内嵌 Axum + SQLite + React 9 图标外壳全链路畅通。
 
 | 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
 |---|---|---|---|---|
-| `M0-1` | **【起点】**初始化 Rust Workspace（`crates/core`、`assets`、`storage`、`prompt`、`llm`、`server`）与 `.gitattributes` | `INIT-3` | ⬜ | `cargo check --workspace` 与 `cargo clippy --workspace -- -D warnings` 全绿 |
-| `M0-2` | 实现 `crates/storage`（SQLite WAL + FTS5 + Migration 框架）与 `AppPaths` 跨平台路径抽象 | `M0-1` | ⬜ | 自动建库并跑通初始化迁移测试；全程零硬编码 Windows 路径 |
-| `M0-3` | 实现 `crates/server`（Axum Loopback `127.0.0.1:<随机端口>` + 启动一次性 Token 鉴权 + `/api/health`） | `M0-2` | ⬜ | 带 Token 请求 `/api/health` 返回 200，无 Token/跨站请求返回 401/403 |
-| `M0-4` | 初始化 `frontend/`（Vite + React 19 + TS strict + Tailwind + Zustand + i18n）与仿酒馆 9 图标外壳 | `M0-1` | ⬜ | 页面呈现暗色玻璃拟态 9 图标顶栏 + 对话舞台 + 底部输入区，保留全部 ST-Compat 锚点 ID，支持桌面/手机断点 |
-| `M0-5` | 接入 `src-tauri/`（Tauri 2 外壳内嵌启动 Axum，WebView 指向 Loopback URL） | `M0-3`, `M0-4` | ⬜ | Windows 下 `tauri dev` 正常弹出原生窗口、前后端连通、关闭窗口无残留进程 |
+| `M0-1` | 初始化 Rust Workspace（`crates/core`、`assets`、`storage`、`prompt`、`llm`、`server`）与 `.gitattributes` | `INIT-3` | ✅ | `cargo check --workspace` 与 `cargo clippy --workspace -- -D warnings` 全绿 |
+| `M0-2` | 实现 `crates/storage`（SQLite WAL + FTS5 + Migration 框架）与 `AppPaths` 跨平台路径抽象 | `M0-1` | ✅ | 自动建库并跑通初始化迁移测试；全程零硬编码 Windows 路径 |
+| `M0-3` | 实现 `crates/server`（Axum Loopback `127.0.0.1:<随机端口>` + 启动一次性 Token 鉴权 + `/api/health`） | `M0-2` | ✅ | 带 Token 请求 `/api/health` 返回 200，无 Token/跨站请求返回 401/403 |
+| `M0-4` | 初始化 `frontend/`（Vite + React 19 + TS strict + Tailwind + Zustand + i18n）与仿酒馆 9 图标外壳 | `M0-1` | ✅ | 页面呈现暗色玻璃拟态 9 图标顶栏 + 对话舞台 + 底部输入区，保留全部 ST-Compat 锚点 ID，支持桌面/手机断点 |
+| `M0-5` | 接入 `src-tauri/`（Tauri 2 外壳内嵌启动 Axum，WebView 指向 Loopback URL） | `M0-3`, `M0-4` | ✅ | Windows 下实测弹出原生窗口、前后端连通、关闭窗口无残留进程 |
 
 ---
 
-### M1：Windows MVP 可玩闭环（第一个真正能日常玩的版本）
+### ▶ M1：Windows MVP 可玩闭环（**下一阶段起点：`M1-1`**）
 > **目标**：把你平时玩酒馆的角色卡、世界书、预设、聊天记录直接导进来，连上主流大模型流畅对话，并能编出 Windows `.exe`。
 
 | 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
@@ -162,4 +162,5 @@ cargo test --workspace
 |---|---|---|---|
 | 2026-12-20 | `INIT-1` | 初始化仓库、`.gitignore` 与 `agent.md`（对标 ST v1.19.1 全功能与统一前端设计） | `3d16ed5` |
 | 2026-12-20 | `INIT-2`, `INIT-3` | `.toolchain/` 独立安装 Rust `1.100.1` + MSVC 编译验证 + 配置 Google 云盘 `gdrive` 远端同步 | `54ecf2c` |
-| 2026-12-20 | `Init` | 新增项目进度表 `PROGRESS.md` 并明确 M0–M5 任务拆分与验收标准 | *本次提交* |
+| 2026-12-20 | `Init` | 新增项目进度表 `PROGRESS.md` 并明确 M0–M5 任务拆分与验收标准 | `331c8bb` |
+| 2026-12-20 | `M0-1` ~ `M0-5` | 完成 M0 全阶段：Rust Workspace 6 Crate、SQLite WAL+FTS5、Axum Loopback 鉴权服务、React 仿酒馆 9 图标毛玻璃外壳、Tauri 2 Windows 原生窗口实测通过 | *M0 完成提交* |

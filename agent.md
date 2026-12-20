@@ -217,9 +217,9 @@ D:\GAME\Rust-SillyTavern\
 
 ### 5.1 工程基建、Tauri 2 外壳与构建发布
 - [x] `P0` `M0` 初始化项目仓库、`.gitignore`、`agent.md` 与 Git 版本管理
-- [ ] `P0` `M0` 初始化 Rust Workspace（`crates/*`）与 Vite + React + TS 前端骨架
-- [ ] `P0` `M0` 搭建 Tauri 2 外壳 + 进程内嵌 `axum` Loopback HTTP 服务（随机端口 + Session Token）
-- [ ] `P0` `M0` 搭建 SQLite（WAL + FTS5）初始化与版本化 Migration 框架
+- [x] `P0` `M0` 初始化 Rust Workspace（`crates/*`）与 Vite + React + TS 前端骨架
+- [x] `P0` `M0` 搭建 Tauri 2 外壳 + 进程内嵌 `axum` Loopback HTTP 服务（随机端口 + Session Token）
+- [x] `P0` `M0` 搭建 SQLite（WAL + FTS5）初始化与版本化 Migration 框架
 - [ ] `P0` `M1` Windows `.exe`（NSIS 安装包 + 绿色便携版）打包与自动化校验
 - [ ] `P1` `M5` Android `.apk`（Tauri 2 + NDK `aarch64`）编译打包
 - [ ] `P1` `M5` Android 生成期 Foreground Service + WakeLock 保活插件
@@ -327,7 +327,7 @@ D:\GAME\Rust-SillyTavern\
 - [ ] `P2` `M3` 社区 Top 20 热门第三方扩展实测适配清单与兼容性文档
 
 ### 5.11 安全、多用户与跨端同步
-- [ ] `P0` `M1` Loopback 随机 Session Token 与严格 Origin 校验
+- [x] `P0` `M1` Loopback 随机 Session Token 与严格 Origin 校验
 - [ ] `P1` `M2` 角色卡 `iframe` 沙箱权限策略（默认隔离敏感 API，可按角色/全局信任授权）
 - [ ] `P2` `M4` 多用户账户体系（独立数据目录、密码登录，兼容局域网共享部署模式）
 - [ ] `P2` `M5` 局域网 Web 管理与增量同步（PC ↔ Android 一键同步角色卡、世界书、预设与聊天记录）

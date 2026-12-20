@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+/*
+ * SillyTavern-compatible SmartTheme CSS Design Tokens (agent.md Section 4.4).
+ * All UI components MUST consume these variables to support theme JSON import & Custom CSS.
+ */
+:root {
+  --SmartThemeBodyColor: #e4e7f0;
+  --SmartThemeEmColor: #9eb2d6;
+  --SmartThemeQuoteColor: #e8b87d;
+  --SmartThemeUnderlineColor: #6ea8fe;
+  --SmartThemeBlurTintColor: rgba(18, 21, 30, 0.78);
+  --SmartThemeChatTintColor: rgba(14, 17, 25, 0.72);
+  --SmartThemeShadowColor: rgba(0, 0, 0, 0.55);
+  --SmartThemeBorderColor: rgba(255, 255, 255, 0.11);
+  --SmartThemeFastUIBgColor: #141824;
+
+  --rst-accent: #7aa2f7;
+  --rst-accent-soft: rgba(122, 162, 247, 0.16);
+  --rst-success: #4ade80;
+  --rst-warning: #fbbf24;
+  --rst-danger: #f87171;
+  --rst-muted: #94a3b8;
+  --rst-radius: 12px;
+  --rst-topbar-height: 46px;
+  --rst-chat-max-width: 860px;
+  --rst-blur: 14px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  color: var(--SmartThemeBodyColor);
+  background-color: var(--SmartThemeFastUIBgColor);
+  font-family:
+    "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Subtle atmospheric backdrop similar to classic tavern dark glass aesthetics */
+.rst-app-backdrop {
+  background:
+    radial-gradient(circle at 18% 15%, rgba(92, 124, 250, 0.2), transparent 45%),
+    radial-gradient(circle at 82% 80%, rgba(168, 85, 247, 0.15), transparent 48%),
+    linear-gradient(160deg, #0d1018 0%, #141926 52%, #0c0f17 100%);
+}
+
+.rst-glass {
+  background: var(--SmartThemeBlurTintColor);
+  backdrop-filter: blur(var(--rst-blur));
+  -webkit-backdrop-filter: blur(var(--rst-blur));
+  border-color: var(--SmartThemeBorderColor);
+}
+
+.rst-chat-surface {
+  background: var(--SmartThemeChatTintColor);
+  backdrop-filter: blur(var(--rst-blur));
+  -webkit-backdrop-filter: blur(var(--rst-blur));
+  border-color: var(--SmartThemeBorderColor);
+}
+
+/* Thin custom scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}

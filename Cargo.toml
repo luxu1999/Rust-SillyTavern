@@ -1,0 +1,54 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/assets",
+    "crates/storage",
+    "crates/prompt",
+    "crates/llm",
+    "crates/server",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+# Internal crates
+rst-core = { path = "crates/core" }
+rst-storage = { path = "crates/storage" }
+rst-server = { path = "crates/server" }
+
+# Serialization & data
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# Error handling & logging
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+# Async & HTTP
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "net", "signal", "fs"] }
+axum = "0.8"
+tower = "0.5"
+tower-http = { version = "0.6", features = ["trace", "fs"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+http = "1"
+
+# Storage
+rusqlite = { version = "0.35", features = ["bundled"] }
+
+# Security & crypto helpers
+rand = "0.9"
+subtle = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
