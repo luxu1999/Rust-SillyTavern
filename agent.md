@@ -1,7 +1,7 @@
 # Rust-SillyTavern (`agent.md`)
 
 > 本文档是 `Rust-SillyTavern` 项目的唯一事实来源（Single Source of Truth），面向所有参与开发的开发者与 AI Agent。
-> **任何代码提交、架构调整或功能开发前，必须先阅读并遵守本规范；每完成一项里程碑或清单条目，必须同步更新本文档中的进度状态。**
+> **任何代码提交、架构调整或功能开发前，必须先阅读并遵守本规范；日常任务拆解、验收标准与实时推进状态见 [`PROGRESS.md`](./PROGRESS.md)，每完成一项任务须同步更新 `PROGRESS.md` 与本文档第 5 节进度状态。**
 
 ---
 

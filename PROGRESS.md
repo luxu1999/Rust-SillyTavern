@@ -1,0 +1,165 @@
+# Rust-SillyTavern 项目进度表 (`PROGRESS.md`)
+
+> 本文件用于追踪 **当前开发进度、明确下一步从哪里开始、每个任务的验收标准（DoD）以及进度核验方式**。
+> 完整架构规范与原版 SillyTavern `v1.19.1` 全功能总目标见 [`agent.md`](./agent.md)。
+
+---
+
+## 1. 进度总览看板（Dashboard）
+
+- **当前所处阶段**：`M0 · 工程骨架与双端基座`（准备启动 `M0-1`）
+- **当前明确起点**：**`M0-1` 初始化 Rust Workspace、统一换行符与基础 Crate 骨架**
+- **最新本地提交 / 云盘同步**：`main` 分支（每次完成单个任务后提交并运行 `.\scripts\sync-gdrive.ps1`）
+- **当前平台目标**：Windows `.exe` 优先跑通（严格遵守 Android 跨平台护栏，M5 打包 `.apk`）
+
+| 里程碑 | 阶段名称 | 状态 | 任务进度 | 阶段核心出口标志（过关条件） |
+|---|---|---|---|---|
+| **Init** | 规范与环境准备 | ✅ 已完成 | 3 / 3 (100%) | `agent.md`、本地 Rust `.toolchain` 编译通过、Google 云盘同步打通 |
+| **M0** | 工程骨架与双端基座 | ⬜ 待开始 | 0 / 5 (0%) | Windows 弹出 Tauri 2 窗口，显示仿酒馆 9 图标外壳并连通内嵌 Axum + SQLite |
+| **M1** | **Windows MVP 可玩闭环** | ⬜ 未开始 | 0 / 8 (0%) | 导入真实角色卡/世界书/预设，Prompt 逐字对齐原版，流式聊天+存库+产出 `.exe` |
+| **M2** | **中文酒馆核心玩法达标** | ⬜ 未开始 | 0 / 7 (0%) | 双通道正则 + `iframe` 状态栏 + 变量 + Slash/QR + 酒馆助手常用 API + 主题 |
+| **M3** | **老 JS 扩展生态兼容** | ⬜ 未开始 | 0 / 6 (0%) | `getContext()` / `eventSource` + 模块路径重写 + 免 `git` 装插件 + 群聊 + 附件/总结 |
+| **M4** | 官方全功能齐平 | ⬜ 未开始 | 0 / 5 (0%) | 向量 RAG、翻译、TTS/STT、生图、表情差分、Data Maid、Logprobs/Tool Calling |
+| **M5** | **Android `.apk` 原生发布** | ⬜ 未开始 | 0 / 4 (0%) | 编出可安装 `.apk`、后台生成保活、SAF 导入导出、PC↔手机局域网同步 |
+
+> **状态图例**：`⬜ 未开始` · `🔄 进行中` · `✅ 已完成` · `⛔ 阻塞` · `⏭️ 已延后`
+
+---
+
+## 2. 从哪里开始？（明确执行起点与依赖顺序）
+
+整个项目严格采用 **垂直切片（Vertical Slice）** 推进——**先打通最小端到端闭环（能打开窗口 → 能导入真实卡 → 能连 API 正常聊天），再逐层叠加高级玩法与老扩展兼容**，避免前期铺摊子太大导致烂尾。
+
+### ✅ Init：规范与环境准备（已完成）
+| 编号 | 任务 | 状态 | 验收标准（DoD） |
+|---|---|---|---|
+| `INIT-1` | 建立仓库、`.gitignore` 与 `agent.md` 总纲 | ✅ | `agent.md` 明确技术路线、规范、9 图标前端设计与 ST v1.19.1 全功能清单 |
+| `INIT-2` | 项目内独立安装 Rust 工具链并验证 MSVC 链接 | ✅ | `.toolchain/` 下 `rustc 1.100.1` + `clippy` + `rustfmt` 可编出并运行 `.exe` |
+| `INIT-3` | 配置 Google 云盘 Git 同步（`gdrive`） | ✅ | `.\scripts\sync-gdrive.ps1` 成功推送且云盘不含 `.toolchain/` |
+
+---
+
+### ▶ M0：工程骨架与双端基座（**从这里开始！**）
+> **目标**：把地基一次性打牢，在 Windows 上跑起一个“空的但结构完整的酒馆窗口”，证明 Tauri 2 + 内嵌 Axum + SQLite + React 9 图标外壳全链路畅通。
+
+| 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
+|---|---|---|---|---|
+| `M0-1` | **【起点】**初始化 Rust Workspace（`crates/core`、`assets`、`storage`、`prompt`、`llm`、`server`）与 `.gitattributes` | `INIT-3` | ⬜ | `cargo check --workspace` 与 `cargo clippy --workspace -- -D warnings` 全绿 |
+| `M0-2` | 实现 `crates/storage`（SQLite WAL + FTS5 + Migration 框架）与 `AppPaths` 跨平台路径抽象 | `M0-1` | ⬜ | 自动建库并跑通初始化迁移测试；全程零硬编码 Windows 路径 |
+| `M0-3` | 实现 `crates/server`（Axum Loopback `127.0.0.1:<随机端口>` + 启动一次性 Token 鉴权 + `/api/health`） | `M0-2` | ⬜ | 带 Token 请求 `/api/health` 返回 200，无 Token/跨站请求返回 401/403 |
+| `M0-4` | 初始化 `frontend/`（Vite + React 19 + TS strict + Tailwind + Zustand + i18n）与仿酒馆 9 图标外壳 | `M0-1` | ⬜ | 页面呈现暗色玻璃拟态 9 图标顶栏 + 对话舞台 + 底部输入区，保留全部 ST-Compat 锚点 ID，支持桌面/手机断点 |
+| `M0-5` | 接入 `src-tauri/`（Tauri 2 外壳内嵌启动 Axum，WebView 指向 Loopback URL） | `M0-3`, `M0-4` | ⬜ | Windows 下 `tauri dev` 正常弹出原生窗口、前后端连通、关闭窗口无残留进程 |
+
+---
+
+### M1：Windows MVP 可玩闭环（第一个真正能日常玩的版本）
+> **目标**：把你平时玩酒馆的角色卡、世界书、预设、聊天记录直接导进来，连上主流大模型流畅对话，并能编出 Windows `.exe`。
+
+| 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
+|---|---|---|---|---|
+| `M1-1` | 角色卡无损引擎（PNG `chara`/`ccv3` + JSON 解析/导出 + 缩略图缓存 + SQLite 索引） | `M0-2` | ⬜ | 真实角色卡 Round-trip 导入再导出不丢 `extensions` 私有字段 |
+| `M1-2` | 世界书、预设、聊天记录 `.jsonl` 无损导入/导出与 SQLite 落盘 | `M0-2` | ⬜ | 导入原版世界书/预设/上千楼 `.jsonl` 毫秒级打开，导出可被原版 ST 重新识别 |
+| `M1-3` | Prompt 组装管线 v1（Prompt Manager 排序 + 基础世界书触发 + Author's Note + 常用宏 + Tokenizer） | `M1-1`, `M1-2` | ⬜ | 通过 `tests/golden/` 至少 3 组原版 ST 真实抓包 Prompt 逐字一致测试 + 前端可看 Prompt Inspector |
+| `M1-4` | LLM 网关 v1（先打通 **OpenAI 兼容协议**，再补 Anthropic Claude + Google Gemini 原生适配器 + Secrets 隔离） | `M0-3` | ⬜ | 支持 SSE 流式输出、实时中止（Abort）、API 连通性测试、Key 不明文混入普通配置 |
+| `M1-5` | 核心聊天闭环 UI（欢迎页、虚拟滚动 `#chat`、流式渲染、Reasoning 思考块折叠、Swipe、编辑/重生成/续写/隐藏） | `M0-5`, `M1-3`, `M1-4` | ⬜ | 上万楼对话滚动不卡，支持多开场白与 Swipe 左右翻页 |
+| `M1-6` | 顶部核心面板完善：角色库（搜索/标签/收藏/编辑）、用户人设（Persona）、世界书编辑器、预设与 API 面板 | `M1-5` | ⬜ | 完整覆盖日常单人角色扮演全流程，无需手改数据库或 JSON |
+| `M1-7` | 构建校验与 Windows `.exe` 打包（NSIS 安装包 + 绿色便携版） | `M1-6` | ⬜ | 在无开发环境的目录双击 `.exe` 可独立启动、导入卡片并完成对话 |
+| `M1-8` | **M1 里程碑真机回归验收**（用个人真实角色卡实测） | `M1-7` | ⬜ | 个人黄金测试卡库（基础卡+世界书卡+长对话）全通过 |
+
+---
+
+### M2：中文酒馆核心玩法达标（吃下 80%+ 精美角色卡玩法）
+> **目标**：让市面上带状态栏、复杂正则、变量系统、酒馆助手脚本的精美角色卡直接畅玩。
+
+| 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
+|---|---|---|---|---|
+| `M2-1` | 双通道正则引擎（Prompt 侧 Rust `regex` + `fancy-regex`；Display 侧浏览器 `RegExp`；全局+局部卡正则） | `M1-3` | ⬜ | 带前后瞻断言/反向引用的中文状态栏正则 100% 正确生效 |
+| `M2-2` | 安全 `iframe` HTML/CSS/JS 状态栏渲染沙箱 + 自适应高度 + 视口外自动休眠 | `M2-1` | ⬜ | 复杂动态 HTML 状态栏正常交互，连续 50 楼状态栏不卡顿不爆内存 |
+| `M2-3` | 变量系统（聊天局部 + 全局 JSON 变量、宏读写、可视化查看编辑器） | `M1-3` | ⬜ | 支持嵌套路径读写与变量面板实时观察 |
+| `M2-4` | Slash Commands / STscript 核心引擎 + 输入框自动补全 + Quick Replies 快捷回复栏 `#qr--bar` | `M2-3` | ⬜ | 常用命令与快捷按钮栏可触发脚本和对话操作 |
+| `M2-5` | 酒馆助手（`TavernHelper`）常用卡片前端 API 原生桥接 | `M2-2`, `M2-4` | ⬜ | 依赖 `getVariables`/`triggerSlash`/`eventOn`/`getChatMessages` 的热门卡片正常运行 |
+| `M2-6` | 聊天分支树 / 书签 Checkpoint、全文搜索（FTS5）、批量编辑（Bulk Edit） | `M1-5` | ⬜ | 可视化切换分支、毫秒级搜历史消息 |
+| `M2-7` | 主题编辑器（Theme JSON 导入导出）、Custom CSS、背景图管理、Connection Profiles、Text Completion 后端（Ollama/llama.cpp/Kobold）与世界书高级规则（递归/Sticky/Cooldown/Delay） | `M1-6` | ⬜ | 老玩家可导入习惯的主题/背景与本地模型 |
+
+---
+
+### M3：老 JS 扩展生态兼容 + 团队协作/常用内置扩展
+> **目标**：跑通社区主流第三方 JS 扩展，并补齐群聊与高频官方内置扩展。
+
+| 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
+|---|---|---|---|---|
+| `M3-1` | Rust 扩展文件服务 + ES Module 相对路径动态重写（`script.js` / `scripts/*.js`） | `M0-3` | ⬜ | 未修改源码的测试老扩展可被浏览器无报错加载 |
+| `M3-2` | 免 `git` 第三方扩展管理器（GitHub ZIP / `gix` 安装、更新、启停、卸载） | `M3-1` | ⬜ | 填 GitHub 仓库地址一键安装第三方扩展（兼容未来 Android） |
+| `M3-3` | `ST-Compat` 垫片层（`window.SillyTavern.getContext()` + `eventSource` + 经典设置区 `#extensions_settings` + 按需 jQuery） | `M3-1` | ⬜ | 经典设置面板挂载不破坏现代 UI，事件/Prompt 注入生效 |
+| `M3-4` | 群聊（Group Chats：多角色发言策略、静音、合并卡片） | `M1-6` | ⬜ | 支持多角色轮流/指定/自然发言并无损保存 |
+| `M3-5` | 高频内置扩展：多模态附件/Data Bank、自动总结（Memory/Summarize）、Token Counter、自动聊天备份 | `M2-7` | ⬜ | 图片 Vision 对话与文档注入可用，定期自动备份 |
+| `M3-6` | 社区 Top 20 热门扩展兼容性实测清单与定向修复 | `M3-3` | ⬜ | 形成公开兼容矩阵，确认主流工具扩展可用 |
+
+---
+
+### M4：官方全功能齐平（多模态与长尾高阶能力）
+| 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
+|---|---|---|---|---|
+| `M4-1` | Vectors 向量存储与 RAG 召回（聊天/世界书/Data Bank 切片检索） | `M3-5` | ⬜ | 长剧情回忆召回准确、响应快 |
+| `M4-2` | Translate 双向翻译 + TTS 语音合成/播放 + STT 语音输入 | `M3-5` | ⬜ | 支持主流 TTS/翻译接口与角色音色绑定 |
+| `M4-3` | 生图接入（ComfyUI / WebUI / OpenAI Image）+ Image Captioning 识图 + 图库/Assets/CharX | `M3-5` | ⬜ | 对话内出图与识图流畅可用 |
+| `M4-4` | Expressions 表情差分立绘 + Tool Calling + Logprobs + CFG/Logit Bias + Stats 统计 | `M3-4` | ⬜ | 高阶参数与工具调用完整可用 |
+| `M4-5` | Data Maid 数据清理、全局设置搜索、MovingUI、多用户模式与长尾后端（NovelAI/Horde 等） | `M3-6` | ⬜ | 达到与原版 ST v1.19.1 功能基本齐平 |
+
+---
+
+### M5：Android `.apk` 原生发布与跨端同步
+| 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
+|---|---|---|---|---|
+| `M5-1` | 配置 Android SDK/NDK 与 Tauri 2 Android 工程，成功编出 `aarch64` `.apk` | `M1-7` | ⬜ | 真机安装 `.apk` 正常打开并完整跑通 M1/M2 核心玩法 |
+| `M5-2` | Android Kotlin 前台服务插件（Foreground Service + WakeLock） | `M5-1` | ⬜ | 生成中切后台回微信 1 分钟不中断 SSE 流 |
+| `M5-3` | Android SAF 文件选择器导入/导出 + 移动端触控/软键盘/省电深度调优 | `M5-1` | ⬜ | 手机可直接从相册/文件导入 PNG 角色卡与 JSON |
+| `M5-4` | 局域网 Wi-Fi 互传管理页与 PC ↔ Android 增量同步 | `M5-1` | ⬜ | 手机扫码或局域网页面即可一键同步 PC 端角色卡与记录 |
+
+---
+
+## 3. 如何查看与核验项目进度？（实操指南）
+
+你可以用 **4 种由浅入深的方式**随时掌握真实进度，不需要逐行看代码：
+
+### 方式 1：看两张表（10 秒全局视角）
+- **看“做到哪、下一步干啥”**：打开本文件 [`PROGRESS.md`](./PROGRESS.md) 顶部的**总览看板**与当前阶段任务表（云盘路径 `G:\我的云端硬盘\Project\Rust-SillyTavern\PROGRESS.md` 也可随时在手机/网页端查看）。
+- **看“距离原版酒馆全功能还差多少”**：打开 [`agent.md`](./agent.md) 第 5 节的 11 大功能域勾选清单。
+
+### 方式 2：看 Git 提交记录（追踪真实产出节奏）
+在 `D:\GAME\Rust-SillyTavern` 执行：
+```powershell
+git log --oneline -n 20        # 查看最近 20 次原子提交
+git log --stat -n 5            # 查看最近 5 次具体改了哪些文件
+```
+每次完成一个编号任务（如 `M0-1`、`M1-3`），都会有对应的一条规范提交，并同步到 Google 云盘。
+
+### 方式 3：跑本地自动化体检（防止“看起来做完了其实坏了”）
+激活项目 Rust 环境后运行：
+```powershell
+. .\scripts\use-rust.ps1
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+（进入 M0/M1 后，我们会在 `scripts/` 下提供一个一键 `scripts/status.ps1`，自动统计 `PROGRESS.md` / `agent.md` 的完成百分比并跑完所有测试，直接输出一份健康报告。）
+
+### 方式 4：用“黄金测试卡库”真机验收（最诚实的进度尺）
+在项目外（例如 `D:\GAME\ST-Test-Corpus\`，**不要放进 Git**）准备 5 组你平时真正在用的样本：
+1. **标准角色卡 + 常用预设 + 原版酒馆抓包 Prompt**（验 M1 Prompt 逐字一致）；
+2. **复杂递归/深度插入世界书卡**（验 M1/M2 世界书引擎）；
+3. **带复杂正则 + HTML/CSS/JS 状态栏的卡**（验 M2 双通道正则与 iframe 沙箱）；
+4. **依赖酒馆助手（JS-Slash-Runner）变量的卡**（验 M2 `TavernHelper` 桥接）；
+5. **几千楼的真实长聊天 `.jsonl`**（验 M1 SQLite 与虚拟滚动性能）。
+
+每个里程碑结束时，拿这 5 组真样本跑一遍，全部达标才算真正进入下一阶段。
+
+---
+
+## 4. 变更日志（Milestone Log）
+
+| 日期 | 里程碑/任务 | 摘要 | Commit |
+|---|---|---|---|
+| 2026-12-20 | `INIT-1` | 初始化仓库、`.gitignore` 与 `agent.md`（对标 ST v1.19.1 全功能与统一前端设计） | `3d16ed5` |
+| 2026-12-20 | `INIT-2`, `INIT-3` | `.toolchain/` 独立安装 Rust `1.100.1` + MSVC 编译验证 + 配置 Google 云盘 `gdrive` 远端同步 | `54ecf2c` |
+| 2026-12-20 | `Init` | 新增项目进度表 `PROGRESS.md` 并明确 M0–M5 任务拆分与验收标准 | *本次提交* |
