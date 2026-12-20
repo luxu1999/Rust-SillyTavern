@@ -27,6 +27,43 @@ fn get_o200k() -> Option<&'static CoreBPE> {
         .as_ref()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TokenBreakdown {
+    pub count: usize,
+    pub tokens: Vec<String>,
+}
+
+/// Counts tokens and returns decoded text slices (capped at 2000 slices for UI responsiveness).
+pub fn tokenize_with_slices(text: &str, kind: TokenizerKind) -> TokenBreakdown {
+    if text.is_empty() {
+        return TokenBreakdown {
+            count: 0,
+            tokens: Vec::new(),
+        };
+    }
+
+    let bpe = match kind {
+        TokenizerKind::Cl100kBase => get_cl100k(),
+        TokenizerKind::O200kBase => get_o200k(),
+        TokenizerKind::CharEstimate => None,
+    };
+
+    if let Some(bpe) = bpe {
+        let ids = bpe.encode_with_special_tokens(text);
+        let count = ids.len();
+        let tokens = ids
+            .into_iter()
+            .take(2000)
+            .map(|id| bpe.decode(vec![id]).unwrap_or_else(|_| format!("[{id}]")))
+            .collect();
+        return TokenBreakdown { count, tokens };
+    }
+
+    let count = estimate_tokens(text);
+    let tokens = text.chars().take(2000).map(|c| c.to_string()).collect();
+    TokenBreakdown { count, tokens }
+}
+
 /// Counts tokens using the selected tokenizer with a safe heuristic fallback.
 pub fn count_tokens(text: &str, kind: TokenizerKind) -> usize {
     if text.is_empty() {

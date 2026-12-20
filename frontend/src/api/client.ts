@@ -1,3 +1,9 @@
+import type {
+  ExtensionPromptInjection,
+  ImageAttachment,
+  TextAttachmentInput,
+} from '@/api/m3Client';
+
 export type ProviderKind =
   | 'open_ai_compatible'
   | 'anthropic'
@@ -301,9 +307,14 @@ export interface PromptRequestPayload {
   chat_id: string;
   preset_id?: string | null;
   character_id?: string | null;
+  group_id?: string | null;
+  speaker_character_id?: string | null;
   persona_id?: string | null;
   worldbook_ids: string[];
   author_note?: AuthorNoteConfig | null;
+  extension_prompts?: ExtensionPromptInjection[];
+  image_attachments?: ImageAttachment[];
+  text_attachments?: TextAttachmentInput[];
   tokenizer: TokenizerKind;
   mode: GenerateMode;
 }

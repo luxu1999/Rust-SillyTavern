@@ -1,5 +1,6 @@
 import { api } from '@/api/client';
 import { m2Api } from '@/api/m2Client';
+import { getCustomSlashHandler } from '@/compat/stShim';
 import { useAppStore } from '@/stores/appStore';
 
 export interface SlashCommandDef {
@@ -228,7 +229,26 @@ export async function executeStScript(rawScript: string): Promise<ScriptExecutio
         break;
       }
       default: {
-        toast = `Unknown command: ${cmd}`;
+        const customHandler = getCustomSlashHandler(cmd);
+        if (customHandler) {
+          const namedArgs: Record<string, string> = {};
+          const restTokens: string[] = [];
+          for (const token of args.split(/\s+/).filter(Boolean)) {
+            const eq = token.indexOf('=');
+            if (eq > 0 && !token.startsWith('=')) {
+              namedArgs[token.slice(0, eq)] = token.slice(eq + 1);
+            } else {
+              restTokens.push(token);
+            }
+          }
+          const valueArg = restTokens.join(' ') || pipe;
+          const result = await customHandler(namedArgs, valueArg);
+          if (result !== undefined && result !== null) {
+            pipe = typeof result === 'string' ? result : JSON.stringify(result);
+          }
+        } else {
+          toast = `Unknown command: ${cmd}`;
+        }
       }
     }
   }

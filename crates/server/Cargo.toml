@@ -13,6 +13,8 @@ chrono.workspace = true
 futures-util.workspace = true
 http.workspace = true
 rand.workspace = true
+regex.workspace = true
+reqwest.workspace = true
 rst-assets.workspace = true
 rst-core.workspace = true
 rst-llm.workspace = true
@@ -28,7 +30,7 @@ tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
-reqwest.workspace = true
 tower = { workspace = true, features = ["util"] }

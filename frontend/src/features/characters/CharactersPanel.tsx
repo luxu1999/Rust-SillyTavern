@@ -10,10 +10,14 @@ import {
   MessageSquarePlus,
   ArrowLeft,
   Save,
+  Users,
+  UserRound,
 } from 'lucide-react';
 import { api, type CharacterCard, type StoredCharacter } from '@/api/client';
 import { useAppStore } from '@/stores/appStore';
+import { useM3Store } from '@/stores/m3Store';
 import { useUiStore } from '@/stores/uiStore';
+import { GroupsPanel } from '@/features/characters/GroupsPanel';
 
 export function CharactersPanel() {
   const locale = useUiStore((s) => s.locale);
@@ -21,7 +25,9 @@ export function CharactersPanel() {
   const characters = useAppStore((s) => s.characters);
   const refreshCharacters = useAppStore((s) => s.refreshCharacters);
   const selectCharacterAndOpenChat = useAppStore((s) => s.selectCharacterAndOpenChat);
+  const groups = useM3Store((s) => s.groups);
 
+  const [panelTab, setPanelTab] = useState<'characters' | 'groups'>('characters');
   const [query, setQuery] = useState('');
   const [onlyFav, setOnlyFav] = useState(false);
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
@@ -228,6 +234,39 @@ export function CharactersPanel() {
 
   return (
     <div className="space-y-3 text-xs">
+      <div className="flex gap-1 border-b border-[var(--SmartThemeBorderColor)] pb-2">
+        <button
+          type="button"
+          onClick={() => setPanelTab('characters')}
+          className={[
+            'inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition',
+            panelTab === 'characters'
+              ? 'bg-[var(--rst-accent-soft)] text-[var(--rst-accent)]'
+              : 'text-[var(--rst-muted)] hover:bg-white/5 hover:text-[var(--SmartThemeBodyColor)]',
+          ].join(' ')}
+        >
+          <UserRound className="h-3.5 w-3.5" />
+          {zh ? `角色卡 (${characters.length})` : `Characters (${characters.length})`}
+        </button>
+        <button
+          type="button"
+          onClick={() => setPanelTab('groups')}
+          className={[
+            'inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition',
+            panelTab === 'groups'
+              ? 'bg-[var(--rst-accent-soft)] text-[var(--rst-accent)]'
+              : 'text-[var(--rst-muted)] hover:bg-white/5 hover:text-[var(--SmartThemeBodyColor)]',
+          ].join(' ')}
+        >
+          <Users className="h-3.5 w-3.5" />
+          {zh ? `群聊 (${groups.length})` : `Groups (${groups.length})`}
+        </button>
+      </div>
+
+      {panelTab === 'groups' ? (
+        <GroupsPanel />
+      ) : (
+        <>
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -400,6 +439,8 @@ export function CharactersPanel() {
             </div>
           ))}
         </div>
+      )}
+        </>
       )}
     </div>
   );

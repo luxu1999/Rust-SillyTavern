@@ -234,7 +234,7 @@ D:\GAME\Rust-SillyTavern\
 - [x] `P0` `M1` 聊天记录 `.jsonl` 实时无损导入/导出（含 `swipes`、`swipe_id`、`swipe_info`、`extra`）
 - [x] `P1` `M2` 主题（Theme JSON）与 Custom CSS 导入/导出
 - [x] `P1` `M2` 背景图与角色头像缩略图自动生成与缓存（`thumbnails`）
-- [ ] `P1` `M3` 自动聊天备份（`chat-backups`）与一键全量迁移备份包（导出/恢复）
+- [x] `P1` `M3` 自动聊天备份（`chat-backups`）与一键全量迁移备份包（导出/恢复）
 - [ ] `P2` `M4` 数据清理工具（Data Maid：扫描清理孤儿聊天、无用备份、冗余缓存图片）
 
 ### 5.3 LLM API 接入与连接管理（`crates/llm`）
@@ -277,7 +277,7 @@ D:\GAME\Rust-SillyTavern\
 - [x] `P1` `M2` **聊天分支与书签（Branches & Checkpoints / Bookmarks）**，支持可视化分支树切换
 - [x] `P1` `M2` 聊天记录全文搜索（基于 SQLite FTS5）与按楼层跳转
 - [x] `P1` `M2` 批量编辑模式（Bulk Edit Overlay：多选删除/隐藏/分支）
-- [ ] `P1` `M3` **群聊（Group Chats）**：多角色成员管理、发言策略（自然顺序 / 列表顺序 / 手动点名 / 静音 / 合并卡片模式）、群聊头像合成
+- [x] `P1` `M3` **群聊（Group Chats）**：多角色成员管理、发言策略（自然顺序 / 列表顺序 / 手动点名 / 静音 / 合并卡片模式）、群聊头像合成
 - [ ] `P2` `M4` 聊天统计（Stats：总字数、消息数、生成耗时/Tokens per second）、输入区 Markdown 快捷格式化、全键盘快捷键与无障碍（a11y）
 
 ### 5.6 角色卡、用户人设与资产管理
@@ -307,9 +307,9 @@ D:\GAME\Rust-SillyTavern\
 - [ ] `P2` `M4` MovingUI 可拖拽/自定义面板布局与预设保存
 
 ### 5.9 多模态与官方内置扩展全家桶
-- [ ] `P1` `M3` **Attachments / Data Bank**：消息附带图片（多模态 Vision）与文档（TXT/MD/PDF）注入上下文
-- [ ] `P1` `M3` **Memory / Summarize**：基于 LLM 自动生成/滚动更新对话总结并注入 Prompt
-- [ ] `P1` `M3` **Token Counter**：独立分词调试弹窗，实时高亮 Token 切分结果
+- [x] `P1` `M3` **Attachments / Data Bank**：消息附带图片（多模态 Vision）与文档（TXT/MD/PDF）注入上下文
+- [x] `P1` `M3` **Memory / Summarize**：基于 LLM 自动生成/滚动更新对话总结并注入 Prompt
+- [x] `P1` `M3` **Token Counter**：独立分词调试弹窗，实时高亮 Token 切分结果
 - [ ] `P2` `M4` **Vectors（向量存储 / RAG）**：支持聊天记录、世界书、Data Bank 切片向量化（本地/API Embedding）与相似度召回
 - [ ] `P2` `M4` **Translate（翻译）**：输入翻译、AI 回复自动翻译与双语对照显示
 - [ ] `P2` `M4` **TTS & Audio Player**：接入 OpenAI TTS / Edge TTS / GPT-SoVITS / ElevenLabs / 系统语音，支持角色音色绑定与自动朗读
@@ -319,12 +319,12 @@ D:\GAME\Rust-SillyTavern\
 - [ ] `P3` `M4` **Expressions / Sprites（表情差分立绘）**、情绪分类（Classify）与 Live2D/VRM 扩展接入
 
 ### 5.10 老 JS 扩展生态兼容层（`frontend/src/compat/` + `crates/server`）
-- [ ] `P1` `M3` Rust 扩展文件代理 + **ES Module 相对路径动态重写**（映射 `script.js`、`scripts/extensions.js`、`scripts/world-info.js`、`scripts/slash-commands.js`、`scripts/power-user.js` 等）
-- [ ] `P1` `M3` 第三方扩展管理器：通过 GitHub URL 直接下载 ZIP / 纯 Rust 拉取安装、版本更新、启停开关、卸载（Windows 与 Android 均不依赖系统 `git`）
-- [ ] `P1` `M3` **`window.SillyTavern.getContext()` 完整核心契约**：暴露 `chat`、`characters`、`characterId`、`extensionSettings`、`saveSettingsDebounced`、`setExtensionPrompt`、`registerSlashCommand`、`executeSlashCommands`、`substituteParams`、`callGenericPopup`、`getRequestHeaders`、`onlineStatus` 等
-- [ ] `P1` `M3` **`eventSource` 与 `event_types` 事件总线**：覆盖 `APP_READY`、`CHAT_CHANGED`、`MESSAGE_SENT`、`MESSAGE_RECEIVED`、`MESSAGE_UPDATED`、`MESSAGE_DELETED`、`MESSAGE_SWIPED`、`GENERATION_STARTED`、`GENERATION_ENDED`、`GENERATION_AFTER_COMMANDS`、`WORLDINFO_UPDATED`、`SETTINGS_LOADED` 等
-- [ ] `P1` `M3` 经典扩展设置隔离挂载容器（`#extensions_settings` / `#extensions_settings2`）+ 兼容模式按需加载轻量 jQuery
-- [ ] `P2` `M3` 社区 Top 20 热门第三方扩展实测适配清单与兼容性文档
+- [x] `P1` `M3` Rust 扩展文件代理 + **ES Module 相对路径动态重写**（映射 `script.js`、`scripts/extensions.js`、`scripts/world-info.js`、`scripts/slash-commands.js`、`scripts/power-user.js` 等）
+- [x] `P1` `M3` 第三方扩展管理器：通过 GitHub URL 直接下载 ZIP / 纯 Rust 拉取安装、版本更新、启停开关、卸载（Windows 与 Android 均不依赖系统 `git`）
+- [x] `P1` `M3` **`window.SillyTavern.getContext()` 完整核心契约**：暴露 `chat`、`characters`、`characterId`、`extensionSettings`、`saveSettingsDebounced`、`setExtensionPrompt`、`registerSlashCommand`、`executeSlashCommands`、`substituteParams`、`callGenericPopup`、`getRequestHeaders`、`onlineStatus` 等
+- [x] `P1` `M3` **`eventSource` 与 `event_types` 事件总线**：覆盖 `APP_READY`、`CHAT_CHANGED`、`MESSAGE_SENT`、`MESSAGE_RECEIVED`、`MESSAGE_UPDATED`、`MESSAGE_DELETED`、`MESSAGE_SWIPED`、`GENERATION_STARTED`、`GENERATION_ENDED`、`GENERATION_AFTER_COMMANDS`、`WORLDINFO_UPDATED`、`SETTINGS_LOADED` 等
+- [x] `P1` `M3` 经典扩展设置隔离挂载容器（`#extensions_settings` / `#extensions_settings2`）+ 兼容模式按需加载轻量 jQuery
+- [x] `P2` `M3` 社区 Top 20 热门第三方扩展实测适配清单与兼容性文档
 
 ### 5.11 安全、多用户与跨端同步
 - [x] `P0` `M1` Loopback 随机 Session Token 与严格 Origin 校验

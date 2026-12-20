@@ -19,13 +19,29 @@ use rst_llm::{
     list_models as llm_list_models, stream_chat_completion, test_connection as llm_test_connection,
 };
 use rst_prompt::{
-    AssembledPrompt, AuthorNoteConfig, ChatTurnInput, MacroContext, PromptAssemblyInput,
-    PromptMessage, PromptRole, TokenizerKind, assemble_chat_prompt,
+    AssembledPrompt, AuthorNoteConfig, ChatTurnInput, ImageAttachment, MacroContext,
+    PromptAssemblyInput, PromptMessage, PromptRole, TokenizerKind, assemble_chat_prompt,
 };
 use rst_storage::flatten_vars_to_strings;
 
 use crate::AppState;
 use crate::routes::{ApiResult, api_err, internal_err};
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExtensionPromptInjection {
+    pub key: String,
+    pub value: String,
+    #[serde(default)]
+    pub depth: u32,
+    #[serde(default)]
+    pub role: Option<u8>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TextAttachmentInput {
+    pub name: String,
+    pub content: String,
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct PromptRequestParams {
@@ -35,11 +51,21 @@ pub struct PromptRequestParams {
     #[serde(default)]
     pub character_id: Option<String>,
     #[serde(default)]
+    pub group_id: Option<String>,
+    #[serde(default)]
+    pub speaker_character_id: Option<String>,
+    #[serde(default)]
     pub persona_id: Option<String>,
     #[serde(default)]
     pub worldbook_ids: Vec<String>,
     #[serde(default)]
     pub author_note: Option<AuthorNoteConfig>,
+    #[serde(default)]
+    pub extension_prompts: Vec<ExtensionPromptInjection>,
+    #[serde(default)]
+    pub image_attachments: Vec<ImageAttachment>,
+    #[serde(default)]
+    pub text_attachments: Vec<TextAttachmentInput>,
     #[serde(default)]
     pub tokenizer: TokenizerKind,
     /// Generation mode: `normal` | `regenerate` | `continue` | `impersonate`
@@ -81,6 +107,10 @@ pub struct GeneratePayload {
     #[serde(flatten)]
     pub prompt: PromptRequestParams,
     pub llm: LlmConnectionInput,
+}
+
+pub fn resolve_llm_config_public(state: &AppState, input: &LlmConnectionInput) -> LlmRequestConfig {
+    resolve_llm_config(state, input, &ChatCompletionPreset::default())
 }
 
 fn resolve_llm_config(
@@ -146,8 +176,88 @@ fn build_prompt_bundle(
         default_chat_preset()
     };
 
-    let char_id = params.character_id.clone().or(chat.character_id.clone());
-    let character = match char_id {
+    // Resolve active character — supports Group Chat speaker selection (Manual / Natural Mention / Round-Robin)
+    let mut effective_char_id = params.character_id.clone().or(chat.character_id.clone());
+    let mut group_context_note: Option<String> = None;
+
+    let resolved_group_id = params.group_id.clone().or_else(|| {
+        chat.header
+            .chat_metadata
+            .get("group_id")
+            .and_then(serde_json::Value::as_str)
+            .map(ToString::to_string)
+    });
+
+    if let Some(ref gid) = resolved_group_id
+        && let Ok(Some(group)) = state.storage.get_group(gid)
+    {
+        let active_members: Vec<rst_storage::StoredCharacter> = group
+            .members
+            .iter()
+            .filter(|mid| !group.muted.contains(mid))
+            .filter_map(|mid| state.storage.get_character(mid).ok().flatten())
+            .collect();
+
+        if !active_members.is_empty() {
+            let last_msg_text = chat
+                .messages
+                .last()
+                .map(|m| m.content.to_lowercase())
+                .unwrap_or_default();
+            let last_speaker_name = chat
+                .messages
+                .iter()
+                .rev()
+                .find(|m| m.role == "assistant")
+                .map(|m| m.name.as_str())
+                .unwrap_or("");
+
+            let chosen = params
+                .speaker_character_id
+                .as_ref()
+                .and_then(|sid| active_members.iter().find(|m| &m.id == sid))
+                .or_else(|| {
+                    // Strategy 0: Natural Order — prefer character mentioned in latest message
+                    if group.activation_strategy == 0 {
+                        active_members
+                            .iter()
+                            .find(|m| last_msg_text.contains(&m.name.to_lowercase()))
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    // Round-robin fallback avoiding immediate self-response unless allowed
+                    if let Some(pos) = active_members
+                        .iter()
+                        .position(|m| m.name == last_speaker_name)
+                    {
+                        if group.allow_self_responses {
+                            Some(&active_members[pos])
+                        } else {
+                            Some(&active_members[(pos + 1) % active_members.len()])
+                        }
+                    } else {
+                        active_members.first()
+                    }
+                })
+                .unwrap_or(&active_members[0]);
+
+            effective_char_id = Some(chosen.id.clone());
+
+            let roster = active_members
+                .iter()
+                .map(|m| format!("- {}: {}", m.name, m.card.data.personality))
+                .collect::<Vec<_>>()
+                .join("\n");
+            group_context_note = Some(format!(
+                "[Group Chat: {}]\nActive participants:\n{}\nReply strictly as {}.",
+                group.name, roster, chosen.name
+            ));
+        }
+    }
+
+    let character = match effective_char_id {
         Some(ref cid) => state
             .storage
             .get_character(cid)
@@ -294,7 +404,7 @@ fn build_prompt_bundle(
         .unwrap_or_default();
     let global_vars_map = state.storage.get_global_variables().unwrap_or_default();
 
-    let assembled = assemble_chat_prompt(PromptAssemblyInput {
+    let mut assembled = assemble_chat_prompt(PromptAssemblyInput {
         preset: &preset,
         character: character.as_ref(),
         persona: persona.as_ref(),
@@ -311,6 +421,103 @@ fn build_prompt_bundle(
             ..Default::default()
         },
     });
+
+    // Inject active chat Summary (M3-5 Memory/Summarize)
+    if let Ok(summary) = state.storage.get_chat_summary(&params.chat_id)
+        && summary.enabled
+        && !summary.text.trim().is_empty()
+    {
+        let idx = assembled
+            .messages
+            .len()
+            .saturating_sub(summary.depth as usize);
+        assembled.messages.insert(
+            idx,
+            PromptMessage {
+                role: PromptRole::System,
+                content: format!("[Story Summary]\n{}", summary.text.trim()),
+                name: None,
+                images: Vec::new(),
+            },
+        );
+    }
+
+    // Inject Group Chat roster framing if in a group
+    if let Some(group_note) = group_context_note {
+        assembled.messages.insert(
+            0,
+            PromptMessage {
+                role: PromptRole::System,
+                content: group_note,
+                name: None,
+                images: Vec::new(),
+            },
+        );
+    }
+
+    // Inject ST-Compat `setExtensionPrompt` entries (M3-3)
+    for ext_p in &params.extension_prompts {
+        if ext_p.value.trim().is_empty() {
+            continue;
+        }
+        let role = match ext_p.role {
+            Some(1) => PromptRole::User,
+            Some(2) => PromptRole::Assistant,
+            _ => PromptRole::System,
+        };
+        let idx = assembled
+            .messages
+            .len()
+            .saturating_sub(ext_p.depth as usize);
+        assembled.messages.insert(
+            idx,
+            PromptMessage {
+                role,
+                content: ext_p.value.clone(),
+                name: None,
+                images: Vec::new(),
+            },
+        );
+    }
+
+    // Inject Data Bank / Text file attachments (M3-5)
+    if !params.text_attachments.is_empty() {
+        let docs = params
+            .text_attachments
+            .iter()
+            .map(|d| format!("[Attachment: {}]\n{}", d.name, d.content))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let idx = assembled.messages.len().saturating_sub(1);
+        assembled.messages.insert(
+            idx,
+            PromptMessage {
+                role: PromptRole::System,
+                content: docs,
+                name: None,
+                images: Vec::new(),
+            },
+        );
+    }
+
+    // Attach multimodal Vision images to the last user message (M3-5)
+    if !params.image_attachments.is_empty() {
+        if let Some(last_user) = assembled
+            .messages
+            .iter_mut()
+            .rev()
+            .find(|m| m.role == PromptRole::User)
+        {
+            last_user.images.extend(params.image_attachments.clone());
+        } else {
+            assembled.messages.push(PromptMessage {
+                role: PromptRole::User,
+                content: "Describe or respond to the attached image(s).".to_string(),
+                name: None,
+                images: params.image_attachments.clone(),
+            });
+        }
+    }
 
     Ok(PreparedPromptBundle {
         assembled,

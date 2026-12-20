@@ -35,10 +35,22 @@ pub async fn stream_gemini(
     for m in messages {
         match m.role {
             PromptRole::System => system_parts.push(m.content.as_str()),
-            PromptRole::User => contents.push(json!({
-                "role": "user",
-                "parts": [{ "text": m.content }]
-            })),
+            PromptRole::User => {
+                let mut parts: Vec<Value> = m
+                    .images
+                    .iter()
+                    .map(|img| {
+                        json!({
+                            "inlineData": {
+                                "mimeType": img.mime_type,
+                                "data": img.base64_data
+                            }
+                        })
+                    })
+                    .collect();
+                parts.push(json!({ "text": m.content }));
+                contents.push(json!({ "role": "user", "parts": parts }));
+            }
             PromptRole::Assistant => contents.push(json!({
                 "role": "model",
                 "parts": [{ "text": m.content }]

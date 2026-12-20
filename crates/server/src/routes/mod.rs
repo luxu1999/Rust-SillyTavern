@@ -3,6 +3,7 @@ pub mod characters;
 pub mod chats;
 pub mod generate;
 pub mod m2_api;
+pub mod m3_api;
 
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::routing::{get, patch, post, put};
@@ -159,6 +160,48 @@ pub fn api_router() -> Router<AppState> {
         .route(
             "/profiles/{id}",
             axum::routing::delete(m2_api::delete_profile),
+        )
+        // M3: Extensions Manager, Groups, Tokenizer, Summarize, Backups
+        .route("/extensions", get(m3_api::list_extensions))
+        .route(
+            "/extensions/install-url",
+            post(m3_api::install_extension_url),
+        )
+        .route(
+            "/extensions/install-zip",
+            post(m3_api::install_extension_zip),
+        )
+        .route("/extensions/{id}/toggle", put(m3_api::toggle_extension))
+        .route(
+            "/extensions/{id}",
+            axum::routing::delete(m3_api::delete_extension),
+        )
+        .route(
+            "/groups",
+            get(m3_api::list_groups).post(m3_api::upsert_group),
+        )
+        .route(
+            "/groups/{id}",
+            put(m3_api::update_group).delete(m3_api::delete_group),
+        )
+        .route(
+            "/groups/{id}/chats",
+            get(m3_api::list_group_chats).post(m3_api::create_group_chat),
+        )
+        .route("/tokenizer/count", post(m3_api::count_tokens_api))
+        .route(
+            "/chats/{id}/summary",
+            get(m3_api::get_chat_summary).put(m3_api::put_chat_summary),
+        )
+        .route("/chats/{id}/summarize", post(m3_api::summarize_chat))
+        .route(
+            "/backups",
+            get(m3_api::list_backups).post(m3_api::create_chat_backup),
+        )
+        .route("/backups/{filename}/restore", post(m3_api::restore_backup))
+        .route(
+            "/backups/{filename}",
+            axum::routing::delete(m3_api::delete_backup),
         )
         // Prompt Inspector & LLM Streaming Gateway
         .route("/prompt/preview", post(generate::preview_prompt))

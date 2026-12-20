@@ -5,6 +5,7 @@ pub mod error;
 pub mod migrations;
 pub mod repo;
 pub mod repo_m2;
+pub mod repo_m3;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -23,6 +24,7 @@ pub use repo_m2::{
     ConnectionProfile, QuickReplyItem, QuickReplySet, StoredRegexScript, StoredTheme,
     flatten_vars_to_strings,
 };
+pub use repo_m3::{ChatSummaryData, StoredGroup};
 
 /// Thread-safe handle to the local SQLite database.
 #[derive(Clone)]

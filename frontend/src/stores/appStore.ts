@@ -17,6 +17,9 @@ import {
   type StoredWorldbookSummary,
   type TokenizerKind,
 } from '@/api/client';
+import { m3Api } from '@/api/m3Client';
+import { getActiveExtensionPrompts, stEventSource, ST_EVENT_TYPES } from '@/compat/stShim';
+import { useM3Store } from '@/stores/m3Store';
 
 export interface ConnectionSettings {
   provider: ProviderKind;
@@ -61,6 +64,7 @@ interface AppDataState {
   refreshSecrets: () => Promise<void>;
 
   selectCharacterAndOpenChat: (characterId: string) => Promise<void>;
+  openGroupChat: (groupId: string) => Promise<void>;
   openChat: (chatId: string) => Promise<void>;
   createNewChatForActiveChar: () => Promise<void>;
   closeChatToWelcome: () => void;
@@ -73,7 +77,7 @@ interface AppDataState {
   setTokenizer: (tok: TokenizerKind) => Promise<void>;
 
   sendUserMessageAndGenerate: (text: string) => Promise<void>;
-  runGenerate: (mode: GenerateMode) => Promise<void>;
+  runGenerate: (mode: GenerateMode, speakerCharacterId?: string) => Promise<void>;
   abortActiveGeneration: () => Promise<void>;
   clearImpersonateDraft: () => void;
   clearError: () => void;
@@ -216,11 +220,13 @@ export const useAppStore = create<AppDataState>((set, get) => ({
   },
 
   selectCharacterAndOpenChat: async (characterId) => {
+    useM3Store.getState().setActiveGroupId(null);
     const character = await api.getCharacter(characterId);
     const charChats = await api.listChats(characterId);
     if (charChats.length > 0) {
       const detail = await api.getChat(charChats[0].id);
       set({ activeCharacter: character, activeChat: detail, lastError: null });
+      void stEventSource.emit(ST_EVENT_TYPES.CHAT_CHANGED, detail.id);
     } else {
       const persona = get().personas.find((p) => p.id === get().activePersonaId);
       const created = await api.createChat({
@@ -229,11 +235,31 @@ export const useAppStore = create<AppDataState>((set, get) => ({
       });
       await get().refreshChats();
       set({ activeCharacter: character, activeChat: created, lastError: null });
+      void stEventSource.emit(ST_EVENT_TYPES.CHAT_CHANGED, created.id);
+    }
+  },
+
+  openGroupChat: async (groupId) => {
+    const groupChats = await m3Api.listGroupChats(groupId);
+    if (groupChats.length > 0) {
+      await get().openChat(groupChats[0].id);
+      useM3Store.getState().setActiveGroupId(groupId);
+    } else {
+      const persona = get().personas.find((p) => p.id === get().activePersonaId);
+      const created = await m3Api.createGroupChat(groupId, persona?.name || 'User');
+      await get().refreshChats();
+      useM3Store.getState().setActiveGroupId(groupId);
+      set({ activeCharacter: null, activeChat: created, lastError: null });
+      void stEventSource.emit(ST_EVENT_TYPES.CHAT_CHANGED, created.id);
     }
   },
 
   openChat: async (chatId) => {
     const detail = await api.getChat(chatId);
+    const rawGroupId = detail.header.chat_metadata?.group_id;
+    const groupId = typeof rawGroupId === 'string' && rawGroupId.trim() ? rawGroupId : null;
+    useM3Store.getState().setActiveGroupId(groupId);
+
     let character: StoredCharacter | null = null;
     if (detail.character_id) {
       try {
@@ -243,20 +269,33 @@ export const useAppStore = create<AppDataState>((set, get) => ({
       }
     }
     set({ activeChat: detail, activeCharacter: character, lastError: null });
+    void stEventSource.emit(ST_EVENT_TYPES.CHAT_CHANGED, detail.id);
   },
 
   createNewChatForActiveChar: async () => {
     const { activeCharacter, personas, activePersonaId } = get();
     const persona = personas.find((p) => p.id === activePersonaId);
+    const activeGroupId = useM3Store.getState().activeGroupId;
+    if (activeGroupId) {
+      const created = await m3Api.createGroupChat(activeGroupId, persona?.name || 'User');
+      await get().refreshChats();
+      set({ activeCharacter: null, activeChat: created, lastError: null });
+      void stEventSource.emit(ST_EVENT_TYPES.CHAT_CHANGED, created.id);
+      return;
+    }
     const created = await api.createChat({
       character_id: activeCharacter?.id ?? null,
       user_name: persona?.name || 'User',
     });
     await get().refreshChats();
     set({ activeChat: created, lastError: null });
+    void stEventSource.emit(ST_EVENT_TYPES.CHAT_CHANGED, created.id);
   },
 
-  closeChatToWelcome: () => set({ activeChat: null }),
+  closeChatToWelcome: () => {
+    useM3Store.getState().setActiveGroupId(null);
+    set({ activeChat: null });
+  },
 
   setActivePresetId: async (id) => {
     set({ activePresetId: id });
@@ -291,15 +330,23 @@ export const useAppStore = create<AppDataState>((set, get) => ({
   },
 
   sendUserMessageAndGenerate: async (text) => {
+    const m3 = useM3Store.getState();
+    const hasAttachments = m3.pendingImages.length > 0 || m3.pendingDocs.length > 0;
     const trimmed = text.trim();
-    if (!trimmed || get().isGenerating) return;
+    if ((!trimmed && !hasAttachments) || get().isGenerating) return;
+    const messageBody =
+      trimmed ||
+      [
+        ...m3.pendingImages.map((img) => `[Image: ${img.name || 'image'}]`),
+        ...m3.pendingDocs.map((doc) => `[Document: ${doc.name}]`),
+      ].join(' ');
 
     let chat = get().activeChat;
     if (!chat) {
       const persona = get().personas.find((p) => p.id === get().activePersonaId);
       chat = await api.createChat({
         character_id: get().activeCharacter?.id ?? null,
-        title: trimmed.slice(0, 32),
+        title: messageBody.slice(0, 32),
         user_name: persona?.name || 'User',
       });
       await get().refreshChats();
@@ -312,7 +359,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
     const appended = await api.appendMessage(chat.id, {
       role: 'user',
       name: userName,
-      content: trimmed,
+      content: messageBody,
     });
     set((state) => ({
       activeChat: state.activeChat
@@ -320,14 +367,21 @@ export const useAppStore = create<AppDataState>((set, get) => ({
         : null,
       lastError: null,
     }));
+    void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_SENT, appended.mes_index);
 
     await get().runGenerate('normal');
   },
 
-  runGenerate: async (mode) => {
+  runGenerate: async (mode, speakerCharacterId) => {
     const state = get();
     const chat = state.activeChat;
     if (!chat || state.isGenerating) return;
+
+    const m3State = useM3Store.getState();
+    const imageAttachments = m3State.pendingImages;
+    const textAttachments = m3State.pendingDocs;
+    const activeGroupId = m3State.activeGroupId;
+    const extensionPrompts = getActiveExtensionPrompts();
 
     activeAbortController?.abort();
     activeAbortController = new AbortController();
@@ -339,6 +393,10 @@ export const useAppStore = create<AppDataState>((set, get) => ({
       streamingMode: mode,
       lastError: null,
     });
+    if (imageAttachments.length > 0 || textAttachments.length > 0) {
+      m3State.clearPendingAttachments();
+    }
+    void stEventSource.emit(ST_EVENT_TYPES.GENERATION_STARTED, mode);
 
     const llm: LlmConnectionPayload = {
       provider: state.connection.provider,
@@ -351,9 +409,14 @@ export const useAppStore = create<AppDataState>((set, get) => ({
         chat_id: chat.id,
         preset_id: state.activePresetId,
         character_id: state.activeCharacter?.id ?? chat.character_id,
+        group_id: activeGroupId,
+        speaker_character_id: speakerCharacterId ?? null,
         persona_id: state.activePersonaId,
         worldbook_ids: state.activeWorldbookIds,
         author_note: state.authorNote.content.trim() ? state.authorNote : null,
+        extension_prompts: extensionPrompts,
+        image_attachments: imageAttachments,
+        text_attachments: textAttachments,
         tokenizer: state.tokenizer,
         mode,
         llm,
@@ -374,6 +437,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
               streamingMode: null,
               impersonateDraft: payload.text,
             });
+            void stEventSource.emit(ST_EVENT_TYPES.GENERATION_ENDED, 0);
             return;
           }
           if (payload.message) {
@@ -393,6 +457,8 @@ export const useAppStore = create<AppDataState>((set, get) => ({
               };
             });
             void get().refreshChats();
+            void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_RECEIVED, savedMsg.mes_index);
+            void stEventSource.emit(ST_EVENT_TYPES.GENERATION_ENDED, savedMsg.mes_index);
           } else {
             set({
               isGenerating: false,
@@ -400,6 +466,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
               streamingReasoning: '',
               streamingMode: null,
             });
+            void stEventSource.emit(ST_EVENT_TYPES.GENERATION_ENDED, 0);
           }
         },
         onError: (error) => {
@@ -410,6 +477,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
             streamingMode: null,
             lastError: error,
           });
+          void stEventSource.emit(ST_EVENT_TYPES.GENERATION_ENDED, 0);
         },
       },
       activeAbortController.signal,
@@ -436,14 +504,19 @@ export const useAppStore = create<AppDataState>((set, get) => ({
   openPromptInspector: async () => {
     const s = get();
     if (!s.activeChat) return;
+    const m3 = useM3Store.getState();
     try {
       const preview = await api.previewPrompt({
         chat_id: s.activeChat.id,
         preset_id: s.activePresetId,
         character_id: s.activeCharacter?.id ?? s.activeChat.character_id,
+        group_id: m3.activeGroupId,
         persona_id: s.activePersonaId,
         worldbook_ids: s.activeWorldbookIds,
         author_note: s.authorNote.content.trim() ? s.authorNote : null,
+        extension_prompts: getActiveExtensionPrompts(),
+        image_attachments: m3.pendingImages,
+        text_attachments: m3.pendingDocs,
         tokenizer: s.tokenizer,
         mode: 'normal',
       });

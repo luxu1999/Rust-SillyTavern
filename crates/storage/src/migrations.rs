@@ -156,9 +156,29 @@ CREATE TABLE IF NOT EXISTS connection_profiles (
 );
 "#,
     },
+    Migration {
+        version: 3,
+        name: "m3_groups_and_group_chats",
+        sql: r#"
+CREATE TABLE IF NOT EXISTS groups (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    members_json TEXT NOT NULL DEFAULT '[]',
+    muted_json TEXT NOT NULL DEFAULT '[]',
+    activation_strategy INTEGER NOT NULL DEFAULT 0,
+    allow_self_responses INTEGER NOT NULL DEFAULT 0,
+    raw_json TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+ALTER TABLE chats ADD COLUMN group_id TEXT REFERENCES groups(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_chats_group_id ON chats(group_id);
+"#,
+    },
 ];
 
-pub const LATEST_VERSION: u32 = 2;
+pub const LATEST_VERSION: u32 = 3;
 
 fn ensure_migrations_table(conn: &Connection) -> StorageResult<()> {
     conn.execute_batch(

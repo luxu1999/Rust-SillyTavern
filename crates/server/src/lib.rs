@@ -4,6 +4,7 @@
 
 pub mod auth;
 pub mod error;
+pub mod extensions;
 pub mod routes;
 
 use std::borrow::Cow;
@@ -140,6 +141,14 @@ pub fn build_router(
 
     let mut router = Router::new()
         .route("/__rst_auth", axum::routing::get(auth::bootstrap_session))
+        .route(
+            "/compat/st-shim/{module}",
+            axum::routing::get(routes::m3_api::serve_compat_module),
+        )
+        .route(
+            "/scripts/extensions/third-party/{ext_id}/{*file}",
+            axum::routing::get(routes::m3_api::serve_third_party_extension_file),
+        )
         .nest("/api", api_router)
         .with_state(state);
 

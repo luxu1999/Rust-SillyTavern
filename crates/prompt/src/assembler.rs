@@ -28,11 +28,19 @@ impl PromptRole {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageAttachment {
+    pub mime_type: String,
+    pub base64_data: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PromptMessage {
     pub role: PromptRole,
     pub content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageAttachment>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +267,7 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
                     role: PromptRole::from_opt_str(item.role.as_deref()),
                     content,
                     name: None,
+                    images: Vec::new(),
                 },
             });
         }
@@ -277,6 +286,7 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
                     role: PromptRole::System,
                     content: expanded,
                     name: None,
+                    images: Vec::new(),
                 },
             });
         }
@@ -328,6 +338,7 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
                 role: turn.role,
                 content: expanded,
                 name: None,
+                images: Vec::new(),
             },
         });
     }
@@ -347,6 +358,7 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
                     role: inj.role,
                     content: inj.content,
                     name: None,
+                    images: Vec::new(),
                 },
             },
         );

@@ -76,6 +76,7 @@ pub async fn test_connection(mut config: LlmRequestConfig) -> ConnectionTestResu
         role: rst_prompt::PromptRole::User,
         content: "Reply with OK.".to_string(),
         name: None,
+        images: Vec::new(),
     }];
 
     match stream_chat_completion(config, probe).await {

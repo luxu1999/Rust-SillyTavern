@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Regex,
   Braces,
@@ -10,17 +10,39 @@ import {
   Play,
   Save,
   ShieldCheck,
+  BookText,
+  Hash,
+  Download,
+  Sparkles,
+  Loader2,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
+import type { TokenizerKind } from '@/api/client';
 import {
   m2Api,
   type QuickReplySet,
   type RegexScript,
 } from '@/api/m2Client';
+import {
+  m3Api,
+  type ChatSummaryData,
+  type TokenBreakdown,
+} from '@/api/m3Client';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
+import { useM3Store } from '@/stores/m3Store';
 import { useUiStore } from '@/stores/uiStore';
 
-type ExtTab = 'regex' | 'variables' | 'qr' | 'compat';
+type ExtTab = 'regex' | 'variables' | 'qr' | 'summary' | 'tokenizer' | 'compat';
+
+const TOKEN_PILL_COLORS = [
+  'bg-sky-500/20 text-sky-200 border-sky-400/30',
+  'bg-emerald-500/20 text-emerald-200 border-emerald-400/30',
+  'bg-amber-500/20 text-amber-200 border-amber-400/30',
+  'bg-purple-500/20 text-purple-200 border-purple-400/30',
+  'bg-rose-500/20 text-rose-200 border-rose-400/30',
+] as const;
 
 export function ExtensionsHubPanel() {
   const locale = useUiStore((s) => s.locale);
@@ -30,6 +52,8 @@ export function ExtensionsHubPanel() {
 
   const activeChat = useAppStore((s) => s.activeChat);
   const activeCharacter = useAppStore((s) => s.activeCharacter);
+  const connection = useAppStore((s) => s.connection);
+  const defaultTokenizer = useAppStore((s) => s.tokenizer);
 
   const regexScripts = useM2Store((s) => s.regexScripts);
   const presetRegexScripts = useM2Store((s) => s.presetRegexScripts);
@@ -43,6 +67,14 @@ export function ExtensionsHubPanel() {
   const refreshChatVars = useM2Store((s) => s.refreshChatVars);
   const setAllowIframeScripts = useM2Store((s) => s.setAllowIframeScripts);
 
+  const extensions = useM3Store((s) => s.extensions);
+  const extensionLoadStatus = useM3Store((s) => s.extensionLoadStatus);
+  const legacyCompatEnabled = useM3Store((s) => s.legacyCompatEnabled);
+  const chatSummary = useM3Store((s) => s.chatSummary);
+  const refreshExtensions = useM3Store((s) => s.refreshExtensions);
+  const refreshChatSummary = useM3Store((s) => s.refreshChatSummary);
+  const setLegacyCompatEnabled = useM3Store((s) => s.setLegacyCompatEnabled);
+
   const [tab, setTab] = useState<ExtTab>('regex');
   const [editingRegex, setEditingRegex] = useState<RegexScript | null>(null);
   const [testInput, setTestInput] = useState('');
@@ -51,7 +83,29 @@ export function ExtensionsHubPanel() {
   const [varJsonDraft, setVarJsonDraft] = useState('');
   const [varNotice, setVarNotice] = useState<string | null>(null);
   const [qrSetDraft, setQrSetDraft] = useState<QuickReplySet | null>(null);
+
+  // M3 Summary state
+  const [summaryDraft, setSummaryDraft] = useState<ChatSummaryData>(chatSummary);
+  const [summaryBusy, setSummaryBusy] = useState(false);
+  const [summaryNotice, setSummaryNotice] = useState<string | null>(null);
+
+  // M3 Token Counter state
+  const [tokText, setTokText] = useState('');
+  const [tokKind, setTokKind] = useState<TokenizerKind>(defaultTokenizer);
+  const [tokResult, setTokResult] = useState<TokenBreakdown | null>(null);
+
+  // M3 Extension Manager state
+  const [extUrl, setExtUrl] = useState('');
+  const [extBranch, setExtBranch] = useState('');
+  const [extBusy, setExtBusy] = useState(false);
+  const [extNotice, setExtNotice] = useState<string | null>(null);
+
   const regexFileRef = useRef<HTMLInputElement>(null);
+  const extZipRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setSummaryDraft(chatSummary);
+  }, [chatSummary]);
 
   const cardRegexScripts: RegexScript[] = Array.isArray(
     (activeCharacter?.card.data.extensions as { regex_scripts?: RegexScript[] } | undefined)
@@ -121,8 +175,10 @@ export function ExtensionsHubPanel() {
           [
             ['regex', Regex, zh ? '正则' : 'Regex'],
             ['variables', Braces, zh ? '变量' : 'Variables'],
-            ['qr', Zap, zh ? '快捷回复' : 'Quick Replies'],
-            ['compat', Puzzle, zh ? 'ST 兼容/沙箱' : 'ST-Compat'],
+            ['qr', Zap, zh ? '快捷回复' : 'QR'],
+            ['summary', BookText, zh ? '总结' : 'Summary'],
+            ['tokenizer', Hash, zh ? '分词器' : 'Tokens'],
+            ['compat', Puzzle, zh ? '插件/ST兼容' : 'Extensions'],
           ] as const
         ).map(([id, Icon, label]) => (
           <button
@@ -591,47 +647,420 @@ export function ExtensionsHubPanel() {
         </div>
       )}
 
-      {/* TAB 4: ST-COMPAT & IFRAME SANDBOX */}
-      {tab === 'compat' && (
+      {/* TAB 4: MEMORY / SUMMARIZE (M3-5) */}
+      {tab === 'summary' && (
         <div className="space-y-3">
-          <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
-            <label className="flex cursor-pointer items-start gap-2.5">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={allowIframeScripts}
-                onChange={(e) => void setAllowIframeScripts(e.target.checked)}
-              />
-              <div>
-                <div className="inline-flex items-center gap-1 font-semibold text-[var(--SmartThemeBodyColor)]">
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                  {zh
-                    ? '允许状态栏 iframe 运行交互脚本与 TavernHelper API'
-                    : 'Allow Status Bar iframe scripts & TavernHelper RPC'}
-                </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-[var(--rst-muted)]">
-                  {zh
-                    ? '开启后，状态栏卡片可通过沙箱 postMessage 桥接读写聊天变量、触发斜杠命令与自适应高度；API Key 密钥完全隔离，脚本无法访问 secrets.json。'
-                    : 'Enables sandboxed postMessage bridge for variables, slash commands, and auto-height; API keys remain strictly isolated.'}
-                </p>
-              </div>
-            </label>
-          </div>
-
-          <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
-            <div className="font-semibold text-[var(--SmartThemeBodyColor)]">
-              {zh ? '经典扩展兼容挂载区（ST-Compat）' : 'Classic Extension Mount Zone (ST-Compat)'}
-            </div>
-            <p className="mt-1 text-[11px] text-[var(--rst-muted)]">
+          {!activeChat ? (
+            <div className="rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] p-5 text-center text-[var(--rst-muted)]">
               {zh
-                ? '此处稳定保留 #extensions_settings 与 #extensions_settings2 锚点，将在 M3 承接第三方老 JS 扩展设置面板。'
-                : 'Preserves #extensions_settings & #extensions_settings2 anchors for M3 legacy JS extensions.'}
-            </p>
-            <div id="extensions_settings" className="mt-2 space-y-2" />
-            <div id="extensions_settings2" className="mt-2 space-y-2" />
-          </div>
+                ? '请先打开一个对话，再查看或生成长期记忆总结。'
+                : 'Open a chat first to edit or generate its memory summary.'}
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={summaryDraft.enabled}
+                    onChange={(e) =>
+                      setSummaryDraft({ ...summaryDraft, enabled: e.target.checked })
+                    }
+                  />
+                  {zh ? '发送 Prompt 时自动注入总结' : 'Inject summary into prompt'}
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--rst-muted)]">
+                  <span>{zh ? '注入深度' : 'Depth'}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={summaryDraft.depth}
+                    onChange={(e) =>
+                      setSummaryDraft({ ...summaryDraft, depth: Math.max(0, Number(e.target.value)) })
+                    }
+                    className="w-14 rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-1.5 py-0.5 text-center font-mono text-[var(--SmartThemeBodyColor)]"
+                  />
+                </label>
+              </div>
+
+              <textarea
+                rows={8}
+                value={summaryDraft.text}
+                onChange={(e) => setSummaryDraft({ ...summaryDraft, text: e.target.value })}
+                placeholder={
+                  zh
+                    ? '在此手写剧情总结，或点击下方「AI 自动总结当前对话」…'
+                    : 'Write a plot summary here or click AI Summarize below…'
+                }
+                className="w-full rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/35 p-2.5 text-xs leading-relaxed"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={summaryBusy}
+                  onClick={async () => {
+                    setSummaryBusy(true);
+                    setSummaryNotice(zh ? '正在调用 LLM 总结近期剧情…' : 'Summarizing with LLM…');
+                    try {
+                      const saved = await m3Api.summarizeChat(
+                        activeChat.id,
+                        {
+                          provider: connection.provider,
+                          base_url: connection.base_url,
+                          model: connection.model,
+                        },
+                        undefined,
+                        summaryDraft.depth,
+                      );
+                      setSummaryDraft(saved);
+                      await refreshChatSummary(activeChat.id);
+                      setSummaryNotice(zh ? 'AI 自动总结已生成并保存' : 'AI summary saved');
+                    } catch (err) {
+                      setSummaryNotice(err instanceof Error ? err.message : String(err));
+                    } finally {
+                      setSummaryBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded border border-[var(--rst-accent)]/60 bg-[var(--rst-accent-soft)] px-3 py-1.5 font-medium text-[var(--rst-accent)] hover:brightness-110 disabled:opacity-45"
+                >
+                  {summaryBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  {zh ? 'AI 自动总结当前对话' : 'AI Auto-Summarize'}
+                </button>
+                <button
+                  type="button"
+                  disabled={summaryBusy}
+                  onClick={async () => {
+                    const saved = await m3Api.putChatSummary(activeChat.id, summaryDraft);
+                    setSummaryDraft(saved);
+                    await refreshChatSummary(activeChat.id);
+                    setSummaryNotice(zh ? '总结已保存' : 'Summary saved');
+                  }}
+                  className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1.5 font-medium text-slate-950 hover:brightness-110 disabled:opacity-45"
+                >
+                  <Save className="h-3.5 w-3.5" /> {zh ? '保存总结' : 'Save Summary'}
+                </button>
+              </div>
+
+              {summaryNotice && (
+                <div className="text-[11px] text-[var(--SmartThemeEmColor)]">{summaryNotice}</div>
+              )}
+            </>
+          )}
         </div>
       )}
+
+      {/* TAB 5: TOKEN COUNTER (M3-5) */}
+      {tab === 'tokenizer' && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={tokKind}
+              onChange={(e) => setTokKind(e.target.value as TokenizerKind)}
+              className="flex-1 rounded border border-[var(--SmartThemeBorderColor)] bg-slate-900 px-2.5 py-1.5"
+            >
+              <option value="cl100k_base">cl100k_base (GPT-4 / DeepSeek / 通用)</option>
+              <option value="o200k_base">o200k_base (GPT-4o / o-series)</option>
+              <option value="char_estimate">{zh ? '极速字数估算' : 'Fast Estimate'}</option>
+            </select>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await m3Api.countTokens(tokText, tokKind);
+                setTokResult(res);
+              }}
+              className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1.5 font-medium text-slate-950 hover:brightness-110"
+            >
+              <Play className="h-3.5 w-3.5" /> {zh ? '统计分词' : 'Count Tokens'}
+            </button>
+          </div>
+
+          <textarea
+            rows={5}
+            value={tokText}
+            onChange={(e) => setTokText(e.target.value)}
+            placeholder={
+              zh
+                ? '粘贴任意提示词、世界书或对话文本，查看 Rust tiktoken 实时分词切片…'
+                : 'Paste prompt or lorebook text to inspect token slices…'
+            }
+            className="w-full rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/35 p-2.5 font-mono text-xs"
+          />
+
+          {tokResult && (
+            <div className="space-y-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/25 p-3">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[var(--rst-muted)]">
+                  {zh ? `总字符数：${tokText.length}` : `Chars: ${tokText.length}`}
+                </span>
+                <span className="font-mono text-sm font-semibold text-[var(--rst-accent)]">
+                  {tokResult.count} tokens
+                </span>
+              </div>
+              <div className="flex max-h-48 flex-wrap gap-1 overflow-y-auto pt-1 font-mono text-[11px]">
+                {tokResult.tokens.slice(0, 400).map((piece, idx) => (
+                  <span
+                    key={idx}
+                    className={`rounded border px-1 py-0.5 whitespace-pre ${
+                      TOKEN_PILL_COLORS[idx % TOKEN_PILL_COLORS.length]
+                    }`}
+                  >
+                    {piece === '\n' ? '↵' : piece}
+                  </span>
+                ))}
+                {tokResult.tokens.length > 400 && (
+                  <span className="text-[var(--rst-muted)]">
+                    … (+{tokResult.tokens.length - 400})
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 6: ST-COMPAT & THIRD-PARTY EXTENSIONS (kept mounted for legacy jQuery anchors) */}
+      <div className={tab === 'compat' ? 'space-y-3' : 'hidden'}>
+        <div className="space-y-2.5 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
+          <label className="flex cursor-pointer items-start gap-2.5">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={allowIframeScripts}
+              onChange={(e) => void setAllowIframeScripts(e.target.checked)}
+            />
+            <div>
+              <div className="inline-flex items-center gap-1 font-semibold text-[var(--SmartThemeBodyColor)]">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                {zh
+                  ? '允许状态栏 iframe 运行交互脚本与 TavernHelper API'
+                  : 'Allow Status Bar iframe scripts & TavernHelper RPC'}
+              </div>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--rst-muted)]">
+                {zh
+                  ? '沙箱 postMessage 桥接聊天变量、斜杠命令与自适应高度；API Key 密钥完全隔离。'
+                  : 'Sandboxed postMessage bridge for variables & slash commands; API keys stay isolated.'}
+              </p>
+            </div>
+          </label>
+
+          <label className="flex cursor-pointer items-start gap-2.5 border-t border-white/10 pt-2.5">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={legacyCompatEnabled}
+              onChange={(e) => void setLegacyCompatEnabled(e.target.checked)}
+            />
+            <div>
+              <div className="font-semibold text-[var(--SmartThemeBodyColor)]">
+                {zh
+                  ? '启用 ST-Compat 老 JS 扩展兼容层（按需 jQuery + ES 模块重写）'
+                  : 'Enable ST-Compat Legacy JS Extension Runtime (jQuery + ES Rewriter)'}
+              </div>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--rst-muted)]">
+                {zh
+                  ? '自动重写老扩展对 script.js / extensions.js 的相对路径导入，并挂载 SillyTavern.getContext() 与事件总线。'
+                  : 'Automatically rewrites legacy imports (script.js, extensions.js, etc.) and provides SillyTavern.getContext().'}
+              </p>
+            </div>
+          </label>
+        </div>
+
+        {/* Git-Free Extension Installer */}
+        <div className="space-y-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
+          <div className="font-semibold text-[var(--SmartThemeBodyColor)]">
+            {zh ? '安装第三方 SillyTavern 扩展（免 Git，跨端通用）' : 'Install Third-Party Extension (Git-Free)'}
+          </div>
+          <div className="flex flex-col gap-1.5 sm:flex-row">
+            <input
+              value={extUrl}
+              onChange={(e) => setExtUrl(e.target.value)}
+              placeholder="https://github.com/user/st-extension"
+              className="flex-1 rounded border border-[var(--SmartThemeBorderColor)] bg-black/35 px-2.5 py-1.5 font-mono text-[11px]"
+            />
+            <input
+              value={extBranch}
+              onChange={(e) => setExtBranch(e.target.value)}
+              placeholder={zh ? '分支(默认 main)' : 'Branch'}
+              className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/35 px-2 py-1.5 font-mono text-[11px] sm:w-28"
+            />
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              disabled={!extUrl.trim() || extBusy}
+              onClick={async () => {
+                setExtBusy(true);
+                setExtNotice(zh ? '正在从 GitHub 下载 ZIP 并解压…' : 'Downloading GitHub ZIP…');
+                try {
+                  const installed = await m3Api.installExtensionUrl(
+                    extUrl.trim(),
+                    extBranch.trim() || undefined,
+                  );
+                  setExtUrl('');
+                  setExtBranch('');
+                  await refreshExtensions();
+                  setExtNotice(
+                    zh
+                      ? `安装成功：${installed.display_name}`
+                      : `Installed: ${installed.display_name}`,
+                  );
+                } catch (err) {
+                  setExtNotice(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setExtBusy(false);
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1.5 font-medium text-slate-950 hover:brightness-110 disabled:opacity-40"
+            >
+              {extBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              {zh ? 'GitHub URL 安装' : 'Install from URL'}
+            </button>
+
+            <button
+              type="button"
+              disabled={extBusy}
+              onClick={() => extZipRef.current?.click()}
+              className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-white/5 px-3 py-1.5 hover:bg-white/10 disabled:opacity-40"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {zh ? '导入本地 .zip 扩展包' : 'Install Local .zip'}
+            </button>
+            <input
+              ref={extZipRef}
+              type="file"
+              accept=".zip"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                setExtBusy(true);
+                setExtNotice(zh ? '正在解压安装扩展包…' : 'Installing ZIP…');
+                try {
+                  const installed = await m3Api.installExtensionZip(file);
+                  await refreshExtensions();
+                  setExtNotice(
+                    zh
+                      ? `本地扩展已安装：${installed.display_name}`
+                      : `Installed: ${installed.display_name}`,
+                  );
+                } catch (err) {
+                  setExtNotice(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setExtBusy(false);
+                }
+              }}
+            />
+          </div>
+          {extNotice && (
+            <div className="text-[11px] text-[var(--SmartThemeEmColor)]">{extNotice}</div>
+          )}
+        </div>
+
+        {/* Installed Extensions List */}
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-semibold text-[var(--rst-muted)]">
+            {zh
+              ? `已安装第三方扩展 (${extensions.length})`
+              : `Installed Extensions (${extensions.length})`}
+          </div>
+          {extensions.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] p-4 text-center text-[11px] text-[var(--rst-muted)]">
+              {zh
+                ? '尚未安装第三方 JS 扩展。支持直接粘贴 GitHub 仓库链接或上传 .zip 包。'
+                : 'No third-party JS extensions installed yet.'}
+            </div>
+          ) : (
+            extensions.map((ext) => {
+              const st = extensionLoadStatus[ext.id];
+              return (
+                <div
+                  key={ext.id}
+                  className="space-y-1 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 px-2.5 py-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={ext.enabled}
+                        onChange={async () => {
+                          await m3Api.toggleExtension(ext.id, !ext.enabled);
+                          await refreshExtensions();
+                        }}
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-medium text-[var(--SmartThemeBodyColor)]">
+                            {ext.display_name}
+                          </span>
+                          {ext.version && (
+                            <span className="rounded bg-white/10 px-1 text-[10px] text-[var(--rst-muted)]">
+                              v{ext.version}
+                            </span>
+                          )}
+                          {st?.status === 'loaded' && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 text-[10px] text-emerald-300">
+                              <CheckCircle2 className="h-2.5 w-2.5" /> Loaded
+                            </span>
+                          )}
+                          {st?.status === 'error' && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-red-500/20 px-1.5 text-[10px] text-red-300">
+                              <AlertTriangle className="h-2.5 w-2.5" /> Error
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate text-[10px] text-[var(--rst-muted)]">
+                          {ext.author ? `${ext.author} · ` : ''}
+                          {ext.id}
+                        </div>
+                      </div>
+                    </label>
+                    <button
+                      type="button"
+                      title={zh ? '卸载扩展' : 'Uninstall'}
+                      onClick={async () => {
+                        await m3Api.deleteExtension(ext.id);
+                        await refreshExtensions();
+                      }}
+                      className="rounded p-1 text-[var(--rst-muted)] hover:bg-red-500/20 hover:text-red-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  {st?.status === 'error' && st.error && (
+                    <div className="break-all rounded bg-red-500/10 px-2 py-1 font-mono text-[10px] text-red-300">
+                      {st.error}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
+          <div className="font-semibold text-[var(--SmartThemeBodyColor)]">
+            {zh ? '经典扩展设置挂载区（#extensions_settings）' : 'Classic Extension Mount Zone'}
+          </div>
+          <p className="mt-1 text-[11px] text-[var(--rst-muted)]">
+            {zh
+              ? '第三方老 JS 扩展向 #extensions_settings / #extensions_settings2 插入的设置面板将自动显示在下方。'
+              : 'Settings panels injected by legacy extensions into #extensions_settings / #extensions_settings2 appear below.'}
+          </p>
+          <div id="extensions_settings" className="mt-2 space-y-2" />
+          <div id="extensions_settings2" className="mt-2 space-y-2" />
+        </div>
+      </div>
     </div>
   );
 }

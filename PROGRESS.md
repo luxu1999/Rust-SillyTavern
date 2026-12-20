@@ -7,10 +7,10 @@
 
 ## 1. 进度总览看板（Dashboard）
 
-- **当前所处阶段**：`M3 · 老 JS 扩展生态兼容`（**Init、M0、M1、M2 已全部 100% 完成**）
-- **当前明确起点**：**`M3-1` Rust 扩展文件服务 + ES Module 相对路径动态重写（`script.js` / `scripts/*.js`）**
+- **当前所处阶段**：`M4 · 官方全功能齐平`（**Init、M0、M1、M2、M3 已全部 100% 完成**）
+- **当前明确起点**：**`M4-1` Vectors 向量存储与 RAG 召回（聊天/世界书/Data Bank 切片检索）**
 - **最新本地提交 / 云盘同步**：`main` 分支（每次完成单个任务后提交并运行 `.\scripts\sync-gdrive.ps1`）
-- **当前平台目标**：Windows 绿色版 `dist-win\Rust-SillyTavern.exe` 已具备完整 M2 中文酒馆核心玩法，下一阶段攻克 M3 老 JS 扩展生态与群聊
+- **当前平台目标**：Windows 绿色版 `dist-win\Rust-SillyTavern.exe`（28.5 MB）已完整集成 M3 老 JS 扩展生态兼容、群聊与高频内置扩展，下一阶段攻克 M4 多模态与长尾高阶能力
 
 | 里程碑 | 阶段名称 | 状态 | 任务进度 | 阶段核心出口标志（过关条件） |
 |---|---|---|---|---|
@@ -18,8 +18,8 @@
 | **M0** | 工程骨架与双端基座 | ✅ 已完成 | 5 / 5 (100%) | Windows 弹出 Tauri 2 窗口，显示仿酒馆 9 图标外壳并连通内嵌 Axum + SQLite |
 | **M1** | **Windows MVP 可玩闭环** | ✅ 已完成 | 8 / 8 (100%) | 导入真实角色卡/世界书/预设，Prompt 逐字对齐原版，流式聊天+存库+产出 `.exe` |
 | **M2** | **中文酒馆核心玩法达标** | ✅ 已完成 | 7 / 7 (100%) | 双通道正则 + `iframe` 状态栏 + 变量 + Slash/QR + 酒馆助手常用 API + 主题 |
-| **M3** | **老 JS 扩展生态兼容** | ⬜ 待开始 | 0 / 6 (0%) | `getContext()` / `eventSource` + 模块路径重写 + 免 `git` 装插件 + 群聊 + 附件/总结 |
-| **M4** | 官方全功能齐平 | ⬜ 未开始 | 0 / 5 (0%) | 向量 RAG、翻译、TTS/STT、生图、表情差分、Data Maid、Logprobs/Tool Calling |
+| **M3** | **老 JS 扩展生态兼容** | ✅ 已完成 | 6 / 6 (100%) | `getContext()` / `eventSource` + 模块路径重写 + 免 `git` 装插件 + 群聊 + 附件/总结 |
+| **M4** | 官方全功能齐平 | ⬜ 待开始 | 0 / 5 (0%) | 向量 RAG、翻译、TTS/STT、生图、表情差分、Data Maid、Logprobs/Tool Calling |
 | **M5** | **Android `.apk` 原生发布** | ⬜ 未开始 | 0 / 4 (0%) | 编出可安装 `.apk`、后台生成保活、SAF 导入导出、PC↔手机局域网同步 |
 
 > **状态图例**：`⬜ 未开始` · `🔄 进行中` · `✅ 已完成` · `⛔ 阻塞` · `⏭️ 已延后`
@@ -83,21 +83,21 @@
 
 ---
 
-### ▶ M3：老 JS 扩展生态兼容 + 团队协作/常用内置扩展（**下一阶段起点：`M3-1`**）
+### ✅ M3：老 JS 扩展生态兼容 + 团队协作/常用内置扩展（已完成）
 > **目标**：跑通社区主流第三方 JS 扩展，并补齐群聊与高频官方内置扩展。
 
 | 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
 |---|---|---|---|---|
-| `M3-1` | Rust 扩展文件服务 + ES Module 相对路径动态重写（`script.js` / `scripts/*.js`） | `M0-3` | ⬜ | 未修改源码的测试老扩展可被浏览器无报错加载 |
-| `M3-2` | 免 `git` 第三方扩展管理器（GitHub ZIP / `gix` 安装、更新、启停、卸载） | `M3-1` | ⬜ | 填 GitHub 仓库地址一键安装第三方扩展（兼容未来 Android） |
-| `M3-3` | `ST-Compat` 垫片层（`window.SillyTavern.getContext()` + `eventSource` + 经典设置区 `#extensions_settings` + 按需 jQuery） | `M3-1` | ⬜ | 经典设置面板挂载不破坏现代 UI，事件/Prompt 注入生效 |
-| `M3-4` | 群聊（Group Chats：多角色发言策略、静音、合并卡片） | `M1-6` | ⬜ | 支持多角色轮流/指定/自然发言并无损保存 |
-| `M3-5` | 高频内置扩展：多模态附件/Data Bank、自动总结（Memory/Summarize）、Token Counter、自动聊天备份 | `M2-7` | ⬜ | 图片 Vision 对话与文档注入可用，定期自动备份 |
-| `M3-6` | 社区 Top 20 热门扩展兼容性实测清单与定向修复 | `M3-3` | ⬜ | 形成公开兼容矩阵，确认主流工具扩展可用 |
+| `M3-1` | Rust 扩展文件服务 + ES Module 相对路径动态重写（`script.js` / `scripts/*.js`） | `M0-3` | ✅ | `/scripts/extensions/third-party/*` 自动重写老路径至 `/compat/st-shim/*.js`，`m3_e2e` 实测通过 |
+| `M3-2` | 免 `git` 第三方扩展管理器（GitHub ZIP / 本地 `.zip` 安装、启停、卸载） | `M3-1` | ✅ | 支持 GitHub URL 下载 ZIP 与本地 `.zip` 上传（含 Zip-Slip 校验），全程免 `git` CLI |
+| `M3-3` | `ST-Compat` 垫片层（`window.SillyTavern.getContext()` + `eventSource` + 经典设置区 `#extensions_settings` + 按需懒加载 jQuery） | `M3-1` | ✅ | `stShim.ts` 完整桥接 Prompt 注入、自定义 Slash 命令与事件总线，jQuery 独立拆包按需加载 |
+| `M3-4` | 群聊（Group Chats：多角色成员管理、自然/轮流/手动点名发言策略、单成员静音、点名栏） | `M1-6` | ✅ | SQLite Migration v3 落库，支持点名栏与自然提及选角，`m3_e2e` 验证通过 |
+| `M3-5` | 高频内置扩展：多模态 Vision 图片/文档附件、AI 总结（Memory/Summarize）、Token Counter 切片可视化、JSONL 快照备份与恢复 | `M2-7` | ✅ | OpenAI/Claude/Gemini 多模态图片透传、文档注入、AI 总结、`tiktoken` 切片与备份恢复全部打通 |
+| `M3-6` | 社区 Top 20 热门扩展兼容性实测清单与架构说明（`docs/EXT_COMPAT.md`） | `M3-3` | ✅ | 输出分级兼容矩阵文档 [`docs/EXT_COMPAT.md`](./docs/EXT_COMPAT.md)，明确原生替代、ST-Compat 支持与边界 |
 
 ---
 
-### M4：官方全功能齐平（多模态与长尾高阶能力）
+### ▶ M4：官方全功能齐平（多模态与长尾高阶能力）（**下一阶段起点：`M4-1`**）
 | 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
 |---|---|---|---|---|
 | `M4-1` | Vectors 向量存储与 RAG 召回（聊天/世界书/Data Bank 切片检索） | `M3-5` | ⬜ | 长剧情回忆召回准确、响应快 |
@@ -165,4 +165,5 @@ cargo test --workspace
 | 2026-12-20 | `Init` | 新增项目进度表 `PROGRESS.md` 并明确 M0–M5 任务拆分与验收标准 | `331c8bb` |
 | 2026-12-20 | `M0-1` ~ `M0-5` | 完成 M0 全阶段：Rust Workspace 6 Crate、SQLite WAL+FTS5、Axum Loopback 鉴权服务、React 仿酒馆 9 图标毛玻璃外壳、Tauri 2 Windows 原生窗口实测通过 | `56c9079` |
 | 2026-12-20 | `M1-1` ~ `M1-8` | 完成 M1 Windows MVP 全阶段：无损 PNG/世界书/预设/JSONL 引擎、Prompt Manager + Golden Tests、OpenAI/Claude/Gemini SSE 流式网关与 Secrets 隔离、完整 React 聊天与 5 大面板、26.3 MB 单文件绿色版 `Rust-SillyTavern.exe` 独立实测通过 | `c6190dc` |
-| 2026-12-20 | `M2-1` ~ `M2-7` | 完成 M2 中文酒馆核心玩法：双通道正则、安全 `iframe` 状态栏+视口休眠+`TavernHelper` 桥接、局部/全局变量、STscript/QR、分支树/批量编辑、`月亮浅眠` 主题导入+Custom CSS、背景、连接方案、本地 Text Completion 与世界书递归/互斥组（31/31 测试全绿） | *M2 完成提交* |
+| 2026-12-20 | `M2-1` ~ `M2-7` | 完成 M2 中文酒馆核心玩法：双通道正则、安全 `iframe` 状态栏+视口休眠+`TavernHelper` 桥接、局部/全局变量、STscript/QR、分支树/批量编辑、`月亮浅眠` 主题导入+Custom CSS、背景、连接方案、本地 Text Completion 与世界书递归/互斥组（31/31 测试全绿） | `c551f9a` |
+| 2026-12-20 | `M3-1` ~ `M3-6` | 完成 M3 老 JS 扩展生态兼容与高频内置扩展：ES Module 路径重写 + `/compat/st-shim/*`、免 Git GitHub/ZIP 扩展管理器、`ST-Compat` 垫片与按需 jQuery、多角色群聊（Migration v3 + 点名栏）、多模态 Vision/文档附件、Memory/Summarize、Token Counter 切片、JSONL 备份恢复与 `docs/EXT_COMPAT.md`（33/33 测试全绿 + 28.5 MB 便携版 `.exe`） | *M3 完成提交* |

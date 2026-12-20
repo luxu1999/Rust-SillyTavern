@@ -6,6 +6,7 @@ import { PromptInspectorModal } from '@/features/chat/PromptInspectorModal';
 import { BranchTreeModal } from '@/features/chat/BranchTreeModal';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
+import { useM3Store } from '@/stores/m3Store';
 import { useUiStore } from '@/stores/uiStore';
 
 export function App() {
@@ -24,11 +25,15 @@ export function App() {
   const refreshChatVars = useM2Store((s) => s.refreshChatVars);
   const activeBackgroundUrl = useM2Store((s) => s.activeBackgroundUrl);
 
+  const bootstrapM3 = useM3Store((s) => s.bootstrapM3);
+  const refreshChatSummary = useM3Store((s) => s.refreshChatSummary);
+
   useEffect(() => {
     void refreshHealth();
     void bootstrapAll();
     void bootstrapM2();
-  }, [refreshHealth, bootstrapAll, bootstrapM2]);
+    void bootstrapM3();
+  }, [refreshHealth, bootstrapAll, bootstrapM2, bootstrapM3]);
 
   useEffect(() => {
     void loadPresetRegex(activePresetId);
@@ -36,7 +41,8 @@ export function App() {
 
   useEffect(() => {
     void refreshChatVars(activeChatId);
-  }, [activeChatId, refreshChatVars]);
+    void refreshChatSummary(activeChatId);
+  }, [activeChatId, refreshChatVars, refreshChatSummary]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

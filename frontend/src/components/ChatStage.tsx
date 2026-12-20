@@ -26,12 +26,16 @@ import {
   CheckSquare,
   Eye,
   EyeOff,
+  Users,
+  FileText,
+  X,
 } from 'lucide-react';
 import { api, type SearchHit } from '@/api/client';
 import { m2Api, type RegexScript } from '@/api/m2Client';
 import { MESSAGES } from '@/i18n/messages';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
+import { useM3Store } from '@/stores/m3Store';
 import { useUiStore } from '@/stores/uiStore';
 import { ChatMessageItem } from '@/features/chat/ChatMessageItem';
 import { executeStScript, SLASH_COMMANDS_CATALOG } from '@/features/stscript/engine';
@@ -44,6 +48,7 @@ export function ChatStage() {
 
   const activeChat = useAppStore((s) => s.activeChat);
   const activeCharacter = useAppStore((s) => s.activeCharacter);
+  const characters = useAppStore((s) => s.characters);
   const personas = useAppStore((s) => s.personas);
   const activePersonaId = useAppStore((s) => s.activePersonaId);
   const chats = useAppStore((s) => s.chats);
@@ -72,6 +77,15 @@ export function ChatStage() {
   const setBranchModalOpen = useM2Store((s) => s.setBranchModalOpen);
   const showToast = useM2Store((s) => s.showToast);
 
+  const groups = useM3Store((s) => s.groups);
+  const activeGroupId = useM3Store((s) => s.activeGroupId);
+  const pendingImages = useM3Store((s) => s.pendingImages);
+  const pendingDocs = useM3Store((s) => s.pendingDocs);
+  const addPendingImage = useM3Store((s) => s.addPendingImage);
+  const removePendingImage = useM3Store((s) => s.removePendingImage);
+  const addPendingDoc = useM3Store((s) => s.addPendingDoc);
+  const removePendingDoc = useM3Store((s) => s.removePendingDoc);
+
   const [draft, setDraft] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -80,6 +94,19 @@ export function ChatStage() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const scrollParentRef = useRef<HTMLDivElement>(null);
   const jsonlInputRef = useRef<HTMLInputElement>(null);
+  const attachInputRef = useRef<HTMLInputElement>(null);
+
+  const activeGroup = useMemo(
+    () => (activeGroupId ? groups.find((g) => g.id === activeGroupId) ?? null : null),
+    [groups, activeGroupId],
+  );
+  const activeGroupMembers = useMemo(() => {
+    if (!activeGroup) return [];
+    return activeGroup.members
+      .filter((id) => !activeGroup.muted.includes(id))
+      .map((id) => characters.find((c) => c.id === id))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c));
+  }, [activeGroup, characters]);
 
   const t = MESSAGES[locale];
   const zh = locale === 'zh-CN';
@@ -134,7 +161,8 @@ export function ChatStage() {
 
   const handleSend = async () => {
     const trimmed = draft.trim();
-    if (!trimmed || isGenerating) return;
+    const hasAttach = pendingImages.length > 0 || pendingDocs.length > 0;
+    if ((!trimmed && !hasAttach) || isGenerating) return;
     setDraft('');
 
     // Execute STscript pipeline when input begins with `/`
@@ -153,6 +181,33 @@ export function ChatStage() {
     }
 
     await sendUserMessageAndGenerate(trimmed);
+  };
+
+  const handleAttachFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    for (const file of Array.from(files)) {
+      if (file.type.startsWith('image/')) {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ''));
+          reader.onerror = () => reject(new Error('Failed to read image'));
+          reader.readAsDataURL(file);
+        });
+        const comma = dataUrl.indexOf(',');
+        const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+        addPendingImage({
+          mime_type: file.type || 'image/png',
+          base64_data: base64,
+          name: file.name,
+        });
+      } else {
+        const text = await file.text();
+        addPendingDoc({
+          name: file.name,
+          content: text.slice(0, 120_000),
+        });
+      }
+    }
   };
 
   const handleRunQr = async (script: string) => {
@@ -229,7 +284,10 @@ export function ChatStage() {
     ? `/api/thumbnails/${encodeURIComponent(activeCharacter.avatar_file)}`
     : undefined;
   const charName =
-    activeCharacter?.name || activeChat?.header.character_name || 'Assistant';
+    activeGroup?.name ||
+    activeCharacter?.name ||
+    activeChat?.header.character_name ||
+    'Assistant';
   const userName =
     personas.find((p) => p.id === activePersonaId)?.name ||
     activeChat?.header.user_name ||
@@ -268,7 +326,7 @@ export function ChatStage() {
                   {t.appName}
                 </span>
                 <span className="rounded bg-[var(--rst-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--rst-accent)]">
-                  M2
+                  M3
                 </span>
               </>
             )}
@@ -381,6 +439,39 @@ export function ChatStage() {
             </div>
           </div>
         </div>
+
+        {/* Group Chat Roster Bar (M3-4) */}
+        {activeChat && activeGroup && activeGroupMembers.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--SmartThemeBorderColor)] bg-black/25 px-3 py-1.5 text-xs">
+            <span className="inline-flex items-center gap-1 text-[11px] text-[var(--rst-muted)]">
+              <Users className="h-3 w-3 text-[var(--rst-accent)]" />
+              {zh ? '点名发言：' : 'Speak:'}
+            </span>
+            {activeGroupMembers.map((member) => (
+              <button
+                key={member.id}
+                type="button"
+                disabled={isGenerating}
+                title={zh ? `让 ${member.name} 立即回复` : `Trigger ${member.name}`}
+                onClick={() => void runGenerate('normal', member.id)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--SmartThemeBorderColor)] bg-white/5 py-0.5 pl-1 pr-2.5 text-[11px] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-40"
+              >
+                {member.avatar_file ? (
+                  <img
+                    src={`/api/thumbnails/${encodeURIComponent(member.avatar_file)}`}
+                    alt={member.name}
+                    className="h-4 w-4 rounded-full object-cover"
+                  />
+                ) : (
+                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-sky-500/30 text-[9px] font-bold">
+                    {member.name.slice(0, 1)}
+                  </span>
+                )}
+                <span>{member.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Bulk Edit Toolbar */}
         {bulkMode && activeChat && (
@@ -498,15 +589,15 @@ export function ChatStage() {
             <div className="space-y-4">
               <section className="rounded-xl border border-[var(--SmartThemeBorderColor)] bg-gradient-to-br from-white/[0.05] to-white/[0.02] p-5 shadow-sm">
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--rst-accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--rst-accent)]">
-                  Rust-SillyTavern · M2 中文酒馆核心玩法就绪
+                  Rust-SillyTavern · M3 老扩展兼容 & 多角色群聊就绪
                 </div>
                 <h1 className="mt-2 text-lg font-semibold text-[var(--SmartThemeBodyColor)]">
                   {t.welcomeTitle}
                 </h1>
                 <p className="mt-1.5 text-sm leading-relaxed text-[var(--SmartThemeEmColor)]">
                   {zh
-                    ? '现已支持双通道正则、安全 iframe 状态栏 + 酒馆助手 TavernHelper API 桥接、局部/全局变量、Slash 管道命令、快捷回复、分支树、批量编辑、ST 主题导入（含 Custom CSS）与本地 Text Completion 模型。'
-                    : 'Dual-channel Regex, sandboxed iframe Status Bars + TavernHelper bridge, Variables, STscript, Quick Replies, Branch Trees, Bulk Edit, ST Theme JSON, and local Text Completion are active.'}
+                    ? '现已支持 ST-Compat 老 JS 扩展兼容层（免 Git 一键安装 GitHub / ZIP）、多角色群聊、Vision 图片与文档附件、AI 剧情总结、Token 分词可视化与 JSONL 快照备份。'
+                    : 'ST-Compat legacy JS extensions (Git-free GitHub/ZIP installer), Group Chats, Vision & document attachments, Memory Summarize, Token Counter, and JSONL Backups are live.'}
                 </p>
 
                 <div className="mt-4 flex flex-wrap gap-2 text-xs">
@@ -618,6 +709,14 @@ export function ChatStage() {
                 {rowVirtualizer.getVirtualItems().map((vRow) => {
                   const msg = messages[vRow.index];
                   const depthFromNewest = Math.max(0, messages.length - 1 - vRow.index);
+                  const speakerAvatar = activeGroup
+                    ? (() => {
+                        const found = characters.find((c) => c.name === msg.name);
+                        return found?.avatar_file
+                          ? `/api/thumbnails/${encodeURIComponent(found.avatar_file)}`
+                          : undefined;
+                      })()
+                    : avatarUrl;
                   return (
                     <div
                       key={msg.id}
@@ -635,8 +734,8 @@ export function ChatStage() {
                       <ChatMessageItem
                         message={msg}
                         depthFromNewest={depthFromNewest}
-                        avatarUrl={avatarUrl}
-                        charName={charName}
+                        avatarUrl={speakerAvatar}
+                        charName={activeGroup ? msg.name : charName}
                         userName={userName}
                         displayRegexScripts={displayRegexScripts}
                         allowIframeScripts={allowIframeScripts}
@@ -751,6 +850,50 @@ export function ChatStage() {
           </div>
         )}
 
+        {/* Pending Multimodal Image & Document Attachment Pills (M3-5) */}
+        {(pendingImages.length > 0 || pendingDocs.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--SmartThemeBorderColor)] bg-black/30 px-3 py-1.5 text-xs">
+            {pendingImages.map((img, idx) => (
+              <div
+                key={`img-${idx}`}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--rst-accent)]/50 bg-[var(--rst-accent-soft)] py-0.5 pl-1 pr-1.5"
+              >
+                <img
+                  src={`data:${img.mime_type};base64,${img.base64_data}`}
+                  alt={img.name || 'image'}
+                  className="h-6 w-6 rounded object-cover"
+                />
+                <span className="max-w-[120px] truncate text-[11px]">
+                  {img.name || 'image'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => removePendingImage(idx)}
+                  className="rounded p-0.5 hover:bg-black/30"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+            {pendingDocs.map((doc, idx) => (
+              <div
+                key={`doc-${idx}`}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/10 px-2 py-1 text-[11px]"
+              >
+                <FileText className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                <span className="max-w-[140px] truncate">{doc.name}</span>
+                <button
+                  type="button"
+                  onClick={() => removePendingDoc(idx)}
+                  className="rounded p-0.5 hover:bg-black/30"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Bottom Composer (#form_sheld) */}
         <form
           id="form_sheld"
@@ -782,12 +925,23 @@ export function ChatStage() {
 
           <button
             type="button"
-            title={zh ? '导入 .jsonl 聊天' : 'Import .jsonl'}
-            onClick={() => jsonlInputRef.current?.click()}
-            className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)] sm:flex"
+            title={zh ? '附加图片 (Vision) 或文本文档 (.txt/.md/.json)' : 'Attach image or document'}
+            onClick={() => attachInputRef.current?.click()}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]"
           >
             <Paperclip className="h-4 w-4" />
           </button>
+          <input
+            ref={attachInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,.txt,.md,.json,.csv"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              void handleAttachFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
 
           <textarea
             id="send_textarea"

@@ -10,12 +10,12 @@ pub mod tokenizer;
 pub mod worldinfo;
 
 pub use assembler::{
-    AssembledPrompt, AuthorNoteConfig, ChatTurnInput, PromptAssemblyInput, PromptMessage,
-    PromptRole, PromptSectionTrace, assemble_chat_prompt,
+    AssembledPrompt, AuthorNoteConfig, ChatTurnInput, ImageAttachment, PromptAssemblyInput,
+    PromptMessage, PromptRole, PromptSectionTrace, assemble_chat_prompt,
 };
 pub use macros::{MacroContext, expand_macros};
 pub use regex_engine::{apply_prompt_regex_scripts, run_single_regex};
-pub use tokenizer::{TokenizerKind, count_tokens};
+pub use tokenizer::{TokenBreakdown, TokenizerKind, count_tokens, tokenize_with_slices};
 pub use worldinfo::{
     DepthInjection, TriggeredEntryTrace, WorldInfoConfig, WorldInfoEvaluation, evaluate_worldbooks,
 };

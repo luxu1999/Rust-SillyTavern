@@ -32,6 +32,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 base64 = "0.22"
 crc32fast = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 # Error handling & logging
 thiserror = "2"

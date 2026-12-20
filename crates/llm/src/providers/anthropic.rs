@@ -39,7 +39,28 @@ pub async fn stream_anthropic(
     for m in messages {
         match m.role {
             PromptRole::System => system_parts.push(m.content.as_str()),
-            PromptRole::User => wire_msgs.push(json!({ "role": "user", "content": m.content })),
+            PromptRole::User => {
+                if m.images.is_empty() {
+                    wire_msgs.push(json!({ "role": "user", "content": m.content }));
+                } else {
+                    let mut blocks: Vec<Value> = m
+                        .images
+                        .iter()
+                        .map(|img| {
+                            json!({
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": img.mime_type,
+                                    "data": img.base64_data
+                                }
+                            })
+                        })
+                        .collect();
+                    blocks.push(json!({ "type": "text", "text": m.content }));
+                    wire_msgs.push(json!({ "role": "user", "content": blocks }));
+                }
+            }
             PromptRole::Assistant => {
                 wire_msgs.push(json!({ "role": "assistant", "content": m.content }))
             }

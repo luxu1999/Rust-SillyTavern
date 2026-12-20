@@ -41,7 +41,20 @@ pub async fn stream_openai(
                 PromptRole::User => "user",
                 PromptRole::Assistant => "assistant",
             };
-            json!({ "role": role, "content": m.content })
+            if m.images.is_empty() {
+                json!({ "role": role, "content": m.content })
+            } else {
+                let mut parts = vec![json!({ "type": "text", "text": m.content })];
+                for img in &m.images {
+                    parts.push(json!({
+                        "type": "image_url",
+                        "image_url": {
+                            "url": format!("data:{};base64,{}", img.mime_type, img.base64_data)
+                        }
+                    }));
+                }
+                json!({ "role": role, "content": parts })
+            }
         })
         .collect();
 

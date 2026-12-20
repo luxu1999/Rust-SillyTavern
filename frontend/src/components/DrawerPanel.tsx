@@ -12,6 +12,7 @@ import { PersonasPanel } from '@/features/personas/PersonasPanel';
 import { ExtensionsHubPanel } from '@/features/extensions/ExtensionsHubPanel';
 import { BackgroundsPanel } from '@/features/backgrounds/BackgroundsPanel';
 import { ThemeSettingsSection } from '@/features/settings/ThemeSettingsSection';
+import { BackupsSection } from '@/features/settings/BackupsSection';
 
 interface DrawerPanelProps {
   drawerId: DrawerId;
@@ -114,8 +115,8 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
             </div>
             <div className="rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] bg-black/15 p-3 text-[var(--rst-muted)]">
               {zh
-                ? 'Instruct Mode、Context Template 与自定义 Reasoning 标签将在 M2 阶段补齐。当前已原生解析 DeepSeek / Claude / Gemini / <think> 思考块。'
-                : 'Instruct Mode & Context Templates arrive in M2. Native reasoning parsing is active for DeepSeek, Claude, Gemini, and <think> tags.'}
+                ? '已原生支持 DeepSeek / Claude / Gemini / <think> 思考块分离与 tiktoken 精确分词；如需可视化分词明细，请打开「扩展中心 → 分词器」。'
+                : 'Native reasoning separation (DeepSeek / Claude / Gemini / <think>) and tiktoken counting are active. Open Extensions → Tokenizer for slice inspection.'}
             </div>
           </div>
         )}
@@ -123,6 +124,7 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
         {drawerId === 'user-settings' && (
           <div className="space-y-4">
             <ThemeSettingsSection />
+            <BackupsSection />
 
             <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
               <div className="mb-2 text-xs font-medium text-[var(--rst-muted)]">
