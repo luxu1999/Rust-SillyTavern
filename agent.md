@@ -350,8 +350,10 @@ D:\GAME\Rust-SillyTavern\
 ## 7. 当前环境记录与待办前置
 
 - **项目路径**：`D:\GAME\Rust-SillyTavern`
-- **初始环境检测（2026-12-20）**：
-  - `git`：已安装（`2.48.1`）
-  - `node` / `pnpm`：已安装（Node `v24.15.0` / pnpm `11.21.0`）
-  - `rustc` / `cargo`：**尚未安装**（开始 M0 Rust 编码前需安装 `rustup` + Visual Studio C++ Build Tools）
+- **Google 云盘同步镜像**：`G:\我的云端硬盘\Project\Rust-SillyTavern`（已配置为 Git remote `gdrive`，通过 `git push gdrive main` 或 `.\scripts\sync-gdrive.ps1` 同步完整版本历史与干净源码，绝不同步 `.toolchain/`、`target/`、`node_modules/`）
+- **本机开发环境（已验证，2026-12-20）**：
+  - `git`：`2.48.1`
+  - `node` / `pnpm`：Node `v24.15.0` / pnpm `11.21.0`
+  - `rust`：**项目独立安装于 `.toolchain/`**（`rustc 1.100.1` / `cargo 1.100.1` / `clippy` / `rustfmt`，默认目标 `x86_64-pc-windows-msvc`；执行 `. .\scripts\use-rust.ps1` 激活当前终端）
+  - Windows 原生构建依赖：Visual Studio Community 2022（C++ x86/x64 工具链）、Windows SDK `10.0.26100.0`、Edge WebView2 Runtime `159.0.4402.55`
   - Android SDK / NDK：M5 阶段安装配置

@@ -1,6 +1,7 @@
-# Rust / Cargo
+# Rust / Cargo & project-local toolchain
 /target/
 **/target/
+/.toolchain/
 Cargo.lock.bak
 **/*.rs.bk
 *.pdb
