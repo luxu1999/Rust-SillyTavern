@@ -82,66 +82,62 @@ export function ChatMessageItem({
   return (
     <article
       className={[
-        'mes group flex gap-3 rounded-xl border p-3.5 transition',
+        'mes group block w-full rounded-xl border p-3.5 transition',
         selected ? 'ring-2 ring-[var(--rst-accent)]' : '',
         message.is_hidden
-          ? 'border-dashed border-white/10 bg-black/10 opacity-55'
+          ? 'border-dashed border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] opacity-55'
           : isUser
-            ? 'border-transparent bg-white/[0.025] hover:border-[var(--SmartThemeBorderColor)]'
-            : 'border-[var(--SmartThemeBorderColor)] bg-black/25',
+            ? 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)]'
+            : 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)]',
       ].join(' ')}
       data-mesid={String(message.mes_index)}
-      {...{ mesid: String(message.mes_index) }}
+      {...{ mesid: String(message.mes_index), is_user: String(isUser) }}
     >
-      {bulkMode && (
-        <div className="flex items-start pt-2">
-          <input
-            type="checkbox"
-            checked={selected}
-            onChange={() => onToggleSelect(message.id)}
-            className="h-4 w-4 accent-[var(--rst-accent)]"
-          />
-        </div>
-      )}
+      {/* Unified full-width header row: Checkbox + Avatar + Speaker Name + Actions */}
+      <div className="ch_name flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {bulkMode && (
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={() => onToggleSelect(message.id)}
+              className="h-4 w-4 shrink-0 accent-[var(--rst-accent)]"
+            />
+          )}
 
-      {/* Avatar */}
-      {avatarUrl && !isUser ? (
-        <img
-          src={avatarUrl}
-          alt={message.name}
-          className="h-10 w-10 shrink-0 rounded-full border border-[var(--SmartThemeBorderColor)] bg-slate-900 object-cover"
-        />
-      ) : (
-        <div
-          className={[
-            'flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--SmartThemeBorderColor)] text-xs font-bold',
-            isUser
-              ? 'bg-indigo-500/20 text-indigo-200'
-              : 'bg-sky-500/20 text-sky-200',
-          ].join(' ')}
-        >
-          {(message.name || (isUser ? 'U' : 'A')).slice(0, 2).toUpperCase()}
-        </div>
-      )}
+          {avatarUrl && !isUser ? (
+            <img
+              src={avatarUrl}
+              alt={message.name}
+              className="h-9 w-9 shrink-0 rounded-full border border-[var(--SmartThemeBorderColor)] object-cover"
+            />
+          ) : (
+            <div
+              className={[
+                'flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--SmartThemeBorderColor)] text-xs font-bold',
+                isUser
+                  ? 'bg-[var(--rst-accent-soft)] text-[var(--rst-accent)]'
+                  : 'bg-[var(--rst-bar-bg)] text-[var(--SmartThemeBodyColor)]',
+              ].join(' ')}
+            >
+              {(message.name || (isUser ? 'U' : 'A')).slice(0, 2).toUpperCase()}
+            </div>
+          )}
 
-      <div className="min-w-0 flex-1">
-        {/* Header & actions */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-semibold text-[var(--SmartThemeBodyColor)]">
-              {message.name || (isUser ? 'User' : 'Assistant')}
+          <span className="name_text truncate text-sm font-semibold text-[var(--SmartThemeBodyColor)]">
+            {message.name || (isUser ? 'User' : 'Assistant')}
+          </span>
+          <span className="mesIDDisplay font-mono text-[11px] text-[var(--rst-muted)]">
+            #{message.mes_index}
+          </span>
+          {message.is_hidden && (
+            <span className="rounded bg-[var(--rst-bar-bg)] px-1.5 py-0.5 text-[10px] text-[var(--rst-muted)]">
+              {zh ? '已隐藏(不发给AI)' : 'Hidden'}
             </span>
-            <span className="font-mono text-[11px] text-[var(--rst-muted)]">
-              #{message.mes_index}
-            </span>
-            {message.is_hidden && (
-              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-[var(--rst-muted)]">
-                {zh ? '已隐藏(不发给AI)' : 'Hidden'}
-              </span>
-            )}
-          </div>
+          )}
+        </div>
 
-          <div className="flex items-center gap-1 opacity-75 transition group-hover:opacity-100">
+        <div className="flex shrink-0 items-center gap-1 opacity-80 transition group-hover:opacity-100">
             {!isUser && swipeCount > 1 && (
               <div className="mr-1 flex items-center gap-0.5 text-[11px] text-[var(--rst-muted)]">
                 <button
@@ -210,7 +206,7 @@ export function ChatMessageItem({
 
         {/* Collapsible Reasoning block (.mes_reasoning) */}
         {message.reasoning && message.reasoning.trim().length > 0 && (
-          <div className="mes_reasoning mt-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/25">
+          <div className="mes_reasoning mt-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)]">
             <button
               type="button"
               onClick={() => setReasoningOpen((v) => !v)}
@@ -238,7 +234,7 @@ export function ChatMessageItem({
               rows={Math.min(14, Math.max(3, draft.split('\n').length + 1))}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              className="w-full rounded-lg border border-[var(--rst-accent)] bg-black/40 p-2.5 text-sm leading-relaxed text-[var(--SmartThemeBodyColor)] focus:outline-none"
+              className="w-full rounded-lg border border-[var(--rst-accent)] bg-[var(--rst-input-bg)] p-2.5 text-sm leading-relaxed text-[var(--SmartThemeBodyColor)] focus:outline-none"
             />
             <div className="flex justify-end gap-1.5 text-xs">
               <button
@@ -261,7 +257,7 @@ export function ChatMessageItem({
             </div>
           </div>
         ) : (
-          <div className="mes_text prose prose-invert mt-1.5 max-w-none break-words text-sm leading-relaxed text-[var(--SmartThemeBodyColor)] [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--rst-accent)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--SmartThemeQuoteColor)] [&_code]:rounded [&_code]:bg-black/40 [&_code]:px-1 [&_code]:py-0.5 [&_em]:text-[var(--SmartThemeEmColor)] [&_p]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-black/45 [&_pre]:p-3">
+          <div className="mes_text mt-2 w-full max-w-none break-words text-sm leading-relaxed text-[var(--SmartThemeBodyColor)] [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--rst-accent)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--SmartThemeQuoteColor)] [&_code]:rounded [&_code]:bg-[var(--rst-bar-bg)] [&_code]:px-1 [&_code]:py-0.5 [&_em]:text-[var(--SmartThemeEmColor)] [&_p]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[var(--rst-bar-bg)] [&_pre]:p-3">
             {displaySegments.map((seg, idx) =>
               seg.kind === 'html' ? (
                 <StatusBarFrame
@@ -279,7 +275,6 @@ export function ChatMessageItem({
             )}
           </div>
         )}
-      </div>
     </article>
   );
 }

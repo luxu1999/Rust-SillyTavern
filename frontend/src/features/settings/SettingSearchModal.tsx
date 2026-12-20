@@ -80,9 +80,9 @@ export function SettingSearchModal() {
           <button
             type="button"
             onClick={() => setOpen(false)}
-            className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10"
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] px-2 py-1 text-xs text-[var(--rst-muted)] hover:border-[var(--rst-accent)] hover:text-[var(--SmartThemeBodyColor)]"
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" /> {zh ? '返回' : 'Close'}
           </button>
         </div>
 

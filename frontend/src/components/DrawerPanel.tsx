@@ -1,4 +1,4 @@
-import { Pin, PinOff, X, RefreshCw, Database, FolderOpen, Check } from 'lucide-react';
+import { Pin, PinOff, X, RefreshCw, Database, FolderOpen, Check, ArrowLeft } from 'lucide-react';
 import type { TokenizerKind } from '@/api/client';
 import { TOP_BAR_DRAWERS } from '@/app/drawers';
 import { MESSAGES, type DrawerId } from '@/i18n/messages';
@@ -83,11 +83,24 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
   return (
     <div className="flex h-full flex-col overflow-hidden text-sm">
       <div className="flex items-start justify-between gap-2 border-b border-[var(--SmartThemeBorderColor)] px-4 py-3">
-        <div className="min-w-0">
-          <h2 className="truncate text-base font-semibold text-[var(--SmartThemeBodyColor)]">
-            {info.title}
-          </h2>
-          <p className="mt-0.5 text-xs text-[var(--rst-muted)]">{info.subtitle}</p>
+        <div className="flex min-w-0 items-start gap-2.5">
+          {!pinned && onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              title={zh ? '返回' : 'Back'}
+              className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-1 text-xs font-medium text-[var(--SmartThemeBodyColor)] hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>{zh ? '返回' : 'Back'}</span>
+            </button>
+          )}
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-semibold text-[var(--SmartThemeBodyColor)]">
+              {info.title}
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--rst-muted)]">{info.subtitle}</p>
+          </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -184,19 +197,28 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
               </div>
             </div>
 
-            <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
-              <div className="mb-2 flex items-center justify-between text-xs">
+            <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3">
+              <div className="mb-2 flex items-center justify-between gap-2 text-xs">
                 <span className="font-medium text-[var(--rst-muted)]">{t.chatWidthLabel}</span>
-                <span className="font-mono text-[var(--SmartThemeBodyColor)]">
-                  {chatMaxWidth}px
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[var(--SmartThemeBodyColor)]">
+                    {chatMaxWidth <= 0 ? (zh ? '铺满 100%' : 'Full 100%') : `${chatMaxWidth}px`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setChatMaxWidth(chatMaxWidth <= 0 ? 1100 : 0)}
+                    className="rounded border border-[var(--SmartThemeBorderColor)] px-2 py-0.5 text-[11px] hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)]"
+                  >
+                    {chatMaxWidth <= 0 ? (zh ? '改固定宽' : 'Fixed px') : zh ? '铺满全屏' : 'Full Width'}
+                  </button>
+                </div>
               </div>
               <input
                 type="range"
-                min={600}
-                max={1400}
+                min={760}
+                max={1800}
                 step={20}
-                value={chatMaxWidth}
+                value={chatMaxWidth <= 0 ? 1800 : chatMaxWidth}
                 onChange={(e) => setChatMaxWidth(Number(e.target.value))}
                 className="w-full accent-[var(--rst-accent)]"
               />

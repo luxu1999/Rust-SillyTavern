@@ -20,7 +20,8 @@ import {
   UserPen,
   MessageSquarePlus,
   Search,
-  Home,
+  ArrowLeft,
+  Archive,
   Trash2,
   GitBranch,
   CheckSquare,
@@ -33,9 +34,11 @@ import {
   Mic,
   Volume2,
   Wrench,
+  BookMarked,
 } from 'lucide-react';
 import { api, type SearchHit } from '@/api/client';
 import { m2Api, type RegexScript } from '@/api/m2Client';
+import { m3Api } from '@/api/m3Client';
 import { MESSAGES } from '@/i18n/messages';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
@@ -90,6 +93,7 @@ export function ChatStage() {
   const removePendingImage = useM3Store((s) => s.removePendingImage);
   const addPendingDoc = useM3Store((s) => s.addPendingDoc);
   const removePendingDoc = useM3Store((s) => s.removePendingDoc);
+  const refreshBackups = useM3Store((s) => s.refreshBackups);
 
   const expressionsEnabled = useM4Store((s) => s.expressionsEnabled);
   const activeSprites = useM4Store((s) => s.activeSprites);
@@ -100,6 +104,7 @@ export function ChatStage() {
   const speakText = useM4Store((s) => s.speakText);
 
   const [listeningStt, setListeningStt] = useState(false);
+  const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
 
   const [draft, setDraft] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -166,7 +171,19 @@ export function ChatStage() {
   useEffect(() => {
     setBulkMode(false);
     setSelectedIds([]);
+    setOptionsMenuOpen(false);
   }, [activeChat?.id]);
+
+  const handleSaveBackupSnapshot = async () => {
+    if (!activeChat) return;
+    try {
+      const entry = await m3Api.createBackup(activeChat.id);
+      await refreshBackups();
+      showToast(zh ? `已保存聊天快照备份：${entry.filename}` : `Backup saved: ${entry.filename}`, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
 
   const rowVirtualizer = useVirtualizer({
     count: messages.length,
@@ -420,7 +437,7 @@ export function ChatStage() {
   return (
     <main
       id="sheld"
-      className={`relative flex min-h-0 flex-1 flex-col overflow-hidden px-2 pb-[env(safe-area-inset-bottom)] pt-2 sm:px-4 ${stageAlignClass}`}
+      className={`relative flex min-h-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] ${stageAlignClass}`}
     >
       {/* Live Character Expression Sprite Overlay (M4-4) */}
       {activeChat && activeSprite && (
@@ -435,7 +452,7 @@ export function ChatStage() {
           </span>
         </div>
       )}
-      <div className="rst-chat-surface flex min-h-0 w-full max-w-[var(--rst-chat-max-width)] flex-1 flex-col overflow-hidden rounded-t-xl border border-b-0 shadow-2xl">
+      <div className="rst-chat-surface flex min-h-0 w-full max-w-[var(--rst-chat-max-width)] flex-1 flex-col overflow-hidden border-x border-[var(--SmartThemeBorderColor)]">
         {/* Top Chat Sub-Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-3 py-2 text-xs sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
@@ -443,16 +460,17 @@ export function ChatStage() {
               <>
                 <button
                   type="button"
-                  title={zh ? '返回欢迎页' : 'Welcome Screen'}
+                  title={zh ? '关闭当前聊天并返回首页' : 'Close Chat & Back'}
                   onClick={closeChatToWelcome}
-                  className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2.5 py-1 text-xs font-medium text-[var(--SmartThemeBodyColor)] hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)]"
                 >
-                  <Home className="h-3.5 w-3.5" />
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>{zh ? '返回首页' : 'Back'}</span>
                 </button>
                 <span className="truncate font-semibold text-[var(--SmartThemeBodyColor)]">
-                  {charName}
+                  {activeChat.title || charName}
                 </span>
-                <span className="hidden rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-[var(--rst-muted)] sm:inline">
+                <span className="shrink-0 rounded bg-[var(--rst-card-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--rst-muted)]">
                   {messages.length} {zh ? '楼' : 'msgs'}
                 </span>
               </>
@@ -474,11 +492,21 @@ export function ChatStage() {
               <>
                 <button
                   type="button"
-                  title={zh ? '分支树' : 'Branches'}
+                  title={zh ? '保存聊天备份快照 (JSONL)' : 'Save Snapshot Backup'}
+                  onClick={() => void handleSaveBackupSnapshot()}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-1 text-[11px] hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)]"
+                >
+                  <Archive className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">{zh ? '备份' : 'Backup'}</span>
+                </button>
+                <button
+                  type="button"
+                  title={zh ? '分支树与书签' : 'Branches'}
                   onClick={() => setBranchModalOpen(true)}
-                  className="rounded border border-[var(--SmartThemeBorderColor)] bg-white/5 p-1 hover:bg-white/10"
+                  className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-1 text-[11px] hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)]"
                 >
                   <GitBranch className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">{zh ? '分支' : 'Branch'}</span>
                 </button>
                 <button
                   type="button"
@@ -488,19 +516,20 @@ export function ChatStage() {
                     setSelectedIds([]);
                   }}
                   className={[
-                    'rounded border p-1',
+                    'inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px]',
                     bulkMode
                       ? 'border-[var(--rst-accent)] bg-[var(--rst-accent-soft)] text-[var(--rst-accent)]'
-                      : 'border-[var(--SmartThemeBorderColor)] bg-white/5 hover:bg-white/10',
+                      : 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] hover:border-[var(--rst-accent)]',
                   ].join(' ')}
                 >
                   <CheckSquare className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">{zh ? '批量' : 'Bulk'}</span>
                 </button>
                 <button
                   type="button"
                   title={zh ? 'Prompt Inspector 审计' : 'Prompt Inspector'}
                   onClick={() => void openPromptInspector()}
-                  className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-white/5 px-2 py-1 text-[11px] hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)]"
+                  className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-1 text-[11px] hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)]"
                 >
                   <FileSearch className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Prompt</span>
@@ -509,24 +538,27 @@ export function ChatStage() {
                   type="button"
                   title={zh ? '全文搜索 (FTS5)' : 'Search (FTS5)'}
                   onClick={() => setSearchOpen((v) => !v)}
-                  className="rounded border border-[var(--SmartThemeBorderColor)] bg-white/5 p-1 hover:bg-white/10"
+                  className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-1 text-[11px] hover:border-[var(--rst-accent)]"
                 >
                   <Search className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">{zh ? '搜索' : 'Find'}</span>
                 </button>
                 <button
                   type="button"
                   title={zh ? '开启新对话' : 'New Chat'}
                   onClick={() => void createNewChatForActiveChar()}
-                  className="rounded border border-[var(--SmartThemeBorderColor)] bg-white/5 p-1 hover:bg-white/10"
+                  className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-1 text-[11px] hover:border-[var(--rst-accent)]"
                 >
                   <MessageSquarePlus className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">{zh ? '新对话' : 'New'}</span>
                 </button>
                 <a
                   href={`/api/chats/${encodeURIComponent(activeChat.id)}/export`}
                   title={zh ? '无损导出 JSONL' : 'Export JSONL'}
-                  className="rounded border border-[var(--SmartThemeBorderColor)] bg-white/5 p-1 hover:bg-white/10"
+                  className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-1 text-[11px] hover:border-[var(--rst-accent)]"
                 >
                   <Download className="h-3.5 w-3.5" />
+                  <span className="hidden xl:inline">{zh ? '导出' : 'Export'}</span>
                 </a>
               </>
             )}
@@ -535,10 +567,10 @@ export function ChatStage() {
               type="button"
               title={zh ? '导入 .jsonl 聊天记录' : 'Import .jsonl'}
               onClick={() => jsonlInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-white/5 px-2 py-1 text-[11px] hover:bg-white/10"
+              className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-1 text-[11px] hover:border-[var(--rst-accent)]"
             >
               <Upload className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">JSONL</span>
+              <span className="hidden sm:inline">{zh ? '导入 JSONL' : 'Import JSONL'}</span>
             </button>
             <input
               ref={jsonlInputRef}
@@ -773,11 +805,11 @@ export function ChatStage() {
                       : 'No chats yet. Pick a character from the top bar or import a .jsonl log.'}
                   </div>
                 ) : (
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {chats.slice(0, 12).map((chat) => (
+                  <div className="space-y-2.5">
+                    {chats.slice(0, 20).map((chat) => (
                       <div
                         key={chat.id}
-                        className="group flex items-start justify-between gap-2 rounded-xl border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3 transition hover:border-[var(--rst-accent)]/60"
+                        className="rm_chat_block group flex w-full items-start justify-between gap-3 rounded-xl border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3.5 transition hover:border-[var(--rst-accent)]/60"
                       >
                         <button
                           type="button"
@@ -956,6 +988,162 @@ export function ChatStage() {
           </div>
         )}
 
+        {/* SillyTavern #send_form wrapper (supports theme hover rules on #qr--bar + Chat Options Popover) */}
+        <div id="send_form" className="relative">
+          {/* Classic SillyTavern Chat Options Menu Popup */}
+          {optionsMenuOpen && (
+            <div className="rst-glass absolute bottom-full left-3 z-30 mb-2 w-60 rounded-xl border border-[var(--SmartThemeBorderColor)] p-1.5 text-xs shadow-2xl">
+              <div className="border-b border-[var(--SmartThemeBorderColor)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--rst-muted)]">
+                {zh ? '聊天选项菜单' : 'Chat Options'}
+              </div>
+              {activeChat ? (
+                <div className="mt-1 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOptionsMenuOpen(false);
+                      closeChatToWelcome();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? '关闭聊天 / 返回首页' : 'Close Chat / Back'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOptionsMenuOpen(false);
+                      void createNewChatForActiveChar();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? '开启新对话' : 'Start New Chat'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOptionsMenuOpen(false);
+                      setBranchModalOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
+                  >
+                    <GitBranch className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? '分支与书签树' : 'Branches & Checkpoints'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOptionsMenuOpen(false);
+                      void handleSaveBackupSnapshot();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
+                  >
+                    <Archive className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? '保存聊天备份快照' : 'Save Backup Snapshot'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOptionsMenuOpen(false);
+                      setBulkMode((v) => !v);
+                      setSelectedIds([]);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
+                  >
+                    <CheckSquare className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? '批量编辑 / 隐藏消息' : 'Bulk Edit Messages'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOptionsMenuOpen(false);
+                      void runGenerate('regenerate');
+                    }}
+                    disabled={isGenerating}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)] disabled:opacity-40"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? '重新生成回复' : 'Regenerate Reply'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOptionsMenuOpen(false);
+                      void runGenerate('continue');
+                    }}
+                    disabled={isGenerating}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)] disabled:opacity-40"
+                  >
+                    <FastForward className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? '继续生成' : 'Continue'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOptionsMenuOpen(false);
+                      toggleDrawer('ai-config');
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
+                  >
+                    <BookMarked className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? "作者注释 (Author's Note)" : "Author's Note"}</span>
+                  </button>
+                  <a
+                    href={`/api/chats/${encodeURIComponent(activeChat.id)}/export`}
+                    onClick={() => setOptionsMenuOpen(false)}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
+                  >
+                    <Download className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? '导出聊天记录 (.jsonl)' : 'Export Chat (.jsonl)'}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setOptionsMenuOpen(false);
+                      if (window.confirm(zh ? '确定删除当前聊天记录吗？' : 'Delete this chat?')) {
+                        const delId = activeChat.id;
+                        closeChatToWelcome();
+                        await api.deleteChat(delId);
+                        await refreshChats();
+                        showToast(zh ? '已删除该聊天' : 'Chat deleted', 'info');
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-red-400 hover:bg-red-500/15"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{zh ? '删除当前聊天' : 'Delete Active Chat'}</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-1 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOptionsMenuOpen(false);
+                      jsonlInputRef.current?.click();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? '导入 .jsonl 聊天记录' : 'Import .jsonl Chat'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOptionsMenuOpen(false);
+                      toggleDrawer('user-settings');
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
+                  >
+                    <Menu className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? '用户设置与主题' : 'User Settings'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
         {/* Action & Quick Reply Bar (#qr--bar) */}
         <div
           id="qr--bar"
@@ -1095,9 +1283,14 @@ export function ChatStage() {
           <button
             id="options_button"
             type="button"
-            title={t.optionsMenu}
-            onClick={() => toggleDrawer('user-settings')}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]"
+            title={zh ? '聊天选项菜单（关闭聊天/备份/分支/删除）' : t.optionsMenu}
+            onClick={() => setOptionsMenuOpen((v) => !v)}
+            className={[
+              'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition',
+              optionsMenuOpen
+                ? 'bg-[var(--rst-accent-soft)] text-[var(--rst-accent)]'
+                : 'text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)] hover:text-[var(--SmartThemeBodyColor)]',
+            ].join(' ')}
           >
             <Menu className="h-4 w-4" />
           </button>
@@ -1187,6 +1380,7 @@ export function ChatStage() {
             </button>
           )}
         </form>
+        </div>
       </div>
     </main>
   );

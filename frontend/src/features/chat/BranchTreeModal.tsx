@@ -1,4 +1,4 @@
-import { GitBranch, X, Check } from 'lucide-react';
+import { GitBranch, X, Check, ArrowLeft } from 'lucide-react';
 import { m2Api } from '@/api/m2Client';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
@@ -48,7 +48,7 @@ export function BranchTreeModal() {
               'flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition',
               isCurrent
                 ? 'border-[var(--rst-accent)] bg-[var(--rst-accent-soft)]'
-                : 'border-[var(--SmartThemeBorderColor)] bg-black/25 hover:border-[var(--rst-accent)]/60',
+                : 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] hover:border-[var(--rst-accent)]/60',
             ].join(' ')}
           >
             <div className="min-w-0 flex-1">
@@ -78,8 +78,15 @@ export function BranchTreeModal() {
         aria-modal="true"
         className="rst-glass relative z-10 flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b border-[var(--SmartThemeBorderColor)] px-4 py-3">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--SmartThemeBorderColor)] px-4 py-3">
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2.5 py-1 text-xs font-medium hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> {zh ? '返回' : 'Back'}
+            </button>
             <GitBranch className="h-4 w-4 text-[var(--rst-accent)]" />
             <h2 className="text-sm font-semibold text-[var(--SmartThemeBodyColor)]">
               {zh ? '聊天分支与书签树 (Branches)' : 'Chat Branch Tree'}
@@ -119,6 +126,16 @@ export function BranchTreeModal() {
           ) : (
             renderBranch(null, 0)
           )}
+        </div>
+
+        <div className="flex justify-end border-t border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-4 py-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="rounded-lg bg-[var(--rst-accent)] px-4 py-1.5 font-semibold text-slate-950"
+          >
+            {zh ? '返回对话' : 'Back to Chat'}
+          </button>
         </div>
       </section>
     </div>

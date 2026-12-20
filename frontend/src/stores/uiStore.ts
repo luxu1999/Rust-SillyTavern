@@ -44,7 +44,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   activeDrawer: null,
   pinnedLeft: null,
   pinnedRight: null,
-  chatMaxWidth: 860,
+  chatMaxWidth: 0, // 0 = 100% full width by default; > 0 = custom max px
   health: { kind: 'loading' },
 
   setLocale: (locale) => set({ locale }),
@@ -84,7 +84,10 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
 
   setChatMaxWidth: (chatMaxWidth) => {
-    document.documentElement.style.setProperty('--rst-chat-max-width', `${chatMaxWidth}px`);
+    document.documentElement.style.setProperty(
+      '--rst-chat-max-width',
+      chatMaxWidth <= 0 ? '100%' : `${chatMaxWidth}px`,
+    );
     set({ chatMaxWidth });
   },
 

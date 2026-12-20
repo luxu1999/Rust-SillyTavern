@@ -3,6 +3,9 @@ import type { ThemePreset } from '@/api/m2Client';
 const THEME_STYLE_ID = 'rst-theme-custom-css';
 const USER_STYLE_ID = 'rst-user-custom-css';
 
+const DEFAULT_BACKDROP =
+  'radial-gradient(circle at 18% 15%, rgba(92, 124, 250, 0.2), transparent 45%), radial-gradient(circle at 82% 80%, rgba(168, 85, 247, 0.15), transparent 48%), linear-gradient(160deg, #0d1018 0%, #141926 52%, #0c0f17 100%)';
+
 const DEFAULT_SMART_VARS: Record<string, string> = {
   '--SmartThemeBodyColor': '#e4e7f0',
   '--SmartThemeEmColor': '#9eb2d6',
@@ -13,14 +16,23 @@ const DEFAULT_SMART_VARS: Record<string, string> = {
   '--SmartThemeShadowColor': 'rgba(0, 0, 0, 0.55)',
   '--SmartThemeBorderColor': 'rgba(255, 255, 255, 0.11)',
   '--rst-blur': '14px',
+  '--rst-backdrop-bg': DEFAULT_BACKDROP,
+  '--rst-surface-bg': 'rgba(14, 17, 25, 0.72)',
   '--rst-bar-bg': 'rgba(0, 0, 0, 0.25)',
   '--rst-input-bg': 'rgba(0, 0, 0, 0.35)',
   '--rst-card-bg': 'rgba(0, 0, 0, 0.2)',
   '--rst-muted': '#94a3b8',
 };
 
+function parseRgbaAlpha(color?: string | null): number {
+  if (!color) return 0;
+  const m = color.match(/rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([\d.]+)\s*\)/i);
+  if (m) return Number(m[1]);
+  return 1;
+}
+
 function isLightCssColor(color?: string | null): boolean {
-  if (!color) return false;
+  if (!color || parseRgbaAlpha(color) <= 0.05) return false;
   const rgba = color.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
   if (rgba) {
     const lum = 0.299 * Number(rgba[1]) + 0.587 * Number(rgba[2]) + 0.114 * Number(rgba[3]);
@@ -34,6 +46,20 @@ function isLightCssColor(color?: string | null): boolean {
     return 0.299 * r + 0.587 * g + 0.114 * b > 165;
   }
   return false;
+}
+
+function extractCustomBodyBg(customCss?: string | null): string | null {
+  if (!customCss) return null;
+  const match = customCss.match(
+    /(?:body\s*,\s*#chat|#chat\s*,\s*body|body)\s*\{[^}]*background(?:-color)?\s*:\s*([^;!}]+)/i,
+  );
+  if (match && match[1]) {
+    const candidate = match[1].trim();
+    if (candidate && candidate !== 'transparent' && !candidate.startsWith('var(')) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 function setStyleTag(id: string, css: string) {
@@ -78,21 +104,48 @@ export function applyThemePreset(theme: ThemePreset | null) {
   if (typeof theme.blur_strength === 'number') {
     root.style.setProperty('--rst-blur', `${theme.blur_strength}px`);
   }
-  if (typeof theme.chat_width === 'number' && theme.chat_width >= 25 && theme.chat_width <= 100) {
-    root.style.setProperty('--rst-chat-max-width', `${Math.round(theme.chat_width * 14)}px`);
-  }
   if (typeof theme.font_scale === 'number' && theme.font_scale >= 0.6 && theme.font_scale <= 1.6) {
     root.style.fontSize = `${Math.round(theme.font_scale * 16)}px`;
   }
 
-  // Adapt sub-bar, input surface, and muted text contrast automatically for light themes (e.g. 月亮浅眠)
-  if (isLightCssColor(theme.chat_tint_color) || isLightCssColor(theme.blur_tint_color)) {
-    root.style.setProperty('--rst-bar-bg', 'rgba(0, 0, 0, 0.04)');
-    root.style.setProperty('--rst-input-bg', 'rgba(255, 255, 255, 0.72)');
-    root.style.setProperty('--rst-card-bg', 'rgba(0, 0, 0, 0.035)');
-    root.style.setProperty('--rst-muted', '#6b6258');
+  // Seamlessly adapt full-window backdrop & chat surface so light themes (e.g. 月亮浅眠)
+  // never show harsh dark navy borders around the stage.
+  const customBodyBg = extractCustomBodyBg(theme.custom_css);
+  const isLight =
+    isLightCssColor(customBodyBg) ||
+    isLightCssColor(theme.chat_tint_color) ||
+    isLightCssColor(theme.blur_tint_color);
+  const chatTintOpaque = parseRgbaAlpha(theme.chat_tint_color) > 0.1;
+
+  if (customBodyBg) {
+    root.style.setProperty('--rst-backdrop-bg', customBodyBg);
+    root.style.setProperty(
+      '--rst-surface-bg',
+      chatTintOpaque && theme.chat_tint_color ? theme.chat_tint_color : customBodyBg,
+    );
+  } else if (isLight) {
+    const fallbackLight = theme.blur_tint_color || '#f8f5f0';
+    root.style.setProperty('--rst-backdrop-bg', fallbackLight);
+    root.style.setProperty(
+      '--rst-surface-bg',
+      chatTintOpaque && theme.chat_tint_color ? theme.chat_tint_color : fallbackLight,
+    );
+  } else if (chatTintOpaque && theme.chat_tint_color) {
+    root.style.setProperty('--rst-surface-bg', theme.chat_tint_color);
   }
 
+  if (isLight) {
+    root.style.setProperty('--rst-bar-bg', 'rgba(139, 90, 43, 0.06)');
+    root.style.setProperty('--rst-input-bg', 'rgba(255, 255, 255, 0.82)');
+    root.style.setProperty('--rst-card-bg', 'rgba(255, 250, 240, 0.85)');
+    root.style.setProperty('--rst-muted', '#6b6258');
+    if (parseRgbaAlpha(theme.border_color) <= 0.05) {
+      root.style.setProperty('--SmartThemeBorderColor', 'rgba(139, 90, 43, 0.22)');
+    }
+  }
+
+  // Override hardcoded narrow `#chat .mes { max-width: 800px }` only when user wants full width,
+  // while keeping theme aesthetics intact.
   setStyleTag(THEME_STYLE_ID, theme.custom_css ?? '');
 }
 

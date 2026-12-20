@@ -209,7 +209,7 @@ export function WorldInfoPanel() {
             onClick={() => setEditing(null)}
             className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] px-2.5 py-1 hover:bg-white/10"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> {zh ? '返回' : 'Back'}
+            <ArrowLeft className="h-3.5 w-3.5" /> {zh ? '返回世界书列表' : 'Back to List'}
           </button>
           <div className="flex items-center gap-1.5">
             <button

@@ -17,6 +17,11 @@
 
   --rst-accent: #7aa2f7;
   --rst-accent-soft: rgba(122, 162, 247, 0.16);
+  --rst-backdrop-bg:
+    radial-gradient(circle at 18% 15%, rgba(92, 124, 250, 0.2), transparent 45%),
+    radial-gradient(circle at 82% 80%, rgba(168, 85, 247, 0.15), transparent 48%),
+    linear-gradient(160deg, #0d1018 0%, #141926 52%, #0c0f17 100%);
+  --rst-surface-bg: rgba(14, 17, 25, 0.72);
   --rst-bar-bg: rgba(0, 0, 0, 0.25);
   --rst-input-bg: rgba(0, 0, 0, 0.35);
   --rst-card-bg: rgba(0, 0, 0, 0.2);
@@ -26,7 +31,7 @@
   --rst-muted: #94a3b8;
   --rst-radius: 12px;
   --rst-topbar-height: 46px;
-  --rst-chat-max-width: 860px;
+  --rst-chat-max-width: 100%;
   --rst-blur: 14px;
 }
 
@@ -50,12 +55,9 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
-/* Subtle atmospheric backdrop similar to classic tavern dark glass aesthetics */
+/* Adaptive backdrop: dark glass by default, seamless theme surface on light themes */
 .rst-app-backdrop {
-  background:
-    radial-gradient(circle at 18% 15%, rgba(92, 124, 250, 0.2), transparent 45%),
-    radial-gradient(circle at 82% 80%, rgba(168, 85, 247, 0.15), transparent 48%),
-    linear-gradient(160deg, #0d1018 0%, #141926 52%, #0c0f17 100%);
+  background: var(--rst-backdrop-bg);
 }
 
 .rst-glass {
@@ -66,10 +68,20 @@ body,
 }
 
 .rst-chat-surface {
-  background: var(--SmartThemeChatTintColor);
+  background: var(--rst-surface-bg);
   backdrop-filter: blur(var(--rst-blur));
   -webkit-backdrop-filter: blur(var(--rst-blur));
   border-color: var(--SmartThemeBorderColor);
+}
+
+/* Keep messages filling full readable width without forced 800px clipping or wasted right margin */
+#chat .mes {
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  margin-top: 10px !important;
+  margin-bottom: 10px !important;
 }
 
 /* Thin custom scrollbars */

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X, Layers, BookOpen, Code2 } from 'lucide-react';
+import { X, Layers, BookOpen, Code2, ArrowLeft } from 'lucide-react';
 import { useAppStore } from '@/stores/appStore';
 import { useUiStore } from '@/stores/uiStore';
 
@@ -22,16 +22,25 @@ export function PromptInspectorModal() {
         aria-modal="true"
         className="rst-glass relative z-10 flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border shadow-2xl"
       >
-        <div className="flex items-center justify-between border-b border-[var(--SmartThemeBorderColor)] px-4 py-3">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--SmartThemeBodyColor)]">
-              {zh ? 'Prompt Inspector · 逐块 Token 审计' : 'Prompt Inspector · Itemized Prompt'}
-            </h2>
-            <p className="mt-0.5 font-mono text-[11px] text-[var(--rst-muted)]">
-              {preview.total_tokens.toLocaleString()} / {preview.max_context.toLocaleString()} tokens ({pct}%) ·{' '}
-              {preview.messages.length} msgs · {preview.triggered_worldinfo.length} WI ·{' '}
-              {preview.trimmed_messages} trimmed
-            </p>
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--SmartThemeBorderColor)] px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={close}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2.5 py-1 text-xs font-medium hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)]"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" /> {zh ? '返回' : 'Back'}
+            </button>
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-semibold text-[var(--SmartThemeBodyColor)]">
+                {zh ? 'Prompt Inspector · 逐块 Token 审计' : 'Prompt Inspector · Itemized Prompt'}
+              </h2>
+              <p className="mt-0.5 font-mono text-[11px] text-[var(--rst-muted)]">
+                {preview.total_tokens.toLocaleString()} / {preview.max_context.toLocaleString()} tokens ({pct}%) ·{' '}
+                {preview.messages.length} msgs · {preview.triggered_worldinfo.length} WI ·{' '}
+                {preview.trimmed_messages} trimmed
+              </p>
+            </div>
           </div>
           <button
             type="button"
@@ -101,7 +110,7 @@ export function PromptInspectorModal() {
               {preview.sections.map((sec, idx) => (
                 <div
                   key={`${sec.identifier}-${idx}`}
-                  className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/25 p-2.5"
+                  className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-2.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -158,10 +167,20 @@ export function PromptInspectorModal() {
           )}
 
           {tab === 'raw' && (
-            <pre className="whitespace-pre-wrap break-words rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/40 p-3 font-mono text-[11px] text-[var(--SmartThemeEmColor)]">
+            <pre className="whitespace-pre-wrap break-words rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3 font-mono text-[11px] text-[var(--SmartThemeBodyColor)]">
               {JSON.stringify(preview.messages, null, 2)}
             </pre>
           )}
+        </div>
+
+        <div className="flex justify-end border-t border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-4 py-2 text-xs">
+          <button
+            type="button"
+            onClick={close}
+            className="rounded-lg bg-[var(--rst-accent)] px-4 py-1.5 font-semibold text-slate-950"
+          >
+            {zh ? '返回对话' : 'Back to Chat'}
+          </button>
         </div>
       </section>
     </div>
