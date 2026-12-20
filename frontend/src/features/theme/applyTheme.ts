@@ -13,7 +13,28 @@ const DEFAULT_SMART_VARS: Record<string, string> = {
   '--SmartThemeShadowColor': 'rgba(0, 0, 0, 0.55)',
   '--SmartThemeBorderColor': 'rgba(255, 255, 255, 0.11)',
   '--rst-blur': '14px',
+  '--rst-bar-bg': 'rgba(0, 0, 0, 0.25)',
+  '--rst-input-bg': 'rgba(0, 0, 0, 0.35)',
+  '--rst-card-bg': 'rgba(0, 0, 0, 0.2)',
+  '--rst-muted': '#94a3b8',
 };
+
+function isLightCssColor(color?: string | null): boolean {
+  if (!color) return false;
+  const rgba = color.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgba) {
+    const lum = 0.299 * Number(rgba[1]) + 0.587 * Number(rgba[2]) + 0.114 * Number(rgba[3]);
+    return lum > 165;
+  }
+  const hex = color.trim().match(/^#([0-9a-f]{6})$/i);
+  if (hex) {
+    const r = parseInt(hex[1].slice(0, 2), 16);
+    const g = parseInt(hex[1].slice(2, 4), 16);
+    const b = parseInt(hex[1].slice(4, 6), 16);
+    return 0.299 * r + 0.587 * g + 0.114 * b > 165;
+  }
+  return false;
+}
 
 function setStyleTag(id: string, css: string) {
   let el = document.getElementById(id) as HTMLStyleElement | null;
@@ -62,6 +83,14 @@ export function applyThemePreset(theme: ThemePreset | null) {
   }
   if (typeof theme.font_scale === 'number' && theme.font_scale >= 0.6 && theme.font_scale <= 1.6) {
     root.style.fontSize = `${Math.round(theme.font_scale * 16)}px`;
+  }
+
+  // Adapt sub-bar, input surface, and muted text contrast automatically for light themes (e.g. 月亮浅眠)
+  if (isLightCssColor(theme.chat_tint_color) || isLightCssColor(theme.blur_tint_color)) {
+    root.style.setProperty('--rst-bar-bg', 'rgba(0, 0, 0, 0.04)');
+    root.style.setProperty('--rst-input-bg', 'rgba(255, 255, 255, 0.72)');
+    root.style.setProperty('--rst-card-bg', 'rgba(0, 0, 0, 0.035)');
+    root.style.setProperty('--rst-muted', '#6b6258');
   }
 
   setStyleTag(THEME_STYLE_ID, theme.custom_css ?? '');

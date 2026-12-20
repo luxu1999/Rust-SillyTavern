@@ -64,6 +64,7 @@ export function ChatStage() {
   const impersonateDraft = useAppStore((s) => s.impersonateDraft);
 
   const openChat = useAppStore((s) => s.openChat);
+  const selectCharacterAndOpenChat = useAppStore((s) => s.selectCharacterAndOpenChat);
   const createNewChatForActiveChar = useAppStore((s) => s.createNewChatForActiveChar);
   const closeChatToWelcome = useAppStore((s) => s.closeChatToWelcome);
   const refreshChats = useAppStore((s) => s.refreshChats);
@@ -436,7 +437,7 @@ export function ChatStage() {
       )}
       <div className="rst-chat-surface flex min-h-0 w-full max-w-[var(--rst-chat-max-width)] flex-1 flex-col overflow-hidden rounded-t-xl border border-b-0 shadow-2xl">
         {/* Top Chat Sub-Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--SmartThemeBorderColor)] bg-black/25 px-3 py-2 text-xs sm:px-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-3 py-2 text-xs sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             {activeChat ? (
               <>
@@ -757,83 +758,26 @@ export function ChatStage() {
           </div>
         )}
 
-        {/* Main Chat Message Stream (#chat) or Welcome Screen */}
+        {/* Main Chat Message Stream (#chat) or Clean Welcome Screen */}
         <div id="chat" ref={scrollParentRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5">
           {!activeChat ? (
-            <div className="space-y-4">
-              <section className="rounded-xl border border-[var(--SmartThemeBorderColor)] bg-gradient-to-br from-white/[0.05] to-white/[0.02] p-5 shadow-sm">
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--rst-accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--rst-accent)]">
-                  Rust-SillyTavern · M4 官方全功能齐平就绪
-                </div>
-                <h1 className="mt-2 text-lg font-semibold text-[var(--SmartThemeBodyColor)]">
-                  {t.welcomeTitle}
-                </h1>
-                <p className="mt-1.5 text-sm leading-relaxed text-[var(--SmartThemeEmColor)]">
-                  {zh
-                    ? '现已全量集成：离线向量 RAG 记忆召回、双向翻译 & TTS/STT 语音、ComfyUI/WebUI/OpenAI 生图与识图、CharX 图库资产、表情差分立绘、Logprobs / Tool Calling / CFG、Data Maid 数据清理、全局设置搜索 (Ctrl+K)、MovingUI 与 NovelAI/AI Horde。'
-                    : 'Full M4 suite live: Vector RAG, Translate/TTS/STT, Image Gen & Captioning, CharX Gallery, Expression Sprites, Logprobs/Tool Calling/CFG, Data Maid, Ctrl+K Setting Search, MovingUI, and NovelAI/AI Horde.'}
-                </p>
-
-                <div className="mt-4 flex flex-wrap gap-2 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => toggleDrawer('characters')}
-                    className="rounded-lg bg-[var(--rst-accent)] px-3.5 py-2 font-medium text-slate-950 hover:brightness-110"
-                  >
-                    {zh ? '导入 / 选择角色卡' : 'Characters'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleDrawer('api-connections')}
-                    className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-white/5 px-3.5 py-2 hover:bg-white/10"
-                  >
-                    {zh ? '配置 API 连接' : 'API Connections'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleDrawer('ai-config')}
-                    className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-white/5 px-3.5 py-2 hover:bg-white/10"
-                  >
-                    {zh ? '导入预设' : 'Presets'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleDrawer('world-info')}
-                    className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-white/5 px-3.5 py-2 hover:bg-white/10"
-                  >
-                    {zh ? '导入世界书' : 'World Info'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => toggleDrawer('user-settings')}
-                    className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-white/5 px-3.5 py-2 hover:bg-white/10"
-                  >
-                    {zh ? '导入主题 / CSS' : 'Themes'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => jsonlInputRef.current?.click()}
-                    className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-white/5 px-3.5 py-2 hover:bg-white/10"
-                  >
-                    {zh ? '导入 .jsonl 聊天' : 'Import .jsonl'}
-                  </button>
-                </div>
-              </section>
-
-              <section className="space-y-2">
+            <div className="space-y-5">
+              <section className="space-y-2.5">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--rst-muted)]">
                   {zh ? `最近聊天 (${chats.length})` : `Recent Chats (${chats.length})`}
                 </h2>
                 {chats.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] p-6 text-center text-xs text-[var(--rst-muted)]">
-                    {zh ? '暂无聊天记录，选择角色卡或导入 .jsonl 即可开始。' : 'No chats yet.'}
+                    {zh
+                      ? '暂无聊天记录，点击顶栏「角色卡」开始对话，或点击右上角 JSONL 导入聊天记录。'
+                      : 'No chats yet. Pick a character from the top bar or import a .jsonl log.'}
                   </div>
                 ) : (
                   <div className="grid gap-2 sm:grid-cols-2">
                     {chats.slice(0, 12).map((chat) => (
                       <div
                         key={chat.id}
-                        className="group flex items-start justify-between gap-2 rounded-xl border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3 transition hover:border-[var(--rst-accent)]/60 hover:bg-white/[0.04]"
+                        className="group flex items-start justify-between gap-2 rounded-xl border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3 transition hover:border-[var(--rst-accent)]/60"
                       >
                         <button
                           type="button"
@@ -844,7 +788,7 @@ export function ChatStage() {
                             <span className="truncate text-sm font-semibold text-[var(--SmartThemeBodyColor)]">
                               {chat.title}
                             </span>
-                            <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-[var(--rst-muted)]">
+                            <span className="shrink-0 rounded bg-[var(--rst-bar-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--rst-muted)]">
                               {chat.message_count}
                             </span>
                           </div>
@@ -861,7 +805,7 @@ export function ChatStage() {
                             await api.deleteChat(chat.id);
                             await refreshChats();
                           }}
-                          className="rounded p-1 text-[var(--rst-muted)] opacity-0 hover:bg-red-500/20 hover:text-red-300 group-hover:opacity-100"
+                          className="rounded p-1 text-[var(--rst-muted)] opacity-0 hover:bg-red-500/20 hover:text-red-400 group-hover:opacity-100"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -870,6 +814,33 @@ export function ChatStage() {
                   </div>
                 )}
               </section>
+
+              {characters.length > 0 && (
+                <section className="space-y-2.5">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--rst-muted)]">
+                    {zh ? `角色卡 (${characters.length})` : `Characters (${characters.length})`}
+                  </h2>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {characters.slice(0, 8).map((ch) => (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => void selectCharacterAndOpenChat(ch.id)}
+                        className="flex items-center gap-2 rounded-xl border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-2 text-left transition hover:border-[var(--rst-accent)]/60"
+                      >
+                        <img
+                          src={ch.avatar_file ? `/api/thumbnails/${encodeURIComponent(ch.avatar_file)}` : ''}
+                          alt={ch.name}
+                          className="h-9 w-9 shrink-0 rounded-lg border border-[var(--SmartThemeBorderColor)] object-cover"
+                        />
+                        <span className="truncate text-xs font-medium text-[var(--SmartThemeBodyColor)]">
+                          {ch.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
             </div>
           ) : (
             <div>
@@ -988,7 +959,7 @@ export function ChatStage() {
         {/* Action & Quick Reply Bar (#qr--bar) */}
         <div
           id="qr--bar"
-          className="flex flex-wrap items-center gap-1.5 border-t border-[var(--SmartThemeBorderColor)] bg-black/20 px-3 py-1.5 text-xs"
+          className="flex flex-wrap items-center gap-1.5 border-t border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-3 py-1.5 text-xs"
         >
           <button
             type="button"
@@ -1119,7 +1090,7 @@ export function ChatStage() {
             e.preventDefault();
             void handleSend();
           }}
-          className="flex items-end gap-1.5 border-t border-[var(--SmartThemeBorderColor)] bg-black/35 px-3 py-2.5"
+          className="flex items-end gap-1.5 border-t border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-3 py-2.5"
         >
           <button
             id="options_button"
@@ -1192,7 +1163,7 @@ export function ChatStage() {
                 ? '输入消息或 /斜杠命令（Enter 发送，Shift+Enter 换行）…'
                 : 'Type a message or /slash command (Enter to send)…'
             }
-            className="max-h-36 min-h-[40px] flex-1 resize-none rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/35 px-3 py-2 text-sm text-[var(--SmartThemeBodyColor)] placeholder:text-[var(--rst-muted)] focus:border-[var(--rst-accent)] focus:outline-none"
+            className="max-h-36 min-h-[40px] flex-1 resize-none rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-3 py-2 text-sm text-[var(--SmartThemeBodyColor)] placeholder:text-[var(--rst-muted)] focus:border-[var(--rst-accent)] focus:outline-none"
           />
 
           {isGenerating ? (

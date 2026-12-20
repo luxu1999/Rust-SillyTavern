@@ -17,6 +17,9 @@
 
   --rst-accent: #7aa2f7;
   --rst-accent-soft: rgba(122, 162, 247, 0.16);
+  --rst-bar-bg: rgba(0, 0, 0, 0.25);
+  --rst-input-bg: rgba(0, 0, 0, 0.35);
+  --rst-card-bg: rgba(0, 0, 0, 0.2);
   --rst-success: #4ade80;
   --rst-warning: #fbbf24;
   --rst-danger: #f87171;
