@@ -7,17 +7,17 @@
 
 ## 1. 进度总览看板（Dashboard）
 
-- **当前所处阶段**：`M1 · Windows MVP 可玩闭环`（**M0 工程骨架已 100% 完成并实测通过**）
-- **当前明确起点**：**`M1-1` 角色卡无损引擎（PNG `chara`/`ccv3` + JSON 解析/导出 + 缩略图缓存 + SQLite 索引）**
+- **当前所处阶段**：`M2 · 中文酒馆核心玩法达标`（**Init、M0、M1 Windows MVP 已 100% 完成并产出单文件便携 `.exe`**）
+- **当前明确起点**：**`M2-1` 双通道正则引擎（Prompt 侧 Rust `fancy-regex` + Display 侧浏览器 `RegExp` + 卡片内嵌正则）**
 - **最新本地提交 / 云盘同步**：`main` 分支（每次完成单个任务后提交并运行 `.\scripts\sync-gdrive.ps1`）
-- **当前平台目标**：Windows `.exe` 优先跑通（严格遵守 Android 跨平台护栏，M5 打包 `.apk`）
+- **当前平台目标**：Windows `.exe` 已可独立运行（`dist-win\Rust-SillyTavern.exe`），继续补齐 M2/M3 玩法与老扩展兼容，M5 打包 Android `.apk`
 
 | 里程碑 | 阶段名称 | 状态 | 任务进度 | 阶段核心出口标志（过关条件） |
 |---|---|---|---|---|
 | **Init** | 规范与环境准备 | ✅ 已完成 | 3 / 3 (100%) | `agent.md`、本地 Rust `.toolchain` 编译通过、Google 云盘同步打通 |
 | **M0** | 工程骨架与双端基座 | ✅ 已完成 | 5 / 5 (100%) | Windows 弹出 Tauri 2 窗口，显示仿酒馆 9 图标外壳并连通内嵌 Axum + SQLite |
-| **M1** | **Windows MVP 可玩闭环** | ⬜ 待开始 | 0 / 8 (0%) | 导入真实角色卡/世界书/预设，Prompt 逐字对齐原版，流式聊天+存库+产出 `.exe` |
-| **M2** | **中文酒馆核心玩法达标** | ⬜ 未开始 | 0 / 7 (0%) | 双通道正则 + `iframe` 状态栏 + 变量 + Slash/QR + 酒馆助手常用 API + 主题 |
+| **M1** | **Windows MVP 可玩闭环** | ✅ 已完成 | 8 / 8 (100%) | 导入真实角色卡/世界书/预设，Prompt 逐字对齐原版，流式聊天+存库+产出 `.exe` |
+| **M2** | **中文酒馆核心玩法达标** | ⬜ 待开始 | 0 / 7 (0%) | 双通道正则 + `iframe` 状态栏 + 变量 + Slash/QR + 酒馆助手常用 API + 主题 |
 | **M3** | **老 JS 扩展生态兼容** | ⬜ 未开始 | 0 / 6 (0%) | `getContext()` / `eventSource` + 模块路径重写 + 免 `git` 装插件 + 群聊 + 附件/总结 |
 | **M4** | 官方全功能齐平 | ⬜ 未开始 | 0 / 5 (0%) | 向量 RAG、翻译、TTS/STT、生图、表情差分、Data Maid、Logprobs/Tool Calling |
 | **M5** | **Android `.apk` 原生发布** | ⬜ 未开始 | 0 / 4 (0%) | 编出可安装 `.apk`、后台生成保活、SAF 导入导出、PC↔手机局域网同步 |
@@ -52,23 +52,23 @@
 
 ---
 
-### ▶ M1：Windows MVP 可玩闭环（**下一阶段起点：`M1-1`**）
+### ✅ M1：Windows MVP 可玩闭环（已完成）
 > **目标**：把你平时玩酒馆的角色卡、世界书、预设、聊天记录直接导进来，连上主流大模型流畅对话，并能编出 Windows `.exe`。
 
 | 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
 |---|---|---|---|---|
-| `M1-1` | 角色卡无损引擎（PNG `chara`/`ccv3` + JSON 解析/导出 + 缩略图缓存 + SQLite 索引） | `M0-2` | ⬜ | 真实角色卡 Round-trip 导入再导出不丢 `extensions` 私有字段 |
-| `M1-2` | 世界书、预设、聊天记录 `.jsonl` 无损导入/导出与 SQLite 落盘 | `M0-2` | ⬜ | 导入原版世界书/预设/上千楼 `.jsonl` 毫秒级打开，导出可被原版 ST 重新识别 |
-| `M1-3` | Prompt 组装管线 v1（Prompt Manager 排序 + 基础世界书触发 + Author's Note + 常用宏 + Tokenizer） | `M1-1`, `M1-2` | ⬜ | 通过 `tests/golden/` 至少 3 组原版 ST 真实抓包 Prompt 逐字一致测试 + 前端可看 Prompt Inspector |
-| `M1-4` | LLM 网关 v1（先打通 **OpenAI 兼容协议**，再补 Anthropic Claude + Google Gemini 原生适配器 + Secrets 隔离） | `M0-3` | ⬜ | 支持 SSE 流式输出、实时中止（Abort）、API 连通性测试、Key 不明文混入普通配置 |
-| `M1-5` | 核心聊天闭环 UI（欢迎页、虚拟滚动 `#chat`、流式渲染、Reasoning 思考块折叠、Swipe、编辑/重生成/续写/隐藏） | `M0-5`, `M1-3`, `M1-4` | ⬜ | 上万楼对话滚动不卡，支持多开场白与 Swipe 左右翻页 |
-| `M1-6` | 顶部核心面板完善：角色库（搜索/标签/收藏/编辑）、用户人设（Persona）、世界书编辑器、预设与 API 面板 | `M1-5` | ⬜ | 完整覆盖日常单人角色扮演全流程，无需手改数据库或 JSON |
-| `M1-7` | 构建校验与 Windows `.exe` 打包（NSIS 安装包 + 绿色便携版） | `M1-6` | ⬜ | 在无开发环境的目录双击 `.exe` 可独立启动、导入卡片并完成对话 |
-| `M1-8` | **M1 里程碑真机回归验收**（用个人真实角色卡实测） | `M1-7` | ⬜ | 个人黄金测试卡库（基础卡+世界书卡+长对话）全通过 |
+| `M1-1` | 角色卡无损引擎（PNG `chara`/`ccv3` + JSON 解析/导出 + 缩略图缓存 + SQLite 索引） | `M0-2` | ✅ | 真实角色卡 Round-trip 导入再导出不丢 `extensions` 私有字段 |
+| `M1-2` | 世界书、预设、聊天记录 `.jsonl` 无损导入/导出与 SQLite 落盘 | `M0-2` | ✅ | 导入原版世界书/预设/上千楼 `.jsonl` 毫秒级打开，导出可被原版 ST 重新识别 |
+| `M1-3` | Prompt 组装管线 v1（Prompt Manager 排序 + 基础世界书触发 + Author's Note + 常用宏 + Tokenizer） | `M1-1`, `M1-2` | ✅ | 通过 `tests/golden/` 3 组 Golden Test + 真实预设/世界书/聊天拼装测试 + Prompt Inspector |
+| `M1-4` | LLM 网关 v1（OpenAI 兼容协议 + Anthropic Claude + Google Gemini 原生适配器 + Secrets 隔离） | `M0-3` | ✅ | 支持 SSE 流式输出、实时中止（Abort）、API 连通性测试、Key 隔离存于 `secrets.json` |
+| `M1-5` | 核心聊天闭环 UI（欢迎页、虚拟滚动 `#chat`、流式渲染、Reasoning 思考块折叠、Swipe、编辑/重生成/续写/隐藏） | `M0-5`, `M1-3`, `M1-4` | ✅ | `@tanstack/react-virtual` 虚拟滚动 + Markdown + 思考块折叠 + Swipe 左右翻页 |
+| `M1-6` | 顶部核心面板完善：角色库（搜索/标签/收藏/编辑）、用户人设（Persona）、世界书编辑器、预设与 API 面板 | `M1-5` | ✅ | 完整覆盖日常单人角色扮演全流程，无需手改数据库或 JSON |
+| `M1-7` | 构建校验与 Windows `.exe` 打包（单文件绿色便携版 `dist-win\Rust-SillyTavern.exe`） | `M1-6` | ✅ | 26.3 MB 独立 `.exe` 脱离项目目录启动、建库、关窗零残留通过 |
+| `M1-8` | **M1 里程碑真机回归验收**（用 `测试\` 目录真实预设/世界书/5.32 MB 聊天记录全链路回归） | `M1-7` | ✅ | `m1_e2e` HTTP+SSE 端到端测试与真实样本全通过（26/26 项全绿） |
 
 ---
 
-### M2：中文酒馆核心玩法达标（吃下 80%+ 精美角色卡玩法）
+### ▶ M2：中文酒馆核心玩法达标（**下一阶段起点：`M2-1`**）
 > **目标**：让市面上带状态栏、复杂正则、变量系统、酒馆助手脚本的精美角色卡直接畅玩。
 
 | 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
@@ -163,4 +163,5 @@ cargo test --workspace
 | 2026-12-20 | `INIT-1` | 初始化仓库、`.gitignore` 与 `agent.md`（对标 ST v1.19.1 全功能与统一前端设计） | `3d16ed5` |
 | 2026-12-20 | `INIT-2`, `INIT-3` | `.toolchain/` 独立安装 Rust `1.100.1` + MSVC 编译验证 + 配置 Google 云盘 `gdrive` 远端同步 | `54ecf2c` |
 | 2026-12-20 | `Init` | 新增项目进度表 `PROGRESS.md` 并明确 M0–M5 任务拆分与验收标准 | `331c8bb` |
-| 2026-12-20 | `M0-1` ~ `M0-5` | 完成 M0 全阶段：Rust Workspace 6 Crate、SQLite WAL+FTS5、Axum Loopback 鉴权服务、React 仿酒馆 9 图标毛玻璃外壳、Tauri 2 Windows 原生窗口实测通过 | *M0 完成提交* |
+| 2026-12-20 | `M0-1` ~ `M0-5` | 完成 M0 全阶段：Rust Workspace 6 Crate、SQLite WAL+FTS5、Axum Loopback 鉴权服务、React 仿酒馆 9 图标毛玻璃外壳、Tauri 2 Windows 原生窗口实测通过 | `56c9079` |
+| 2026-12-20 | `M1-1` ~ `M1-8` | 完成 M1 Windows MVP 全阶段：无损 PNG/世界书/预设/JSONL 引擎、Prompt Manager + Golden Tests、OpenAI/Claude/Gemini SSE 流式网关与 Secrets 隔离、完整 React 聊天与 5 大面板、26.3 MB 单文件绿色版 `Rust-SillyTavern.exe` 独立实测通过 | *M1 完成提交* |

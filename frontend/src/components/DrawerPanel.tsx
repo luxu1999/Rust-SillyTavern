@@ -1,7 +1,14 @@
 import { Pin, PinOff, X, RefreshCw, Database, FolderOpen } from 'lucide-react';
+import type { TokenizerKind } from '@/api/client';
 import { TOP_BAR_DRAWERS } from '@/app/drawers';
 import { MESSAGES, type DrawerId } from '@/i18n/messages';
+import { useAppStore } from '@/stores/appStore';
 import { useUiStore } from '@/stores/uiStore';
+import { CharactersPanel } from '@/features/characters/CharactersPanel';
+import { WorldInfoPanel } from '@/features/worldinfo/WorldInfoPanel';
+import { AiConfigPanel } from '@/features/presets/AiConfigPanel';
+import { ApiConnectionsPanel } from '@/features/api/ApiConnectionsPanel';
+import { PersonasPanel } from '@/features/personas/PersonasPanel';
 
 interface DrawerPanelProps {
   drawerId: DrawerId;
@@ -19,9 +26,13 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
   const togglePinLeft = useUiStore((s) => s.togglePinLeft);
   const togglePinRight = useUiStore((s) => s.togglePinRight);
 
+  const tokenizer = useAppStore((s) => s.tokenizer);
+  const setTokenizer = useAppStore((s) => s.setTokenizer);
+
   const t = MESSAGES[locale];
   const info = t.drawers[drawerId];
   const meta = TOP_BAR_DRAWERS.find((d) => d.id === drawerId);
+  const zh = locale === 'zh-CN';
 
   const handlePin = () => {
     if (meta?.pinnableSide === 'left') {
@@ -72,6 +83,40 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
       </div>
 
       <div className="flex-1 space-y-4 overflow-y-auto p-4">
+        {drawerId === 'ai-config' && <AiConfigPanel />}
+        {drawerId === 'api-connections' && <ApiConnectionsPanel />}
+        {drawerId === 'world-info' && <WorldInfoPanel />}
+        {drawerId === 'personas' && <PersonasPanel />}
+        {drawerId === 'characters' && <CharactersPanel />}
+
+        {drawerId === 'formatting' && (
+          <div className="space-y-3 text-xs">
+            <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
+              <label className="block space-y-1.5">
+                <span className="font-semibold text-[var(--SmartThemeBodyColor)]">
+                  {zh ? 'Tokenizer 分词引擎' : 'Tokenizer Engine'}
+                </span>
+                <select
+                  value={tokenizer}
+                  onChange={(e) => void setTokenizer(e.target.value as TokenizerKind)}
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-slate-900 px-2.5 py-1.5"
+                >
+                  <option value="cl100k_base">tiktoken cl100k_base (GPT-4 / DeepSeek / 通用)</option>
+                  <option value="o200k_base">tiktoken o200k_base (GPT-4o / o-series)</option>
+                  <option value="char_estimate">
+                    {zh ? '极速字数估算 (CJK+ASCII 零开销)' : 'Fast Heuristic Estimate'}
+                  </option>
+                </select>
+              </label>
+            </div>
+            <div className="rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] bg-black/15 p-3 text-[var(--rst-muted)]">
+              {zh
+                ? 'Instruct Mode、Context Template 与自定义 Reasoning 标签将在 M2 阶段补齐。当前已原生解析 DeepSeek / Claude / Gemini / <think> 思考块。'
+                : 'Instruct Mode & Context Templates arrive in M2. Native reasoning parsing is active for DeepSeek, Claude, Gemini, and <think> tags.'}
+            </div>
+          </div>
+        )}
+
         {drawerId === 'user-settings' && (
           <div className="space-y-4">
             <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
@@ -167,7 +212,7 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
           </div>
         )}
 
-        {drawerId !== 'user-settings' && drawerId !== 'extensions' && (
+        {drawerId === 'backgrounds' && (
           <div className="rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] bg-black/15 p-4 text-xs leading-relaxed text-[var(--rst-muted)]">
             <div className="font-medium text-[var(--SmartThemeBodyColor)]">{info.title}</div>
             <p className="mt-1.5">{info.subtitle}</p>

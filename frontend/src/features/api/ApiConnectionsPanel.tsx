@@ -1,0 +1,316 @@
+import { useState } from 'react';
+import { KeyRound, RefreshCw, Zap, CheckCircle2, XCircle, Trash2 } from 'lucide-react';
+import {
+  api,
+  type ConnectionTestResult,
+  type ModelInfo,
+  type ProviderKind,
+} from '@/api/client';
+import { useAppStore } from '@/stores/appStore';
+import { useUiStore } from '@/stores/uiStore';
+
+const QUICK_PRESETS: { label: string; provider: ProviderKind; base_url: string; model: string }[] =
+  [
+    {
+      label: 'OpenAI',
+      provider: 'open_ai_compatible',
+      base_url: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini',
+    },
+    {
+      label: 'DeepSeek',
+      provider: 'open_ai_compatible',
+      base_url: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat',
+    },
+    {
+      label: 'OpenRouter',
+      provider: 'open_ai_compatible',
+      base_url: 'https://openrouter.ai/api/v1',
+      model: 'openai/gpt-4o-mini',
+    },
+    {
+      label: 'Ollama',
+      provider: 'open_ai_compatible',
+      base_url: 'http://127.0.0.1:11434/v1',
+      model: 'qwen2.5:14b',
+    },
+    {
+      label: 'Anthropic Claude',
+      provider: 'anthropic',
+      base_url: 'https://api.anthropic.com',
+      model: 'claude-sonnet-4-20250514',
+    },
+    {
+      label: 'Google Gemini',
+      provider: 'google_gemini',
+      base_url: 'https://generativelanguage.googleapis.com/v1beta',
+      model: 'gemini-2.5-flash',
+    },
+  ];
+
+function secretIdForProvider(provider: ProviderKind): string {
+  if (provider === 'anthropic') return 'anthropic_api_key';
+  if (provider === 'google_gemini') return 'gemini_api_key';
+  return 'openai_api_key';
+}
+
+export function ApiConnectionsPanel() {
+  const locale = useUiStore((s) => s.locale);
+  const connection = useAppStore((s) => s.connection);
+  const secrets = useAppStore((s) => s.secrets);
+  const setConnection = useAppStore((s) => s.setConnection);
+  const refreshSecrets = useAppStore((s) => s.refreshSecrets);
+
+  const [apiKeyDraft, setApiKeyDraft] = useState('');
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const zh = locale === 'zh-CN';
+  const secretId = secretIdForProvider(connection.provider);
+  const currentMask = secrets.find((s) => s.id === secretId);
+
+  const saveKey = async () => {
+    if (!apiKeyDraft.trim()) return;
+    await api.putSecret(secretId, apiKeyDraft.trim());
+    setApiKeyDraft('');
+    await refreshSecrets();
+  };
+
+  const fetchModels = async () => {
+    setLoadingModels(true);
+    setErrMsg(null);
+    try {
+      const list = await api.listModels({
+        provider: connection.provider,
+        base_url: connection.base_url,
+        model: connection.model,
+        secret_id: secretId,
+        api_key_override: apiKeyDraft.trim() || undefined,
+      });
+      setModels(list);
+      if (list.length > 0 && !connection.model) {
+        await setConnection({ ...connection, model: list[0].id });
+      }
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingModels(false);
+    }
+  };
+
+  const runTest = async () => {
+    setTesting(true);
+    setErrMsg(null);
+    setTestResult(null);
+    try {
+      const res = await api.testConnection({
+        provider: connection.provider,
+        base_url: connection.base_url,
+        model: connection.model,
+        secret_id: secretId,
+        api_key_override: apiKeyDraft.trim() || undefined,
+      });
+      setTestResult(res);
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4 text-xs">
+      {/* Quick provider templates */}
+      <div className="flex flex-wrap gap-1.5">
+        {QUICK_PRESETS.map((qp) => (
+          <button
+            key={qp.label}
+            type="button"
+            onClick={() =>
+              void setConnection({
+                provider: qp.provider,
+                base_url: qp.base_url,
+                model: qp.model,
+              })
+            }
+            className="rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/5 px-2.5 py-1 text-[11px] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)]"
+          >
+            {qp.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Provider & endpoint */}
+      <div className="space-y-2.5 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
+        <label className="block space-y-1">
+          <span className="text-[var(--rst-muted)]">{zh ? '接口协议类型' : 'Provider Protocol'}</span>
+          <select
+            value={connection.provider}
+            onChange={(e) =>
+              void setConnection({ ...connection, provider: e.target.value as ProviderKind })
+            }
+            className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-slate-900 px-2.5 py-1.5"
+          >
+            <option value="open_ai_compatible">OpenAI Compatible (OpenAI / DeepSeek / OpenRouter / 中转 / Ollama)</option>
+            <option value="anthropic">Anthropic Claude (Messages API)</option>
+            <option value="google_gemini">Google Gemini (Native v1beta)</option>
+          </select>
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-[var(--rst-muted)]">Base URL</span>
+          <input
+            value={connection.base_url}
+            onChange={(e) => void setConnection({ ...connection, base_url: e.target.value })}
+            placeholder="https://api.openai.com/v1"
+            className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2.5 py-1.5 font-mono"
+          />
+        </label>
+
+        {/* Isolated Secrets API Key */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1 text-[var(--rst-muted)]">
+              <KeyRound className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+              {zh ? 'API Key（隔离存储于 secrets.json）' : 'API Key (isolated in secrets.json)'}
+            </span>
+            {currentMask?.is_set && (
+              <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--rst-success)]">
+                {currentMask.preview}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await api.deleteSecret(secretId);
+                    await refreshSecrets();
+                  }}
+                  className="rounded p-0.5 text-[var(--rst-muted)] hover:text-red-300"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </span>
+            )}
+          </div>
+          <div className="flex gap-1.5">
+            <input
+              type="password"
+              value={apiKeyDraft}
+              onChange={(e) => setApiKeyDraft(e.target.value)}
+              placeholder={
+                currentMask?.is_set
+                  ? zh
+                    ? '已保存密钥，留空保持不变或输入新密钥覆盖…'
+                    : 'Key stored; enter new key to replace…'
+                  : 'sk-...'
+              }
+              className="flex-1 rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2.5 py-1.5 font-mono"
+            />
+            <button
+              type="button"
+              onClick={() => void saveKey()}
+              disabled={!apiKeyDraft.trim()}
+              className="rounded bg-[var(--rst-accent)] px-3 py-1.5 font-medium text-slate-950 disabled:opacity-40"
+            >
+              {zh ? '保存密钥' : 'Save Key'}
+            </button>
+          </div>
+        </div>
+
+        {/* Model selector */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="text-[var(--rst-muted)]">{zh ? '模型名称 (Model)' : 'Model ID'}</span>
+            <button
+              type="button"
+              onClick={() => void fetchModels()}
+              disabled={loadingModels}
+              className="inline-flex items-center gap-1 text-[11px] text-[var(--rst-accent)] hover:underline"
+            >
+              <RefreshCw className={`h-3 w-3 ${loadingModels ? 'animate-spin' : ''}`} />
+              {zh ? '拉取模型列表' : 'Fetch Models'}
+            </button>
+          </div>
+          <input
+            value={connection.model}
+            onChange={(e) => void setConnection({ ...connection, model: e.target.value })}
+            placeholder="gpt-4o-mini / deepseek-chat / claude-sonnet-4-20250514"
+            className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2.5 py-1.5 font-mono"
+          />
+          {models.length > 0 && (
+            <select
+              value={connection.model}
+              onChange={(e) => void setConnection({ ...connection, model: e.target.value })}
+              className="mt-1 w-full rounded border border-[var(--SmartThemeBorderColor)] bg-slate-900 px-2 py-1 font-mono text-[11px]"
+            >
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.id}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        {/* Test Connection */}
+        <div className="pt-1">
+          <button
+            type="button"
+            onClick={() => void runTest()}
+            disabled={testing}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--rst-accent)]/60 bg-[var(--rst-accent-soft)] px-3 py-1.5 font-medium text-[var(--rst-accent)] hover:bg-[var(--rst-accent)] hover:text-slate-950 disabled:opacity-50"
+          >
+            <Zap className="h-3.5 w-3.5" />
+            {testing
+              ? zh
+                ? '正在测试连通性…'
+                : 'Testing…'
+              : zh
+                ? '测试 API 连通性'
+                : 'Test Connection'}
+          </button>
+        </div>
+
+        {errMsg && (
+          <div className="rounded border border-red-500/40 bg-red-500/10 p-2 text-[11px] text-red-300">
+            {errMsg}
+          </div>
+        )}
+
+        {testResult && (
+          <div
+            className={[
+              'rounded border p-2 text-[11px]',
+              testResult.ok
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                : 'border-red-500/40 bg-red-500/10 text-red-200',
+            ].join(' ')}
+          >
+            <div className="flex items-center gap-1.5 font-medium">
+              {testResult.ok ? (
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <XCircle className="h-3.5 w-3.5 text-red-400" />
+              )}
+              <span>
+                {testResult.ok
+                  ? zh
+                    ? `连通成功 (${testResult.latency_ms} ms)`
+                    : `Connected (${testResult.latency_ms} ms)`
+                  : zh
+                    ? `连通失败 (${testResult.latency_ms} ms)`
+                    : `Failed (${testResult.latency_ms} ms)`}
+              </span>
+            </div>
+            {testResult.reply_preview && (
+              <p className="mt-1 opacity-85">{testResult.reply_preview}</p>
+            )}
+            {testResult.error && <p className="mt-1 break-all">{testResult.error}</p>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

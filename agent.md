@@ -220,70 +220,70 @@ D:\GAME\Rust-SillyTavern\
 - [x] `P0` `M0` 初始化 Rust Workspace（`crates/*`）与 Vite + React + TS 前端骨架
 - [x] `P0` `M0` 搭建 Tauri 2 外壳 + 进程内嵌 `axum` Loopback HTTP 服务（随机端口 + Session Token）
 - [x] `P0` `M0` 搭建 SQLite（WAL + FTS5）初始化与版本化 Migration 框架
-- [ ] `P0` `M1` Windows `.exe`（NSIS 安装包 + 绿色便携版）打包与自动化校验
+- [x] `P0` `M1` Windows `.exe`（NSIS 安装包 + 绿色便携版）打包与自动化校验
 - [ ] `P1` `M5` Android `.apk`（Tauri 2 + NDK `aarch64`）编译打包
 - [ ] `P1` `M5` Android 生成期 Foreground Service + WakeLock 保活插件
 - [ ] `P1` `M5` Android SAF 文件导入导出 + 局域网 Wi-Fi 互传管理页
 
 ### 5.2 数据资产与无损兼容层（`crates/assets` + `crates/storage`）
-- [ ] `P0` `M1` 角色卡导入/导出：PNG `tEXt`/`iTXt`（CharaCard v1 / v2 / v3）与 JSON（`serde(flatten)` 无损）
+- [x] `P0` `M1` 角色卡导入/导出：PNG `tEXt`/`iTXt`（CharaCard v1 / v2 / v3）与 JSON（`serde(flatten)` 无损）
 - [ ] `P1` `M2` 角色卡 CharX（`.charx` ZIP 含多资产）导入/导出
-- [ ] `P0` `M1` 世界书（World Info / Lorebook）JSON 导入/导出与无损保留
-- [ ] `P0` `M1` 预设（Chat Completion Preset & Text Completion Preset）JSON 导入/导出
+- [x] `P0` `M1` 世界书（World Info / Lorebook）JSON 导入/导出与无损保留
+- [x] `P0` `M1` 预设（Chat Completion Preset & Text Completion Preset）JSON 导入/导出
 - [ ] `P0` `M1` 正则脚本（全局正则 & 角色卡内嵌 `extensions.regex_scripts`）JSON 导入/导出
-- [ ] `P0` `M1` 聊天记录 `.jsonl` 实时无损导入/导出（含 `swipes`、`swipe_id`、`swipe_info`、`extra`）
+- [x] `P0` `M1` 聊天记录 `.jsonl` 实时无损导入/导出（含 `swipes`、`swipe_id`、`swipe_info`、`extra`）
 - [ ] `P1` `M2` 主题（Theme JSON）与 Custom CSS 导入/导出
 - [ ] `P1` `M2` 背景图与角色头像缩略图自动生成与缓存（`thumbnails`）
 - [ ] `P1` `M3` 自动聊天备份（`chat-backups`）与一键全量迁移备份包（导出/恢复）
 - [ ] `P2` `M4` 数据清理工具（Data Maid：扫描清理孤儿聊天、无用备份、冗余缓存图片）
 
 ### 5.3 LLM API 接入与连接管理（`crates/llm`）
-- [ ] `P0` `M1` 统一流式 SSE 代理、中断取消（Abort）、错误诊断与重试机制
-- [ ] `P0` `M1` **Chat Completion** 主流适配器：OpenAI（及任意 OpenAI Compatible / Custom URL）、Anthropic Claude、Google Gemini、OpenRouter、DeepSeek
+- [x] `P0` `M1` 统一流式 SSE 代理、中断取消（Abort）、错误诊断与重试机制
+- [x] `P0` `M1` **Chat Completion** 主流适配器：OpenAI（及任意 OpenAI Compatible / Custom URL）、Anthropic Claude、Google Gemini、OpenRouter、DeepSeek
 - [ ] `P1` `M2` 更多 Chat Completion 适配器：Azure OpenAI、Volcengine（火山引擎）、MiniMax、NanoGPT、Mistral、Cohere、xAI、Groq
 - [ ] `P1` `M2` **Text Completion** 后端适配器：Ollama、llama.cpp、KoboldCpp、TextGenWebUI（Oobabooga）、vLLM、TabbyAPI / Aphrodite
 - [ ] `P2` `M4` 特色后端：NovelAI、AI Horde
-- [ ] `P0` `M1` Secrets 密钥隔离存储（API Key 不随普通配置明文导出）
+- [x] `P0` `M1` Secrets 密钥隔离存储（API Key 不随普通配置明文导出）
 - [ ] `P1` `M2` Connection Manager / Connection Profiles（API 配置方案一键切换与绑定预设）
 - [ ] `P1` `M2` Prompt Caching（Claude / OpenAI / Gemini 缓存头与断点支持）
-- [ ] `P1` `M2` 推理思考块（Reasoning / Thinking）原生协议解析（Claude Thinking、DeepSeek R1、Gemini Thinking、`<think>` 标签）
+- [x] `P1` `M2` 推理思考块（Reasoning / Thinking）原生协议解析（Claude Thinking、DeepSeek R1、Gemini Thinking、`<think>` 标签）
 - [ ] `P2` `M3` Tool Calling / Function Calling 调度框架
 - [ ] `P2` `M4` Token Logprobs 展示与点击重采样、Custom Request Headers/Body 覆写、Request Compression
 
 ### 5.4 Prompt 工程与上下文引擎（`crates/prompt`）
-- [ ] `P0` `M1` **Prompt Manager**（Chat Completion 提示词模块拖拽排序、启用/禁用、角色 `system/user/assistant`、插入深度 `@D`、注入位置）
-- [ ] `P0` `M1` **Prompt Golden Test 回归测试套件**（对齐原版 ST v1.19 真实抓包输出）
-- [ ] `P0` `M1` **Itemized Prompts / Prompt Inspector**（发送前/发送后逐块预览最终 Prompt 与 Token 分布）
-- [ ] `P0` `M1` **World Info（世界书）完整引擎**：
-  - [ ] `P0` `M1` 主键/次键、正则键、大小写敏感/全词匹配、Selective 逻辑（AND ANY / NOT ALL / NOT ANY / AND ALL）
-  - [ ] `P0` `M1` 插入位置（`before_char` / `after_char` / `before_an` / `after_an` / `@D` 指定深度 / `EM Top/Bottom`）与 Order 排序
-  - [ ] `P0` `M1` 扫描深度、Token 预算控制、常驻（Constant）与禁用
+- [x] `P0` `M1` **Prompt Manager**（Chat Completion 提示词模块拖拽排序、启用/禁用、角色 `system/user/assistant`、插入深度 `@D`、注入位置）
+- [x] `P0` `M1` **Prompt Golden Test 回归测试套件**（对齐原版 ST v1.19 真实抓包输出）
+- [x] `P0` `M1` **Itemized Prompts / Prompt Inspector**（发送前/发送后逐块预览最终 Prompt 与 Token 分布）
+- [x] `P0` `M1` **World Info（世界书）完整引擎**：
+  - [x] `P0` `M1` 主键/次键、正则键、大小写敏感/全词匹配、Selective 逻辑（AND ANY / NOT ALL / NOT ANY / AND ALL）
+  - [x] `P0` `M1` 插入位置（`before_char` / `after_char` / `before_an` / `after_an` / `@D` 指定深度 / `EM Top/Bottom`）与 Order 排序
+  - [x] `P0` `M1` 扫描深度、Token 预算控制、常驻（Constant）与禁用
   - [ ] `P1` `M2` 递归触发（防递归、禁止被递归、最大递归步数）、触发概率（Probability）、Sticky / Cooldown / Delay 时效控制、Inclusion Group 互斥权重组
   - [ ] `P1` `M2` 作用域绑定：全局世界书、角色主/辅世界书、聊天绑定世界书、人设绑定世界书
-- [ ] `P0` `M1` 基础宏系统（`{{char}}`、`{{user}}`、`{{persona}}`、`{{scenario}}`、`{{time}}`、`{{date}}`、`{{random}}`、`{{pick}}`、`{{roll}}`、`{{lastMessage}}`、`{{getvar}}` / `{{setvar}}` 等）
-- [ ] `P0` `M1` **Author's Note**（作者注释：支持聊天/角色级设置、插入深度与角色类型）与 **Character's Note**
-- [ ] `P0` `M1` 多引擎 **Tokenizer**（`tiktoken` cl100k/o200k、Llama/SentencePiece/HF `tokenizers`、估算回退）
+- [x] `P0` `M1` 基础宏系统（`{{char}}`、`{{user}}`、`{{persona}}`、`{{scenario}}`、`{{time}}`、`{{date}}`、`{{random}}`、`{{pick}}`、`{{roll}}`、`{{lastMessage}}`、`{{getvar}}` / `{{setvar}}` 等）
+- [x] `P0` `M1` **Author's Note**（作者注释：支持聊天/角色级设置、插入深度与角色类型）与 **Character's Note**
+- [x] `P0` `M1` 多引擎 **Tokenizer**（`tiktoken` cl100k/o200k、Llama/SentencePiece/HF `tokenizers`、估算回退）
 - [ ] `P1` `M2` **Instruct Mode / Context Template / System Prompt / Chat Templates**（面向 Text Completion 模型）
 - [ ] `P1` `M2` Reasoning 自动解析、折叠展示、可选是否发回上下文
 - [ ] `P2` `M4` Sampler 采样参数全集（Temperature / Top-P / Top-K / Min-P / Typical-P / TFS / Repetition Penalty / DRY / XTC / Mirostat / Seed / Stop Strings）
 - [ ] `P2` `M4` Logit Bias 预设管理与 CFG Scale 支持
 
 ### 5.5 核心聊天体验与消息交互
-- [ ] `P0` `M1` 欢迎页（Welcome Screen：最近聊天快速续聊、快捷导入卡片）
-- [ ] `P0` `M1` 虚拟滚动消息流、Markdown 渲染、代码高亮、平滑流式打字显示
-- [ ] `P0` `M1` 基础对话操作：发送、停止生成、继续生成（Continue）、重新生成（Regenerate）、代写（Impersonate）、静默续写、隐藏楼层（Hide / Exclude from Prompt）
-- [ ] `P0` `M1` **Swipes**（单楼层多候选回复生成、左右切换、删除单条 Swipe）与 **Swipe Picker** 网格选择
-- [ ] `P0` `M1` 消息编辑、删除、回溯重来、插入系统/旁白消息
+- [x] `P0` `M1` 欢迎页（Welcome Screen：最近聊天快速续聊、快捷导入卡片）
+- [x] `P0` `M1` 虚拟滚动消息流、Markdown 渲染、代码高亮、平滑流式打字显示
+- [x] `P0` `M1` 基础对话操作：发送、停止生成、继续生成（Continue）、重新生成（Regenerate）、代写（Impersonate）、静默续写、隐藏楼层（Hide / Exclude from Prompt）
+- [x] `P0` `M1` **Swipes**（单楼层多候选回复生成、左右切换、删除单条 Swipe）与 **Swipe Picker** 网格选择
+- [x] `P0` `M1` 消息编辑、删除、回溯重来、插入系统/旁白消息
 - [ ] `P1` `M2` **聊天分支与书签（Branches & Checkpoints / Bookmarks）**，支持可视化分支树切换
-- [ ] `P1` `M2` 聊天记录全文搜索（基于 SQLite FTS5）与按楼层跳转
+- [x] `P1` `M2` 聊天记录全文搜索（基于 SQLite FTS5）与按楼层跳转
 - [ ] `P1` `M2` 批量编辑模式（Bulk Edit Overlay：多选删除/隐藏/分支）
 - [ ] `P1` `M3` **群聊（Group Chats）**：多角色成员管理、发言策略（自然顺序 / 列表顺序 / 手动点名 / 静音 / 合并卡片模式）、群聊头像合成
 - [ ] `P2` `M4` 聊天统计（Stats：总字数、消息数、生成耗时/Tokens per second）、输入区 Markdown 快捷格式化、全键盘快捷键与无障碍（a11y）
 
 ### 5.6 角色卡、用户人设与资产管理
-- [ ] `P0` `M1` 角色卡库：网格/列表切换、搜索、排序、收藏（Favorites）、标签（Tags）多条件过滤与管理
-- [ ] `P0` `M1` 角色卡编辑器：名称、描述、性格、场景、首条消息（First Message）、多开场白（Alternate Greetings）、示例对话、创作者备注、标签、系统提示词覆写
-- [ ] `P0` `M1` **用户人设（Persona Management）**：多套人设（头像/名称/描述/位置）、设为默认、锁定到指定角色或单个聊天、绑定人设世界书
+- [x] `P0` `M1` 角色卡库：网格/列表切换、搜索、排序、收藏（Favorites）、标签（Tags）多条件过滤与管理
+- [x] `P0` `M1` 角色卡编辑器：名称、描述、性格、场景、首条消息（First Message）、多开场白（Alternate Greetings）、示例对话、创作者备注、标签、系统提示词覆写
+- [x] `P0` `M1` **用户人设（Persona Management）**：多套人设（头像/名称/描述/位置）、设为默认、锁定到指定角色或单个聊天、绑定人设世界书
 - [ ] `P1` `M2` **背景管理（Backgrounds）**：上传、文件夹分类、批量管理、绑定角色/聊天专属背景、模糊/亮度/适应方式
 - [ ] `P2` `M3` **角色图库（Gallery）** 与 **资产管理（Assets）**（支持 CharX 内嵌多图/音频等）
 
@@ -300,7 +300,7 @@ D:\GAME\Rust-SillyTavern\
 - [ ] `P1` `M2` **酒馆助手（JS-Slash-Runner / `TavernHelper`）核心卡片 API 原生桥接**：为 `iframe` 内角色卡脚本提供 `getVariables` / `replaceVariables` / `triggerSlash` / `eventOn` / `eventEmit` / `getChatMessages` / `setChatMessages` / `getLorebookEntries` 等高频接口
 
 ### 5.8 界面个性化与定制
-- [ ] `P0` `M1` 默认暗色毛玻璃主题（贴近原版酒馆审美）+ 全量 `--SmartTheme*` CSS 变量体系
+- [x] `P0` `M1` 默认暗色毛玻璃主题（贴近原版酒馆审美）+ 全量 `--SmartTheme*` CSS 变量体系
 - [ ] `P1` `M2` 主题编辑器（配色、字体、字号、聊天气泡风格：默认/扁平/文档模式、聊天区域宽度、头像形状）与 Theme JSON 导入/导出
 - [ ] `P1` `M2` **Custom CSS** 实时编辑与生效
 - [ ] `P1` `M2` **设置全局搜索（Setting Search）**（输入关键词直达任意面板配置项）

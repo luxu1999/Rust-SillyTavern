@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { TopNavBar } from '@/components/TopNavBar';
 import { DrawerPanel } from '@/components/DrawerPanel';
 import { ChatStage } from '@/components/ChatStage';
+import { PromptInspectorModal } from '@/features/chat/PromptInspectorModal';
+import { useAppStore } from '@/stores/appStore';
 import { useUiStore } from '@/stores/uiStore';
 
 export function App() {
@@ -10,10 +12,12 @@ export function App() {
   const pinnedRight = useUiStore((s) => s.pinnedRight);
   const closeDrawer = useUiStore((s) => s.closeDrawer);
   const refreshHealth = useUiStore((s) => s.refreshHealth);
+  const bootstrapAll = useAppStore((s) => s.bootstrapAll);
 
   useEffect(() => {
     void refreshHealth();
-  }, [refreshHealth]);
+    void bootstrapAll();
+  }, [refreshHealth, bootstrapAll]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -73,6 +77,8 @@ export function App() {
           </div>
         )}
       </div>
+
+      <PromptInspectorModal />
     </div>
   );
 }

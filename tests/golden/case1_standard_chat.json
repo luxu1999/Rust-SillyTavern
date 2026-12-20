@@ -1,0 +1,68 @@
+{
+  "description": "Golden Case 1: Standard ST Chat Completion preset with persona, character, Author's Note, and macros",
+  "preset": {
+    "openai_max_context": 8192,
+    "openai_max_tokens": 1024,
+    "squash_system_messages": false,
+    "personality_format": "[{{char}}'s personality: {{personality}}]",
+    "scenario_format": "[Scenario: {{scenario}}]",
+    "prompts": [
+      { "identifier": "main", "name": "Main Prompt", "role": "system", "content": "Write {{char}}'s next reply in a fictional roleplay with {{user}}." },
+      { "identifier": "personaDescription", "name": "Persona", "marker": true },
+      { "identifier": "charDescription", "name": "Char Description", "marker": true },
+      { "identifier": "charPersonality", "name": "Char Personality", "marker": true },
+      { "identifier": "scenario", "name": "Scenario", "marker": true },
+      { "identifier": "chatHistory", "name": "Chat History", "marker": true },
+      { "identifier": "jailbreak", "name": "Post-History", "role": "system", "content": "Stay consistent on {{date}}." }
+    ],
+    "prompt_order": [
+      {
+        "character_id": 100001,
+        "order": [
+          { "identifier": "main", "enabled": true },
+          { "identifier": "personaDescription", "enabled": true },
+          { "identifier": "charDescription", "enabled": true },
+          { "identifier": "charPersonality", "enabled": true },
+          { "identifier": "scenario", "enabled": true },
+          { "identifier": "chatHistory", "enabled": true },
+          { "identifier": "jailbreak", "enabled": true }
+        ]
+      }
+    ]
+  },
+  "character": {
+    "spec": "chara_card_v2",
+    "spec_version": "2.0",
+    "data": {
+      "name": "Lyra",
+      "description": "{{char}} runs the Astral Tavern.",
+      "personality": "Warm and observant",
+      "scenario": "A rainy autumn evening inside the tavern."
+    }
+  },
+  "persona": {
+    "id": "p1",
+    "name": "Rowan",
+    "description": "{{user}} is a traveling cartographer."
+  },
+  "author_note": {
+    "content": "[Author's Note: Keep atmospheric sensory details.]",
+    "depth": 1,
+    "role": "system"
+  },
+  "history": [
+    { "role": "assistant", "name": "Lyra", "content": "Welcome in from the rain, {{user}}." },
+    { "role": "user", "name": "Rowan", "content": "Got any hot cider tonight?" }
+  ],
+  "expected_messages": [
+    { "role": "system", "content": "Write Lyra's next reply in a fictional roleplay with Rowan." },
+    { "role": "system", "content": "Rowan is a traveling cartographer." },
+    { "role": "system", "content": "Lyra runs the Astral Tavern." },
+    { "role": "system", "content": "[Lyra's personality: Warm and observant]" },
+    { "role": "system", "content": "[Scenario: A rainy autumn evening inside the tavern.]" },
+    { "role": "assistant", "content": "Welcome in from the rain, Rowan." },
+    { "role": "system", "content": "[Author's Note: Keep atmospheric sensory details.]" },
+    { "role": "user", "content": "Got any hot cider tonight?" },
+    { "role": "system", "content": "Stay consistent on 2026-12-20." }
+  ]
+}

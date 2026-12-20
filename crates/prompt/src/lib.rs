@@ -1,13 +1,18 @@
-//! Prompt Manager, World Info / Lorebook trigger engine, macro expansion, regex, and tokenizers.
+//! SillyTavern-compatible Prompt Manager, World Info / Lorebook trigger engine,
+//! macro expansion, multi-engine token counting, and Itemized Prompt Inspector traces.
 #![forbid(unsafe_code)]
 
-use serde::{Deserialize, Serialize};
+pub mod assembler;
+pub mod macros;
+pub mod tokenizer;
+pub mod worldinfo;
 
-/// Canonical chat message role in the prompt pipeline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PromptRole {
-    System,
-    User,
-    Assistant,
-}
+pub use assembler::{
+    AssembledPrompt, AuthorNoteConfig, ChatTurnInput, PromptAssemblyInput, PromptMessage,
+    PromptRole, PromptSectionTrace, assemble_chat_prompt,
+};
+pub use macros::{MacroContext, expand_macros};
+pub use tokenizer::{TokenizerKind, count_tokens};
+pub use worldinfo::{
+    DepthInjection, TriggeredEntryTrace, WorldInfoConfig, WorldInfoEvaluation, evaluate_worldbooks,
+};

@@ -1,13 +1,106 @@
-//! Unified LLM provider gateway (OpenAI-compatible, Anthropic, Google, local backends) and SSE streaming.
+//! Unified LLM provider gateway (OpenAI-compatible, Anthropic Claude, Google Gemini)
+//! with SSE streaming, cancellation, connection test, model discovery, and `<think>` reasoning parsing.
 #![forbid(unsafe_code)]
 
-use serde::{Deserialize, Serialize};
+pub mod error;
+pub mod providers;
+pub mod think_tag;
+pub mod types;
 
-/// Supported LLM provider kinds (incrementally implemented starting with OpenAI-compatible in M1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProviderKind {
-    OpenAiCompatible,
-    Anthropic,
-    GoogleGemini,
+use tokio::sync::mpsc;
+
+pub use error::{LlmError, LlmResult};
+pub use think_tag::ThinkTagSplitter;
+pub use types::{
+    ConnectionTestResult, LlmChunk, LlmRequestConfig, ModelInfo, ProviderKind, TokenUsage,
+};
+
+use rst_prompt::PromptMessage;
+
+/// Streams a chat completion from the selected provider into an `mpsc::Receiver<LlmResult<LlmChunk>>`.
+/// Dropping the returned receiver immediately terminates the underlying HTTP stream.
+pub async fn stream_chat_completion(
+    config: LlmRequestConfig,
+    messages: Vec<PromptMessage>,
+) -> LlmResult<mpsc::Receiver<LlmResult<LlmChunk>>> {
+    let client = reqwest::Client::builder().build()?;
+    let (tx, rx) = mpsc::channel(64);
+
+    tokio::spawn(async move {
+        let result = match config.provider {
+            ProviderKind::OpenAiCompatible => {
+                providers::openai::stream_openai(&client, &config, &messages, &tx).await
+            }
+            ProviderKind::Anthropic => {
+                providers::anthropic::stream_anthropic(&client, &config, &messages, &tx).await
+            }
+            ProviderKind::GoogleGemini => {
+                providers::gemini::stream_gemini(&client, &config, &messages, &tx).await
+            }
+        };
+        if let Err(err) = result {
+            let _ = tx.send(Err(err)).await;
+        }
+    });
+
+    Ok(rx)
+}
+
+/// Fetches available model IDs from the configured provider (or returns curated defaults if unsupported).
+pub async fn list_models(config: &LlmRequestConfig) -> LlmResult<Vec<ModelInfo>> {
+    let client = reqwest::Client::builder().build()?;
+    match config.provider {
+        ProviderKind::OpenAiCompatible => {
+            providers::openai::list_openai_models(&client, config).await
+        }
+        ProviderKind::Anthropic => {
+            providers::anthropic::list_anthropic_models(&client, config).await
+        }
+        ProviderKind::GoogleGemini => providers::gemini::list_gemini_models(&client, config).await,
+    }
+}
+
+/// Performs a tiny 1-turn test request to verify endpoint, API key, and model connectivity.
+pub async fn test_connection(mut config: LlmRequestConfig) -> ConnectionTestResult {
+    let start = std::time::Instant::now();
+    config.max_tokens = Some(16);
+    config.stream = true;
+    let probe = vec![PromptMessage {
+        role: rst_prompt::PromptRole::User,
+        content: "Reply with OK.".to_string(),
+        name: None,
+    }];
+
+    match stream_chat_completion(config, probe).await {
+        Ok(mut rx) => {
+            let mut reply = String::new();
+            while let Some(item) = rx.recv().await {
+                match item {
+                    Ok(LlmChunk::TextDelta(t)) => reply.push_str(&t),
+                    Ok(LlmChunk::ReasoningDelta(_)) => {}
+                    Ok(LlmChunk::Done { .. }) => break,
+                    Err(err) => {
+                        return ConnectionTestResult {
+                            ok: false,
+                            latency_ms: start.elapsed().as_millis() as u64,
+                            reply_preview: String::new(),
+                            error: Some(err.to_string()),
+                        };
+                    }
+                }
+            }
+            ConnectionTestResult {
+                ok: true,
+                latency_ms: start.elapsed().as_millis() as u64,
+                reply_preview: reply.chars().take(120).collect(),
+                error: None,
+            }
+        }
+        Err(err) => ConnectionTestResult {
+            ok: false,
+            latency_ms: start.elapsed().as_millis() as u64,
+            reply_preview: String::new(),
+            error: Some(err.to_string()),
+        },
+    }
 }

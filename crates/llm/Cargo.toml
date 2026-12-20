@@ -8,4 +8,11 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+futures-util.workspace = true
+reqwest.workspace = true
+rst-prompt.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

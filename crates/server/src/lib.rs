@@ -7,9 +7,10 @@ pub mod error;
 pub mod routes;
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::body::Body;
@@ -17,11 +18,11 @@ use axum::extract::Path as AxumPath;
 use axum::response::{IntoResponse, Response};
 use http::{HeaderValue, StatusCode, header};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tower_http::services::{ServeDir, ServeFile};
 use tracing::info;
 
-use rst_core::AppPaths;
+use rst_core::{AppPaths, SecretsStore};
 use rst_storage::Storage;
 
 pub use auth::{SessionToken, generate_session_token};
@@ -32,11 +33,16 @@ pub trait EmbeddedAssets: Send + Sync + 'static {
     fn get(&self, path: &str) -> Option<(Cow<'static, [u8]>, String)>;
 }
 
+/// Registry of in-flight LLM generations allowing immediate user cancellation via `/api/chat/abort`.
+pub type ActiveGenerations = Arc<Mutex<HashMap<String, watch::Sender<bool>>>>;
+
 /// Shared application state accessible from all Axum handlers.
 #[derive(Clone)]
 pub struct AppState {
     pub paths: AppPaths,
     pub storage: Storage,
+    pub secrets: SecretsStore,
+    pub active_generations: ActiveGenerations,
     pub session_token: SessionToken,
     pub bound_origin: Arc<String>,
     pub version: &'static str,
@@ -178,10 +184,13 @@ pub async fn spawn_loopback(
 
     let session_token = config.session_token.unwrap_or_else(generate_session_token);
     let bound_origin = Arc::new(format!("http://127.0.0.1:{}", addr.port()));
+    let secrets = SecretsStore::open(&paths).map_err(ServerError::Core)?;
 
     let state = AppState {
         paths,
         storage,
+        secrets,
+        active_generations: Arc::new(Mutex::new(HashMap::new())),
         session_token: session_token.clone(),
         bound_origin,
         version: env!("CARGO_PKG_VERSION"),
@@ -220,11 +229,14 @@ mod tests {
         let base = std::env::temp_dir().join(format!("rst_srv_test_{}", uuid::Uuid::new_v4()));
         let paths = AppPaths::new(&base);
         let storage = Storage::open_in_memory().expect("in-memory storage");
+        let secrets = SecretsStore::open(&paths).expect("secrets");
         let token = generate_session_token();
         let origin = "http://127.0.0.1:43210".to_string();
         let state = AppState {
             paths,
             storage,
+            secrets,
+            active_generations: Arc::new(Mutex::new(HashMap::new())),
             session_token: token.clone(),
             bound_origin: Arc::new(origin.clone()),
             version: "0.1.0-test",
@@ -376,9 +388,12 @@ mod tests {
         let base = std::env::temp_dir().join(format!("rst_embed_test_{}", uuid::Uuid::new_v4()));
         let paths = AppPaths::new(&base);
         let storage = Storage::open_in_memory().expect("storage");
+        let secrets = SecretsStore::open(&paths).expect("secrets");
         let state = AppState {
             paths,
             storage,
+            secrets,
+            active_generations: Arc::new(Mutex::new(HashMap::new())),
             session_token: generate_session_token(),
             bound_origin: Arc::new("http://127.0.0.1:43210".to_string()),
             version: "0.1.0-test",

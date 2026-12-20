@@ -1,0 +1,51 @@
+{
+  "description": "Golden Case 2: World Info before/after/depth + squash_system_messages enabled",
+  "preset": {
+    "openai_max_context": 8192,
+    "openai_max_tokens": 1024,
+    "squash_system_messages": true,
+    "prompts": [
+      { "identifier": "main", "name": "Main", "role": "system", "content": "System base." },
+      { "identifier": "worldInfoBefore", "name": "WI Before", "marker": true },
+      { "identifier": "charDescription", "name": "Char", "marker": true },
+      { "identifier": "worldInfoAfter", "name": "WI After", "marker": true },
+      { "identifier": "chatHistory", "name": "Chat History", "marker": true }
+    ],
+    "prompt_order": [
+      {
+        "character_id": 100001,
+        "order": [
+          { "identifier": "main", "enabled": true },
+          { "identifier": "worldInfoBefore", "enabled": true },
+          { "identifier": "charDescription", "enabled": true },
+          { "identifier": "worldInfoAfter", "enabled": true },
+          { "identifier": "chatHistory", "enabled": true }
+        ]
+      }
+    ]
+  },
+  "character": {
+    "spec": "chara_card_v2",
+    "spec_version": "2.0",
+    "data": {
+      "name": "Jean",
+      "description": "Acting Grand Master of Mondstadt."
+    }
+  },
+  "worldbook": {
+    "name": "Teyvat",
+    "entries": {
+      "0": { "uid": 0, "key": [], "content": "Constant Lore", "constant": true, "position": 0, "order": 10 },
+      "1": { "uid": 1, "key": ["蒙德"], "content": "蒙德是自由之城。", "position": 1, "order": 20 },
+      "2": { "uid": 2, "key": ["芭芭拉"], "content": "[Depth0 Reminder]", "position": 4, "depth": 0, "order": 30, "role": 0 }
+    }
+  },
+  "history": [
+    { "role": "user", "name": "Traveler", "content": "我们在蒙德城见到了芭芭拉。" }
+  ],
+  "expected_messages": [
+    { "role": "system", "content": "System base.\nConstant Lore\nActing Grand Master of Mondstadt.\n蒙德是自由之城。" },
+    { "role": "user", "content": "我们在蒙德城见到了芭芭拉。" },
+    { "role": "system", "content": "[Depth0 Reminder]" }
+  ]
+}

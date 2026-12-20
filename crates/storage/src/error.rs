@@ -8,6 +8,12 @@ pub enum StorageError {
     #[error("SQLite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 
+    #[error("JSON error: {0}")]
+    Json(#[from] serde_json::Error),
+
+    #[error("record not found: {0}")]
+    NotFound(String),
+
     #[error("storage mutex poisoned")]
     LockPoisoned,
 

@@ -3,6 +3,7 @@
 
 pub mod error;
 pub mod migrations;
+pub mod repo;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -13,6 +14,10 @@ use tracing::info;
 use rst_core::AppPaths;
 
 pub use error::{StorageError, StorageResult};
+pub use repo::{
+    SearchHit, StoredCharacter, StoredCharacterSummary, StoredChatDetail, StoredChatSummary,
+    StoredMessage, StoredPreset, StoredPresetSummary, StoredWorldbook, StoredWorldbookSummary,
+};
 
 /// Thread-safe handle to the local SQLite database.
 #[derive(Clone)]
