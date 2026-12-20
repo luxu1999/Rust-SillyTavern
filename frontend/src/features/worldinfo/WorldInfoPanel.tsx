@@ -1,8 +1,30 @@
 import { useRef, useState } from 'react';
-import { Upload, Plus, Trash2, Download, Edit3, ArrowLeft, Save, Search } from 'lucide-react';
+import {
+  Upload,
+  Plus,
+  Trash2,
+  Download,
+  Edit3,
+  ArrowLeft,
+  Save,
+  Search,
+  Check,
+  X,
+  Loader2,
+  BookOpen,
+} from 'lucide-react';
 import { api, type StoredWorldbook, type Worldbook, type WorldbookEntry } from '@/api/client';
+import { StatusBanner, type InlineFeedback } from '@/components/StatusBanner';
 import { useAppStore } from '@/stores/appStore';
+import { useM2Store } from '@/stores/m2Store';
 import { useUiStore } from '@/stores/uiStore';
+
+interface PendingWorldbookImport {
+  fileName: string;
+  name: string;
+  worldbook: Worldbook;
+  entryCount: number;
+}
 
 const POSITION_LABELS_ZH: Record<number, string> = {
   0: '角色定义前',
@@ -20,31 +42,78 @@ export function WorldInfoPanel() {
   const activeWorldbookIds = useAppStore((s) => s.activeWorldbookIds);
   const refreshWorldbooks = useAppStore((s) => s.refreshWorldbooks);
   const toggleActiveWorldbook = useAppStore((s) => s.toggleActiveWorldbook);
+  const showToast = useM2Store((s) => s.showToast);
 
   const [editing, setEditing] = useState<StoredWorldbook | null>(null);
   const [entrySearch, setEntrySearch] = useState('');
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<PendingWorldbookImport | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [feedback, setFeedback] = useState<InlineFeedback | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const zh = locale === 'zh-CN';
 
-  const handleImport = async (file: File | undefined) => {
+  const handleSelectFile = async (file: File | undefined) => {
     if (!file) return;
+    setFeedback(null);
     try {
       const raw = await file.text();
-      const wb = JSON.parse(raw) as Worldbook;
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(zh ? '文件不是有效的 JSON 对象' : 'Invalid JSON object');
+      }
+      const wb = parsed as Worldbook;
+      const entriesRaw = wb.entries as unknown;
+      const entryCount = Array.isArray(entriesRaw)
+        ? entriesRaw.length
+        : entriesRaw && typeof entriesRaw === 'object'
+          ? Object.keys(entriesRaw as Record<string, unknown>).length
+          : -1;
+      if (entryCount < 0) {
+        throw new Error(
+          zh
+            ? '未检测到世界书 entries 字段，请确认未选错预设或主题 JSON'
+            : 'No worldbook entries field found. Please check the selected JSON file.',
+        );
+      }
       const name = wb.name?.trim() || file.name.replace(/\.json$/i, '');
-      const saved = await api.importWorldbook(name, wb);
+      setPendingImport({
+        fileName: file.name,
+        name,
+        worldbook: wb,
+        entryCount,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setPendingImport(null);
+      setFeedback({ kind: 'error', text: zh ? `解析失败：${msg}` : `Parse failed: ${msg}` });
+      showToast(zh ? `世界书解析失败：${msg}` : `Worldbook parse failed: ${msg}`, 'error');
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!pendingImport || importing) return;
+    setImporting(true);
+    setFeedback(null);
+    try {
+      const cleanName = pendingImport.name.trim() || pendingImport.fileName.replace(/\.json$/i, '');
+      const saved = await api.importWorldbook(cleanName, pendingImport.worldbook);
       await refreshWorldbooks();
       if (!activeWorldbookIds.includes(saved.id)) {
         await toggleActiveWorldbook(saved.id);
       }
-      setStatusMsg(
-        zh
-          ? `已导入「${saved.name}」（${Object.keys(saved.worldbook.entries).length} 条目）并启用`
-          : `Imported "${saved.name}" (${Object.keys(saved.worldbook.entries).length} entries)`,
-      );
+      setPendingImport(null);
+      const count = Object.keys(saved.worldbook.entries).length;
+      const msg = zh
+        ? `导入成功！已启用世界书「${saved.name}」（共 ${count} 条目）`
+        : `Imported & activated "${saved.name}" (${count} entries)`;
+      setFeedback({ kind: 'success', text: msg });
+      showToast(msg, 'success');
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setFeedback({ kind: 'error', text: zh ? `导入失败：${msg}` : `Import failed: ${msg}` });
+      showToast(zh ? `世界书导入失败：${msg}` : `Worldbook import failed: ${msg}`, 'error');
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -60,7 +129,9 @@ export function WorldInfoPanel() {
     const saved = await api.updateWorldbook(editing.id, editing.name, editing.worldbook);
     await refreshWorldbooks();
     setEditing(saved);
-    setStatusMsg(zh ? '世界书已保存' : 'Worldbook saved');
+    const msg = zh ? `世界书「${saved.name}」已保存` : `Saved "${saved.name}"`;
+    setFeedback({ kind: 'success', text: msg });
+    showToast(msg, 'success');
   };
 
   if (editing) {
@@ -184,11 +255,7 @@ export function WorldInfoPanel() {
           />
         </div>
 
-        {statusMsg && (
-          <div className="rounded border border-[var(--SmartThemeBorderColor)] bg-black/25 px-2.5 py-1 text-[11px] text-[var(--SmartThemeEmColor)]">
-            {statusMsg}
-          </div>
-        )}
+        <StatusBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
         <div className="space-y-2.5">
           {visibleEntries.slice(0, 60).map(([entryKey, entry]) => (
@@ -299,8 +366,9 @@ export function WorldInfoPanel() {
           accept=".json"
           className="hidden"
           onChange={(e) => {
-            void handleImport(e.target.files?.[0]);
+            const file = e.target.files?.[0];
             e.target.value = '';
+            void handleSelectFile(file);
           }}
         />
         <button
@@ -312,11 +380,64 @@ export function WorldInfoPanel() {
         </button>
       </div>
 
-      {statusMsg && (
-        <div className="rounded border border-[var(--SmartThemeBorderColor)] bg-black/25 px-2.5 py-1.5 text-[11px] text-[var(--SmartThemeEmColor)]">
-          {statusMsg}
+      {/* Pending Worldbook Import Confirmation */}
+      {pendingImport && (
+        <div className="space-y-2 rounded-lg border border-[var(--rst-accent)] bg-[var(--rst-accent-soft)] p-3">
+          <div className="flex items-center gap-1.5 font-semibold text-[var(--SmartThemeBodyColor)]">
+            <BookOpen className="h-4 w-4 shrink-0 text-[var(--rst-accent)]" />
+            <span className="truncate">
+              {zh ? '待导入世界书：' : 'Ready to import: '}
+              {pendingImport.fileName}
+            </span>
+          </div>
+          <div className="text-[11px] text-[var(--SmartThemeEmColor)]">
+            {zh
+              ? `检测到 ${pendingImport.entryCount} 个世界书条目`
+              : `Detected ${pendingImport.entryCount} lorebook entries`}
+          </div>
+          <label className="block space-y-1">
+            <span className="text-[11px] text-[var(--rst-muted)]">
+              {zh ? '世界书保存名称（可修改）' : 'Worldbook Name'}
+            </span>
+            <input
+              value={pendingImport.name}
+              onChange={(e) => setPendingImport({ ...pendingImport, name: e.target.value })}
+              className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/40 px-2 py-1 text-xs"
+            />
+          </label>
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => setPendingImport(null)}
+              className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2.5 py-1 hover:bg-white/10"
+            >
+              <X className="h-3.5 w-3.5" /> {zh ? '取消' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => void handleConfirmImport()}
+              className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1 font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50"
+            >
+              {importing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Check className="h-3.5 w-3.5" />
+              )}
+              {importing
+                ? zh
+                  ? '导入中…'
+                  : 'Importing…'
+                : zh
+                  ? '确认导入并启用'
+                  : 'Confirm Import'}
+            </button>
+          </div>
         </div>
       )}
+
+      <StatusBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       {worldbooks.length === 0 ? (
         <div className="rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] p-6 text-center text-[var(--rst-muted)]">

@@ -29,6 +29,7 @@ import {
   Users,
   FileText,
   X,
+  Check,
 } from 'lucide-react';
 import { api, type SearchHit } from '@/api/client';
 import { m2Api, type RegexScript } from '@/api/m2Client';
@@ -73,7 +74,6 @@ export function ChatStage() {
   const presetRegex = useM2Store((s) => s.presetRegexScripts);
   const quickReplySets = useM2Store((s) => s.quickReplySets);
   const allowIframeScripts = useM2Store((s) => s.allowIframeScripts);
-  const toast = useM2Store((s) => s.toast);
   const setBranchModalOpen = useM2Store((s) => s.setBranchModalOpen);
   const showToast = useM2Store((s) => s.showToast);
 
@@ -92,6 +92,13 @@ export function ChatStage() {
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [bulkMode, setBulkMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [pendingJsonl, setPendingJsonl] = useState<{
+    fileName: string;
+    title: string;
+    jsonl: string;
+    messageCount: number;
+  } | null>(null);
+  const [importingJsonl, setImportingJsonl] = useState(false);
   const scrollParentRef = useRef<HTMLDivElement>(null);
   const jsonlInputRef = useRef<HTMLInputElement>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
@@ -183,30 +190,38 @@ export function ChatStage() {
     await sendUserMessageAndGenerate(trimmed);
   };
 
-  const handleAttachFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    for (const file of Array.from(files)) {
-      if (file.type.startsWith('image/')) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result ?? ''));
-          reader.onerror = () => reject(new Error('Failed to read image'));
-          reader.readAsDataURL(file);
-        });
-        const comma = dataUrl.indexOf(',');
-        const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
-        addPendingImage({
-          mime_type: file.type || 'image/png',
-          base64_data: base64,
-          name: file.name,
-        });
-      } else {
-        const text = await file.text();
-        addPendingDoc({
-          name: file.name,
-          content: text.slice(0, 120_000),
-        });
+  const handleAttachFiles = async (files: File[]) => {
+    if (files.length === 0) return;
+    try {
+      for (const file of files) {
+        if (file.type.startsWith('image/')) {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result ?? ''));
+            reader.onerror = () => reject(new Error('Failed to read image'));
+            reader.readAsDataURL(file);
+          });
+          const comma = dataUrl.indexOf(',');
+          const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+          addPendingImage({
+            mime_type: file.type || 'image/png',
+            base64_data: base64,
+            name: file.name,
+          });
+        } else {
+          const text = await file.text();
+          addPendingDoc({
+            name: file.name,
+            content: text.slice(0, 120_000),
+          });
+        }
       }
+      showToast(
+        zh ? `已附加 ${files.length} 个文件，发送消息时将随对话提交` : `Attached ${files.length} file(s)`,
+        'success',
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'error');
     }
   };
 
@@ -224,16 +239,60 @@ export function ChatStage() {
     }
   };
 
-  const handleImportJsonl = async (file: File | undefined) => {
+  const handleSelectJsonlFile = async (file: File | undefined) => {
     if (!file) return;
-    const jsonl = await file.text();
-    const detail = await api.importChatJsonl({
-      character_id: activeCharacter?.id ?? null,
-      title: file.name.replace(/\.jsonl$/i, ''),
-      jsonl,
-    });
-    await refreshChats();
-    await openChat(detail.id);
+    try {
+      const jsonl = await file.text();
+      const nonEmptyLines = jsonl.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      if (nonEmptyLines.length === 0) {
+        throw new Error(zh ? 'JSONL 文件为空' : 'JSONL file is empty');
+      }
+      // Validate first line JSON
+      JSON.parse(nonEmptyLines[0]);
+      setPendingJsonl({
+        fileName: file.name,
+        title: file.name.replace(/\.jsonl$/i, ''),
+        jsonl,
+        messageCount: Math.max(0, nonEmptyLines.length - 1),
+      });
+    } catch (err) {
+      showToast(
+        zh
+          ? `聊天记录解析失败：${err instanceof Error ? err.message : String(err)}`
+          : `Failed to parse JSONL: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
+    }
+  };
+
+  const handleConfirmImportJsonl = async () => {
+    if (!pendingJsonl || importingJsonl) return;
+    setImportingJsonl(true);
+    try {
+      const detail = await api.importChatJsonl({
+        character_id: activeCharacter?.id ?? null,
+        title: pendingJsonl.title.trim() || pendingJsonl.fileName.replace(/\.jsonl$/i, ''),
+        jsonl: pendingJsonl.jsonl,
+      });
+      await refreshChats();
+      await openChat(detail.id);
+      setPendingJsonl(null);
+      showToast(
+        zh
+          ? `导入成功！已打开聊天「${detail.title}」（共 ${detail.messages.length} 楼）`
+          : `Imported chat "${detail.title}" (${detail.messages.length} msgs)`,
+        'success',
+      );
+    } catch (err) {
+      showToast(
+        zh
+          ? `聊天记录导入失败：${err instanceof Error ? err.message : String(err)}`
+          : `Import failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
+    } finally {
+      setImportingJsonl(false);
+    }
   };
 
   const handleEditMessage = async (id: number, content: string) => {
@@ -409,8 +468,9 @@ export function ChatStage() {
               accept=".jsonl"
               className="hidden"
               onChange={(e) => {
-                void handleImportJsonl(e.target.files?.[0]);
+                const file = e.target.files?.[0];
                 e.target.value = '';
+                void handleSelectJsonlFile(file);
               }}
             />
 
@@ -559,13 +619,50 @@ export function ChatStage() {
           </div>
         )}
 
-        {/* Script / Echo Toast */}
-        {toast && (
-          <div className="flex items-center justify-between gap-2 border-b border-[var(--rst-accent)]/40 bg-[var(--rst-accent-soft)] px-4 py-1.5 text-xs text-[var(--SmartThemeBodyColor)]">
-            <span className="break-all">{toast}</span>
-            <button type="button" onClick={() => showToast(null)} className="px-1.5">
-              ✕
-            </button>
+        {/* Pending JSONL Chat Import Confirmation Bar */}
+        {pendingJsonl && (
+          <div className="space-y-2 border-b border-[var(--rst-accent)] bg-[var(--rst-accent-soft)] px-4 py-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-semibold text-[var(--SmartThemeBodyColor)]">
+                {zh ? '确认导入聊天记录：' : 'Confirm JSONL Import: '}
+                {pendingJsonl.fileName}（{zh ? `约 ${pendingJsonl.messageCount} 条消息` : `~${pendingJsonl.messageCount} msgs`}）
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={importingJsonl}
+                  onClick={() => setPendingJsonl(null)}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2.5 py-1 hover:bg-white/10"
+                >
+                  <X className="h-3.5 w-3.5" /> {zh ? '取消' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  disabled={importingJsonl}
+                  onClick={() => void handleConfirmImportJsonl()}
+                  className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1 font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50"
+                >
+                  {importingJsonl ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Check className="h-3.5 w-3.5" />
+                  )}
+                  {importingJsonl
+                    ? zh
+                      ? '导入中…'
+                      : 'Importing…'
+                    : zh
+                      ? '确认导入并打开'
+                      : 'Confirm Import'}
+                </button>
+              </div>
+            </div>
+            <input
+              value={pendingJsonl.title}
+              onChange={(e) => setPendingJsonl({ ...pendingJsonl, title: e.target.value })}
+              placeholder={zh ? '聊天标题…' : 'Chat title…'}
+              className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/40 px-2.5 py-1 text-xs"
+            />
           </div>
         )}
 
@@ -938,8 +1035,9 @@ export function ChatStage() {
             multiple
             className="hidden"
             onChange={(e) => {
-              void handleAttachFiles(e.target.files);
+              const picked = Array.from(e.target.files ?? []);
               e.target.value = '';
+              void handleAttachFiles(picked);
             }}
           />
 

@@ -11,6 +11,14 @@ import {
 } from '@/api/m2Client';
 import { applyThemePreset, applyUserCustomCss } from '@/features/theme/applyTheme';
 
+export type ToastKind = 'success' | 'error' | 'info';
+
+export interface ToastNotice {
+  id: number;
+  text: string;
+  kind: ToastKind;
+}
+
 interface M2State {
   regexScripts: StoredRegexScript[];
   presetRegexScripts: RegexScript[];
@@ -27,6 +35,7 @@ interface M2State {
   allowIframeScripts: boolean;
   branchModalOpen: boolean;
   toast: string | null;
+  toastNotice: ToastNotice | null;
 
   bootstrapM2: () => Promise<void>;
   refreshRegex: () => Promise<void>;
@@ -43,8 +52,11 @@ interface M2State {
   setActiveBackgroundUrl: (url: string | null) => Promise<void>;
   setAllowIframeScripts: (allow: boolean) => Promise<void>;
   setBranchModalOpen: (open: boolean) => void;
-  showToast: (msg: string | null) => void;
+  showToast: (msg: string | null, kind?: ToastKind) => void;
 }
+
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+let toastSeq = 0;
 
 export const useM2Store = create<M2State>((set, get) => ({
   regexScripts: [],
@@ -62,6 +74,7 @@ export const useM2Store = create<M2State>((set, get) => ({
   allowIframeScripts: true,
   branchModalOpen: false,
   toast: null,
+  toastNotice: null,
 
   bootstrapM2: async () => {
     try {
@@ -171,5 +184,21 @@ export const useM2Store = create<M2State>((set, get) => ({
   },
 
   setBranchModalOpen: (branchModalOpen) => set({ branchModalOpen }),
-  showToast: (toast) => set({ toast }),
+  showToast: (msg, kind = 'info') => {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    if (!msg) {
+      set({ toast: null, toastNotice: null });
+      return;
+    }
+    const id = ++toastSeq;
+    set({ toast: msg, toastNotice: { id, text: msg, kind } });
+    toastTimer = setTimeout(() => {
+      if (get().toastNotice?.id === id) {
+        set({ toast: null, toastNotice: null });
+      }
+    }, 4500);
+  },
 }));

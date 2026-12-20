@@ -1,8 +1,16 @@
 import { useRef, useState } from 'react';
-import { Upload, Download, Trash2, RotateCcw, Save } from 'lucide-react';
+import { Upload, Download, Trash2, RotateCcw, Save, Check, X, Loader2, Palette } from 'lucide-react';
 import { m2Api, type ThemePreset } from '@/api/m2Client';
+import { StatusBanner, type InlineFeedback } from '@/components/StatusBanner';
 import { useM2Store } from '@/stores/m2Store';
 import { useUiStore } from '@/stores/uiStore';
+
+interface PendingThemeImport {
+  fileName: string;
+  name: string;
+  theme: ThemePreset;
+  hasCustomCss: boolean;
+}
 
 export function ThemeSettingsSection() {
   const locale = useUiStore((s) => s.locale);
@@ -12,24 +20,57 @@ export function ThemeSettingsSection() {
   const refreshThemes = useM2Store((s) => s.refreshThemes);
   const setActiveThemeId = useM2Store((s) => s.setActiveThemeId);
   const setUserCustomCss = useM2Store((s) => s.setUserCustomCss);
+  const showToast = useM2Store((s) => s.showToast);
 
   const [cssDraft, setCssDraft] = useState(userCustomCss);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<PendingThemeImport | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [feedback, setFeedback] = useState<InlineFeedback | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const zh = locale === 'zh-CN';
 
-  const handleImportTheme = async (file: File | undefined) => {
+  const handleSelectFile = async (file: File | undefined) => {
     if (!file) return;
+    setFeedback(null);
     try {
       const raw = await file.text();
-      const parsed = JSON.parse(raw) as ThemePreset;
-      const name = parsed.name?.trim() || file.name.replace(/\.json$/i, '');
-      const saved = await m2Api.importTheme(name, parsed);
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(zh ? '文件不是有效的主题 JSON' : 'Invalid theme JSON');
+      }
+      const theme = parsed as ThemePreset;
+      const name = theme.name?.trim() || file.name.replace(/\.json$/i, '');
+      const hasCustomCss = typeof theme.custom_css === 'string' && theme.custom_css.trim().length > 0;
+      setPendingImport({ fileName: file.name, name, theme, hasCustomCss });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setPendingImport(null);
+      setFeedback({ kind: 'error', text: zh ? `主题解析失败：${msg}` : `Parse failed: ${msg}` });
+      showToast(zh ? `主题解析失败：${msg}` : `Theme parse failed: ${msg}`, 'error');
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!pendingImport || importing) return;
+    setImporting(true);
+    setFeedback(null);
+    try {
+      const cleanName = pendingImport.name.trim() || pendingImport.fileName.replace(/\.json$/i, '');
+      const saved = await m2Api.importTheme(cleanName, pendingImport.theme);
       await refreshThemes();
       await setActiveThemeId(saved.id);
-      setNotice(zh ? `已导入并应用主题「${saved.name}」` : `Imported & applied "${saved.name}"`);
+      setPendingImport(null);
+      const msg = zh
+        ? `导入成功！已应用主题「${saved.name}」`
+        : `Imported & applied theme "${saved.name}"`;
+      setFeedback({ kind: 'success', text: msg });
+      showToast(msg, 'success');
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setFeedback({ kind: 'error', text: zh ? `导入失败：${msg}` : `Import failed: ${msg}` });
+      showToast(zh ? `主题导入失败：${msg}` : `Theme import failed: ${msg}`, 'error');
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -53,11 +94,73 @@ export function ThemeSettingsSection() {
             accept=".json"
             className="hidden"
             onChange={(e) => {
-              void handleImportTheme(e.target.files?.[0]);
+              const file = e.target.files?.[0];
               e.target.value = '';
+              void handleSelectFile(file);
             }}
           />
         </div>
+
+        {/* Pending Theme Import Confirmation */}
+        {pendingImport && (
+          <div className="space-y-2 rounded-lg border border-[var(--rst-accent)] bg-[var(--rst-accent-soft)] p-3">
+            <div className="flex items-center gap-1.5 font-semibold text-[var(--SmartThemeBodyColor)]">
+              <Palette className="h-4 w-4 shrink-0 text-[var(--rst-accent)]" />
+              <span className="truncate">
+                {zh ? '待导入主题：' : 'Ready to import: '}
+                {pendingImport.fileName}
+              </span>
+            </div>
+            <div className="text-[11px] text-[var(--SmartThemeEmColor)]">
+              {pendingImport.hasCustomCss
+                ? zh
+                  ? '检测到 SmartTheme 配色变量与内嵌 Custom CSS'
+                  : 'Includes SmartTheme colors + Custom CSS'
+                : zh
+                  ? '检测到 SmartTheme 配色方案'
+                  : 'SmartTheme color scheme detected'}
+            </div>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[var(--rst-muted)]">
+                {zh ? '主题名称（可修改）' : 'Theme Name'}
+              </span>
+              <input
+                value={pendingImport.name}
+                onChange={(e) => setPendingImport({ ...pendingImport, name: e.target.value })}
+                className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/40 px-2 py-1 text-xs"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => setPendingImport(null)}
+                className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2.5 py-1 hover:bg-white/10"
+              >
+                <X className="h-3.5 w-3.5" /> {zh ? '取消' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => void handleConfirmImport()}
+                className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1 font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50"
+              >
+                {importing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Check className="h-3.5 w-3.5" />
+                )}
+                {importing
+                  ? zh
+                    ? '应用中…'
+                    : 'Applying…'
+                  : zh
+                    ? '确认导入并应用'
+                    : 'Confirm Import'}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="flex items-center gap-1.5">
           <select
@@ -105,11 +208,7 @@ export function ThemeSettingsSection() {
           )}
         </div>
 
-        {notice && (
-          <div className="rounded bg-black/30 px-2 py-1 text-[11px] text-[var(--SmartThemeEmColor)]">
-            {notice}
-          </div>
-        )}
+        <StatusBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
       </div>
 
       <div className="space-y-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
@@ -117,7 +216,10 @@ export function ThemeSettingsSection() {
           <span className="font-semibold text-[var(--SmartThemeBodyColor)]">Custom CSS</span>
           <button
             type="button"
-            onClick={() => void setUserCustomCss(cssDraft)}
+            onClick={async () => {
+              await setUserCustomCss(cssDraft);
+              showToast(zh ? 'Custom CSS 已保存并应用' : 'Custom CSS applied', 'success');
+            }}
             className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-2.5 py-1 font-medium text-slate-950"
           >
             <Save className="h-3.5 w-3.5" /> {zh ? '应用 CSS' : 'Apply CSS'}

@@ -1,8 +1,9 @@
-import { Pin, PinOff, X, RefreshCw, Database, FolderOpen } from 'lucide-react';
+import { Pin, PinOff, X, RefreshCw, Database, FolderOpen, Check } from 'lucide-react';
 import type { TokenizerKind } from '@/api/client';
 import { TOP_BAR_DRAWERS } from '@/app/drawers';
 import { MESSAGES, type DrawerId } from '@/i18n/messages';
 import { useAppStore } from '@/stores/appStore';
+import { useM2Store } from '@/stores/m2Store';
 import { useUiStore } from '@/stores/uiStore';
 import { CharactersPanel } from '@/features/characters/CharactersPanel';
 import { WorldInfoPanel } from '@/features/worldinfo/WorldInfoPanel';
@@ -32,11 +33,43 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
 
   const tokenizer = useAppStore((s) => s.tokenizer);
   const setTokenizer = useAppStore((s) => s.setTokenizer);
+  const presets = useAppStore((s) => s.presets);
+  const activePresetId = useAppStore((s) => s.activePresetId);
+  const activeWorldbookIds = useAppStore((s) => s.activeWorldbookIds);
+  const connection = useAppStore((s) => s.connection);
+  const themes = useM2Store((s) => s.themes);
+  const activeThemeId = useM2Store((s) => s.activeThemeId);
 
   const t = MESSAGES[locale];
   const info = t.drawers[drawerId];
   const meta = TOP_BAR_DRAWERS.find((d) => d.id === drawerId);
   const zh = locale === 'zh-CN';
+
+  const activePresetName =
+    presets.find((p) => p.id === activePresetId)?.name ?? (zh ? '内置默认预设' : 'Built-in Default');
+  const activeThemeName =
+    themes.find((th) => th.id === activeThemeId)?.name ?? (zh ? '默认暗色玻璃' : 'Default Dark');
+
+  const footerHint =
+    drawerId === 'ai-config'
+      ? zh
+        ? `当前生效预设：${activePresetName}`
+        : `Active Preset: ${activePresetName}`
+      : drawerId === 'world-info'
+        ? zh
+          ? `当前已启用 ${activeWorldbookIds.length} 本世界书`
+          : `${activeWorldbookIds.length} Worldbook(s) Active`
+        : drawerId === 'user-settings'
+          ? zh
+            ? `当前主题：${activeThemeName}`
+            : `Active Theme: ${activeThemeName}`
+          : drawerId === 'api-connections'
+            ? zh
+              ? `当前模型：${connection.model || '未设置'}`
+              : `Model: ${connection.model || 'Unset'}`
+            : zh
+              ? '所有更改已自动保存'
+              : 'Changes saved automatically';
 
   const handlePin = () => {
     if (meta?.pinnableSide === 'left') {
@@ -206,6 +239,21 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
         {drawerId === 'extensions' && <ExtensionsHubPanel />}
         {drawerId === 'backgrounds' && <BackgroundsPanel />}
       </div>
+
+      {/* Clear Confirm / Done footer for overlay drawers */}
+      {!pinned && onClose && (
+        <div className="flex items-center justify-between gap-3 border-t border-[var(--SmartThemeBorderColor)] bg-black/30 px-4 py-2.5 text-xs">
+          <span className="truncate text-[11px] text-[var(--rst-muted)]">{footerHint}</span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--rst-accent)] px-4 py-1.5 font-semibold text-slate-950 hover:brightness-110"
+          >
+            <Check className="h-3.5 w-3.5" />
+            {zh ? '确定 / 完成' : 'Confirm / Done'}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

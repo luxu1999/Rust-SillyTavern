@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
 import { TopNavBar } from '@/components/TopNavBar';
 import { DrawerPanel } from '@/components/DrawerPanel';
 import { ChatStage } from '@/components/ChatStage';
@@ -24,6 +25,8 @@ export function App() {
   const loadPresetRegex = useM2Store((s) => s.loadPresetRegex);
   const refreshChatVars = useM2Store((s) => s.refreshChatVars);
   const activeBackgroundUrl = useM2Store((s) => s.activeBackgroundUrl);
+  const toastNotice = useM2Store((s) => s.toastNotice);
+  const showToast = useM2Store((s) => s.showToast);
 
   const bootstrapM3 = useM3Store((s) => s.bootstrapM3);
   const refreshChatSummary = useM3Store((s) => s.refreshChatSummary);
@@ -112,6 +115,40 @@ export function App() {
 
       <PromptInspectorModal />
       <BranchTreeModal />
+
+      {/* Top-layer Floating Toast (always visible above drawers and modals) */}
+      {toastNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={[
+            'fixed left-1/2 top-14 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-2xl backdrop-blur-md sm:max-w-lg',
+            toastNotice.kind === 'success'
+              ? 'border-emerald-400/60 bg-emerald-950/90 text-emerald-100'
+              : toastNotice.kind === 'error'
+                ? 'border-red-400/60 bg-red-950/90 text-red-100'
+                : 'border-[var(--rst-accent)]/60 bg-slate-950/92 text-[var(--SmartThemeBodyColor)]',
+          ].join(' ')}
+        >
+          {toastNotice.kind === 'success' && (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+          )}
+          {toastNotice.kind === 'error' && (
+            <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+          )}
+          {toastNotice.kind === 'info' && (
+            <Info className="h-4 w-4 shrink-0 text-[var(--rst-accent)]" />
+          )}
+          <span className="break-words">{toastNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => showToast(null)}
+            className="ml-1 shrink-0 rounded p-0.5 opacity-75 hover:bg-white/10 hover:opacity-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

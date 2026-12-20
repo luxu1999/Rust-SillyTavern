@@ -17,8 +17,11 @@ import {
   Loader2,
   CheckCircle2,
   AlertTriangle,
+  Check,
+  X,
 } from 'lucide-react';
 import type { TokenizerKind } from '@/api/client';
+import { StatusBanner, type InlineFeedback } from '@/components/StatusBanner';
 import {
   m2Api,
   type QuickReplySet,
@@ -66,6 +69,7 @@ export function ExtensionsHubPanel() {
   const refreshGlobalVars = useM2Store((s) => s.refreshGlobalVars);
   const refreshChatVars = useM2Store((s) => s.refreshChatVars);
   const setAllowIframeScripts = useM2Store((s) => s.setAllowIframeScripts);
+  const showToast = useM2Store((s) => s.showToast);
 
   const extensions = useM3Store((s) => s.extensions);
   const extensionLoadStatus = useM3Store((s) => s.extensionLoadStatus);
@@ -77,6 +81,11 @@ export function ExtensionsHubPanel() {
 
   const [tab, setTab] = useState<ExtTab>('regex');
   const [editingRegex, setEditingRegex] = useState<RegexScript | null>(null);
+  const [pendingRegexImport, setPendingRegexImport] = useState<{
+    fileName: string;
+    scripts: RegexScript[];
+  } | null>(null);
+  const [regexFeedback, setRegexFeedback] = useState<InlineFeedback | null>(null);
   const [testInput, setTestInput] = useState('');
   const [testOutput, setTestOutput] = useState('');
   const [varScope, setVarScope] = useState<'chat' | 'global'>('chat');
@@ -133,15 +142,46 @@ export function ExtensionsHubPanel() {
     setTestOutput('');
   };
 
-  const handleImportRegexFile = async (file: File | undefined) => {
+  const handleSelectRegexFile = async (file: File | undefined) => {
     if (!file) return;
-    const raw = await file.text();
-    const parsed = JSON.parse(raw) as RegexScript | RegexScript[];
-    const list = Array.isArray(parsed) ? parsed : [parsed];
-    for (const item of list) {
-      await m2Api.createRegex(item, 'global');
+    setRegexFeedback(null);
+    try {
+      const raw = await file.text();
+      const parsed = JSON.parse(raw) as unknown;
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      const valid = list.filter(
+        (it): it is RegexScript => Boolean(it && typeof it === 'object' && 'findRegex' in it),
+      );
+      if (valid.length === 0) {
+        throw new Error(
+          zh ? '未检测到有效的正则脚本字段（findRegex）' : 'No valid regex scripts found',
+        );
+      }
+      setPendingRegexImport({ fileName: file.name, scripts: valid });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setRegexFeedback({ kind: 'error', text: zh ? `解析失败：${msg}` : `Parse failed: ${msg}` });
+      showToast(zh ? `正则解析失败：${msg}` : `Regex parse failed: ${msg}`, 'error');
     }
-    await refreshRegex();
+  };
+
+  const handleConfirmRegexImport = async () => {
+    if (!pendingRegexImport) return;
+    try {
+      for (const item of pendingRegexImport.scripts) {
+        await m2Api.createRegex(item, 'global');
+      }
+      await refreshRegex();
+      const count = pendingRegexImport.scripts.length;
+      setPendingRegexImport(null);
+      const msg = zh ? `成功导入 ${count} 条全局正则脚本` : `Imported ${count} global regex script(s)`;
+      setRegexFeedback({ kind: 'success', text: msg });
+      showToast(msg, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setRegexFeedback({ kind: 'error', text: msg });
+      showToast(msg, 'error');
+    }
   };
 
   const openVarsTab = (scope: 'chat' | 'global') => {
@@ -162,8 +202,11 @@ export function ExtensionsHubPanel() {
         await refreshChatVars(activeChat.id);
       }
       setVarNotice(zh ? '变量已保存' : 'Variables saved');
+      showToast(zh ? '变量 JSON 已保存' : 'Variables saved', 'success');
     } catch (err) {
-      setVarNotice(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setVarNotice(msg);
+      showToast(msg, 'error');
     }
   };
 
@@ -225,11 +268,44 @@ export function ExtensionsHubPanel() {
               accept=".json"
               className="hidden"
               onChange={(e) => {
-                void handleImportRegexFile(e.target.files?.[0]);
+                const file = e.target.files?.[0];
                 e.target.value = '';
+                void handleSelectRegexFile(file);
               }}
             />
           </div>
+
+          {pendingRegexImport && (
+            <div className="space-y-2 rounded-lg border border-[var(--rst-accent)] bg-[var(--rst-accent-soft)] p-3">
+              <div className="font-semibold text-[var(--SmartThemeBodyColor)]">
+                {zh ? '待导入正则：' : 'Ready to import: '}
+                {pendingRegexImport.fileName}
+              </div>
+              <div className="text-[11px] text-[var(--SmartThemeEmColor)]">
+                {zh
+                  ? `检测到 ${pendingRegexImport.scripts.length} 条正则规则`
+                  : `Detected ${pendingRegexImport.scripts.length} regex rule(s)`}
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingRegexImport(null)}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2.5 py-1"
+                >
+                  <X className="h-3.5 w-3.5" /> {zh ? '取消' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmRegexImport()}
+                  className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1 font-semibold text-slate-950"
+                >
+                  <Check className="h-3.5 w-3.5" /> {zh ? '确认导入' : 'Confirm Import'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <StatusBanner feedback={regexFeedback} onDismiss={() => setRegexFeedback(null)} />
 
           {editingRegex && (
             <div className="space-y-2 rounded-lg border border-[var(--rst-accent)]/50 bg-black/30 p-3">
@@ -716,9 +792,13 @@ export function ExtensionsHubPanel() {
                       );
                       setSummaryDraft(saved);
                       await refreshChatSummary(activeChat.id);
-                      setSummaryNotice(zh ? 'AI 自动总结已生成并保存' : 'AI summary saved');
+                      const msg = zh ? 'AI 自动总结已生成并保存' : 'AI summary saved';
+                      setSummaryNotice(msg);
+                      showToast(msg, 'success');
                     } catch (err) {
-                      setSummaryNotice(err instanceof Error ? err.message : String(err));
+                      const msg = err instanceof Error ? err.message : String(err);
+                      setSummaryNotice(msg);
+                      showToast(msg, 'error');
                     } finally {
                       setSummaryBusy(false);
                     }
@@ -739,7 +819,9 @@ export function ExtensionsHubPanel() {
                     const saved = await m3Api.putChatSummary(activeChat.id, summaryDraft);
                     setSummaryDraft(saved);
                     await refreshChatSummary(activeChat.id);
-                    setSummaryNotice(zh ? '总结已保存' : 'Summary saved');
+                    const msg = zh ? '剧情总结已保存' : 'Summary saved';
+                    setSummaryNotice(msg);
+                    showToast(msg, 'success');
                   }}
                   className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1.5 font-medium text-slate-950 hover:brightness-110 disabled:opacity-45"
                 >
@@ -905,13 +987,15 @@ export function ExtensionsHubPanel() {
                   setExtUrl('');
                   setExtBranch('');
                   await refreshExtensions();
-                  setExtNotice(
-                    zh
-                      ? `安装成功：${installed.display_name}`
-                      : `Installed: ${installed.display_name}`,
-                  );
+                  const msg = zh
+                    ? `扩展安装成功：${installed.display_name}`
+                    : `Installed: ${installed.display_name}`;
+                  setExtNotice(msg);
+                  showToast(msg, 'success');
                 } catch (err) {
-                  setExtNotice(err instanceof Error ? err.message : String(err));
+                  const msg = err instanceof Error ? err.message : String(err);
+                  setExtNotice(msg);
+                  showToast(msg, 'error');
                 } finally {
                   setExtBusy(false);
                 }
@@ -949,13 +1033,15 @@ export function ExtensionsHubPanel() {
                 try {
                   const installed = await m3Api.installExtensionZip(file);
                   await refreshExtensions();
-                  setExtNotice(
-                    zh
-                      ? `本地扩展已安装：${installed.display_name}`
-                      : `Installed: ${installed.display_name}`,
-                  );
+                  const msg = zh
+                    ? `本地扩展已安装：${installed.display_name}`
+                    : `Installed: ${installed.display_name}`;
+                  setExtNotice(msg);
+                  showToast(msg, 'success');
                 } catch (err) {
-                  setExtNotice(err instanceof Error ? err.message : String(err));
+                  const msg = err instanceof Error ? err.message : String(err);
+                  setExtNotice(msg);
+                  showToast(msg, 'error');
                 } finally {
                   setExtBusy(false);
                 }

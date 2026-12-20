@@ -10,16 +10,25 @@ export function BackgroundsPanel() {
   const activeBackgroundUrl = useM2Store((s) => s.activeBackgroundUrl);
   const refreshBackgrounds = useM2Store((s) => s.refreshBackgrounds);
   const setActiveBackgroundUrl = useM2Store((s) => s.setActiveBackgroundUrl);
+  const showToast = useM2Store((s) => s.showToast);
   const fileRef = useRef<HTMLInputElement>(null);
   const zh = locale === 'zh-CN';
 
-  const handleUpload = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    for (const file of Array.from(files)) {
-      const uploaded = await m2Api.uploadBackground(file);
-      await setActiveBackgroundUrl(uploaded.url);
+  const handleUpload = async (files: File[]) => {
+    if (files.length === 0) return;
+    try {
+      for (const file of files) {
+        const uploaded = await m2Api.uploadBackground(file);
+        await setActiveBackgroundUrl(uploaded.url);
+      }
+      await refreshBackgrounds();
+      showToast(
+        zh ? `已上传并应用 ${files.length} 张背景图` : `Uploaded ${files.length} background(s)`,
+        'success',
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'error');
     }
-    await refreshBackgrounds();
   };
 
   return (
@@ -39,8 +48,9 @@ export function BackgroundsPanel() {
           multiple
           className="hidden"
           onChange={(e) => {
-            void handleUpload(e.target.files);
+            const picked = Array.from(e.target.files ?? []);
             e.target.value = '';
+            void handleUpload(picked);
           }}
         />
         {activeBackgroundUrl && (

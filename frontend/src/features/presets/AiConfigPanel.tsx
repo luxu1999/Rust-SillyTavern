@@ -1,8 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
-import { Upload, Download, Trash2, Save, ArrowUp, ArrowDown } from 'lucide-react';
+import {
+  Upload,
+  Download,
+  Trash2,
+  Save,
+  ArrowUp,
+  ArrowDown,
+  Check,
+  X,
+  Loader2,
+  FileJson,
+} from 'lucide-react';
 import { api, type ChatCompletionPreset, type PromptRole, type StoredPreset } from '@/api/client';
+import { StatusBanner, type InlineFeedback } from '@/components/StatusBanner';
 import { useAppStore } from '@/stores/appStore';
+import { useM2Store } from '@/stores/m2Store';
 import { useUiStore } from '@/stores/uiStore';
+
+interface PendingPresetImport {
+  fileName: string;
+  name: string;
+  preset: ChatCompletionPreset;
+  promptCount: number;
+  regexCount: number;
+}
 
 export function AiConfigPanel() {
   const locale = useUiStore((s) => s.locale);
@@ -12,13 +33,18 @@ export function AiConfigPanel() {
   const setActivePresetId = useAppStore((s) => s.setActivePresetId);
   const setAuthorNote = useAppStore((s) => s.setAuthorNote);
   const refreshPresets = useAppStore((s) => s.refreshPresets);
+  const showToast = useM2Store((s) => s.showToast);
 
   const [loaded, setLoaded] = useState<StoredPreset | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [pendingImport, setPendingImport] = useState<PendingPresetImport | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [feedback, setFeedback] = useState<InlineFeedback | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const zh = locale === 'zh-CN';
 
   useEffect(() => {
+    setDirty(false);
     if (!activePresetId) {
       setLoaded(null);
       return;
@@ -32,32 +58,82 @@ export function AiConfigPanel() {
     };
   }, [activePresetId]);
 
-  const handleImport = async (file: File | undefined) => {
+  const handleSelectFile = async (file: File | undefined) => {
     if (!file) return;
+    setFeedback(null);
     try {
       const raw = await file.text();
-      const preset = JSON.parse(raw) as ChatCompletionPreset;
-      const name = file.name.replace(/\.json$/i, '');
-      const saved = await api.importPreset(name, preset);
+      const parsed = JSON.parse(raw) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error(zh ? '文件不是有效的 JSON 对象' : 'File is not a valid JSON object');
+      }
+      const preset = parsed as ChatCompletionPreset;
+      const promptsArr = Array.isArray(preset.prompts) ? preset.prompts : [];
+      if (promptsArr.length === 0 && !('temperature' in preset) && !('openai_max_context' in preset)) {
+        throw new Error(
+          zh
+            ? '未检测到 SillyTavern 预设字段（prompts / temperature），请确认未选错世界书或主题文件'
+            : 'No SillyTavern preset fields detected (prompts / temperature). Please check the file.',
+        );
+      }
+      const extObj = preset.extensions as { regex_scripts?: unknown[] } | undefined;
+      const regexCount = Array.isArray(extObj?.regex_scripts) ? extObj.regex_scripts.length : 0;
+      setPendingImport({
+        fileName: file.name,
+        name: file.name.replace(/\.json$/i, ''),
+        preset,
+        promptCount: promptsArr.length,
+        regexCount,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setPendingImport(null);
+      setFeedback({ kind: 'error', text: zh ? `解析失败：${msg}` : `Parse failed: ${msg}` });
+      showToast(zh ? `预设解析失败：${msg}` : `Preset parse failed: ${msg}`, 'error');
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!pendingImport || importing) return;
+    setImporting(true);
+    setFeedback(null);
+    try {
+      const cleanName = pendingImport.name.trim() || pendingImport.fileName.replace(/\.json$/i, '');
+      const saved = await api.importPreset(cleanName, pendingImport.preset);
       await refreshPresets();
       await setActivePresetId(saved.id);
       setLoaded(saved);
-      setStatusMsg(
-        zh
-          ? `已导入预设「${saved.name}」（${saved.preset.prompts.length} 个提示词模块）`
-          : `Imported preset "${saved.name}" (${saved.preset.prompts.length} prompts)`,
-      );
+      setDirty(false);
+      setPendingImport(null);
+      const msg = zh
+        ? `导入成功！已启用预设「${saved.name}」（${saved.preset.prompts.length} 个提示词模块）`
+        : `Imported & activated preset "${saved.name}" (${saved.preset.prompts.length} prompts)`;
+      setFeedback({ kind: 'success', text: msg });
+      showToast(msg, 'success');
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setFeedback({ kind: 'error', text: zh ? `导入失败：${msg}` : `Import failed: ${msg}` });
+      showToast(zh ? `预设导入失败：${msg}` : `Preset import failed: ${msg}`, 'error');
+    } finally {
+      setImporting(false);
     }
   };
 
   const handleSavePreset = async () => {
     if (!loaded) return;
-    const saved = await api.updatePreset(loaded.id, loaded.name, loaded.preset);
-    await refreshPresets();
-    setLoaded(saved);
-    setStatusMsg(zh ? '预设已保存' : 'Preset saved');
+    try {
+      const saved = await api.updatePreset(loaded.id, loaded.name, loaded.preset);
+      await refreshPresets();
+      setLoaded(saved);
+      setDirty(false);
+      const msg = zh ? `预设「${saved.name}」修改已保存` : `Saved preset "${saved.name}"`;
+      setFeedback({ kind: 'success', text: msg });
+      showToast(msg, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setFeedback({ kind: 'error', text: msg });
+      showToast(msg, 'error');
+    }
   };
 
   const getActiveOrderList = (preset: ChatCompletionPreset) => {
@@ -87,6 +163,7 @@ export function AiConfigPanel() {
       ...loaded,
       preset: { ...loaded.preset, prompt_order: nextGroups },
     });
+    setDirty(true);
   };
 
   const promptMap = new Map((loaded?.preset.prompts ?? []).map((p) => [p.identifier, p]));
@@ -113,13 +190,71 @@ export function AiConfigPanel() {
             accept=".json"
             className="hidden"
             onChange={(e) => {
-              void handleImport(e.target.files?.[0]);
+              const file = e.target.files?.[0];
               e.target.value = '';
+              void handleSelectFile(file);
             }}
           />
         </div>
 
-        <div className="flex items-center gap-1.5">
+        {/* Pending Import Confirmation Box */}
+        {pendingImport && (
+          <div className="space-y-2 rounded-lg border border-[var(--rst-accent)] bg-[var(--rst-accent-soft)] p-3">
+            <div className="flex items-center gap-1.5 font-semibold text-[var(--SmartThemeBodyColor)]">
+              <FileJson className="h-4 w-4 shrink-0 text-[var(--rst-accent)]" />
+              <span className="truncate">
+                {zh ? '待导入预设预览：' : 'Ready to import: '}
+                {pendingImport.fileName}
+              </span>
+            </div>
+            <div className="text-[11px] text-[var(--SmartThemeEmColor)]">
+              {zh
+                ? `检测到 ${pendingImport.promptCount} 个提示词模块${pendingImport.regexCount > 0 ? ` · ${pendingImport.regexCount} 条内嵌正则` : ''}`
+                : `Detected ${pendingImport.promptCount} prompt items${pendingImport.regexCount > 0 ? ` · ${pendingImport.regexCount} embedded regex` : ''}`}
+            </div>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-[var(--rst-muted)]">
+                {zh ? '预设保存名称（可修改）' : 'Preset Name'}
+              </span>
+              <input
+                value={pendingImport.name}
+                onChange={(e) => setPendingImport({ ...pendingImport, name: e.target.value })}
+                className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/40 px-2 py-1 text-xs"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => setPendingImport(null)}
+                className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2.5 py-1 hover:bg-white/10"
+              >
+                <X className="h-3.5 w-3.5" /> {zh ? '取消' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => void handleConfirmImport()}
+                className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1 font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50"
+              >
+                {importing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Check className="h-3.5 w-3.5" />
+                )}
+                {importing
+                  ? zh
+                    ? '导入中…'
+                    : 'Importing…'
+                  : zh
+                    ? '确认导入并启用'
+                    : 'Confirm Import'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-1.5">
           <select
             value={activePresetId ?? ''}
             onChange={(e) => void setActivePresetId(e.target.value || null)}
@@ -134,28 +269,37 @@ export function AiConfigPanel() {
           </select>
           {loaded && (
             <>
+              <button
+                type="button"
+                onClick={() => void handleSavePreset()}
+                className={[
+                  'inline-flex items-center gap-1 rounded border px-2.5 py-1.5 font-medium transition',
+                  dirty
+                    ? 'border-[var(--rst-accent)] bg-[var(--rst-accent)] text-slate-950'
+                    : 'border-[var(--rst-accent)]/50 bg-[var(--rst-accent-soft)] text-[var(--rst-accent)] hover:brightness-110',
+                ].join(' ')}
+              >
+                <Save className="h-3.5 w-3.5" />
+                {zh ? (dirty ? '保存修改 *' : '保存修改') : dirty ? 'Save *' : 'Save'}
+              </button>
               <a
                 href={`/api/presets/${encodeURIComponent(loaded.id)}/export`}
-                title="Export JSON"
+                title={zh ? '导出预设 JSON' : 'Export JSON'}
                 className="rounded border border-[var(--SmartThemeBorderColor)] p-1.5 hover:bg-white/10"
               >
                 <Download className="h-3.5 w-3.5" />
               </a>
               <button
                 type="button"
-                title={zh ? '保存修改' : 'Save'}
-                onClick={() => void handleSavePreset()}
-                className="rounded border border-[var(--rst-accent)]/50 bg-[var(--rst-accent-soft)] p-1.5 text-[var(--rst-accent)]"
-              >
-                <Save className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
                 title={zh ? '删除预设' : 'Delete'}
                 onClick={async () => {
+                  const delName = loaded.name;
                   await api.deletePreset(loaded.id);
                   await setActivePresetId(null);
                   await refreshPresets();
+                  const msg = zh ? `已删除预设「${delName}」` : `Deleted preset "${delName}"`;
+                  setFeedback({ kind: 'info', text: msg });
+                  showToast(msg, 'info');
                 }}
                 className="rounded border border-[var(--SmartThemeBorderColor)] p-1.5 text-[var(--rst-muted)] hover:bg-red-500/20 hover:text-red-300"
               >
@@ -165,11 +309,7 @@ export function AiConfigPanel() {
           )}
         </div>
 
-        {statusMsg && (
-          <div className="rounded bg-black/30 px-2 py-1 text-[11px] text-[var(--SmartThemeEmColor)]">
-            {statusMsg}
-          </div>
-        )}
+        <StatusBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
         {loaded && (
           <div className="grid grid-cols-2 gap-2 pt-1">
@@ -179,12 +319,13 @@ export function AiConfigPanel() {
                 type="number"
                 step={0.05}
                 value={loaded.preset.temperature ?? 0.9}
-                onChange={(e) =>
+                onChange={(e) => {
                   setLoaded({
                     ...loaded,
                     preset: { ...loaded.preset, temperature: Number(e.target.value) },
-                  })
-                }
+                  });
+                  setDirty(true);
+                }}
                 className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
               />
             </label>
@@ -194,12 +335,13 @@ export function AiConfigPanel() {
                 type="number"
                 step={0.05}
                 value={loaded.preset.top_p ?? 1}
-                onChange={(e) =>
+                onChange={(e) => {
                   setLoaded({
                     ...loaded,
                     preset: { ...loaded.preset, top_p: Number(e.target.value) },
-                  })
-                }
+                  });
+                  setDirty(true);
+                }}
                 className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
               />
             </label>
@@ -209,12 +351,13 @@ export function AiConfigPanel() {
                 type="number"
                 step={1024}
                 value={loaded.preset.openai_max_context ?? 16384}
-                onChange={(e) =>
+                onChange={(e) => {
                   setLoaded({
                     ...loaded,
                     preset: { ...loaded.preset, openai_max_context: Number(e.target.value) },
-                  })
-                }
+                  });
+                  setDirty(true);
+                }}
                 className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
               />
             </label>
@@ -224,12 +367,13 @@ export function AiConfigPanel() {
                 type="number"
                 step={128}
                 value={loaded.preset.openai_max_tokens ?? 1024}
-                onChange={(e) =>
+                onChange={(e) => {
                   setLoaded({
                     ...loaded,
                     preset: { ...loaded.preset, openai_max_tokens: Number(e.target.value) },
-                  })
-                }
+                  });
+                  setDirty(true);
+                }}
                 className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
               />
             </label>

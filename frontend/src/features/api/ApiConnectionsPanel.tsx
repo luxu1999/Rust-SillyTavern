@@ -79,6 +79,7 @@ export function ApiConnectionsPanel() {
   const setActivePresetId = useAppStore((s) => s.setActivePresetId);
   const profiles = useM2Store((s) => s.profiles);
   const refreshProfiles = useM2Store((s) => s.refreshProfiles);
+  const showToast = useM2Store((s) => s.showToast);
 
   const [profileName, setProfileName] = useState('');
   const [apiKeyDraft, setApiKeyDraft] = useState('');
@@ -94,9 +95,14 @@ export function ApiConnectionsPanel() {
 
   const saveKey = async () => {
     if (!apiKeyDraft.trim()) return;
-    await api.putSecret(secretId, apiKeyDraft.trim());
-    setApiKeyDraft('');
-    await refreshSecrets();
+    try {
+      await api.putSecret(secretId, apiKeyDraft.trim());
+      setApiKeyDraft('');
+      await refreshSecrets();
+      showToast(zh ? 'API Key 已加密保存至 secrets.json' : 'API Key saved', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err), 'error');
+    }
   };
 
   const fetchModels = async () => {
@@ -359,6 +365,7 @@ export function ApiConnectionsPanel() {
               });
               setProfileName('');
               await refreshProfiles();
+              showToast(zh ? `已保存连接方案「${name}」` : `Saved profile "${name}"`, 'success');
             }}
             className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-2.5 py-1 font-medium text-slate-950"
           >
@@ -381,6 +388,10 @@ export function ApiConnectionsPanel() {
                       model: prof.model,
                     });
                     if (prof.preset_id) await setActivePresetId(prof.preset_id);
+                    showToast(
+                      zh ? `已切换连接方案「${prof.name}」` : `Switched to "${prof.name}"`,
+                      'success',
+                    );
                   }}
                   className="min-w-0 flex-1 text-left"
                 >

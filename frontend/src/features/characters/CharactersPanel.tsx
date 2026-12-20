@@ -12,9 +12,15 @@ import {
   Save,
   Users,
   UserRound,
+  Check,
+  X,
+  Loader2,
+  FileImage,
 } from 'lucide-react';
 import { api, type CharacterCard, type StoredCharacter } from '@/api/client';
+import { StatusBanner, type InlineFeedback } from '@/components/StatusBanner';
 import { useAppStore } from '@/stores/appStore';
+import { useM2Store } from '@/stores/m2Store';
 import { useM3Store } from '@/stores/m3Store';
 import { useUiStore } from '@/stores/uiStore';
 import { GroupsPanel } from '@/features/characters/GroupsPanel';
@@ -25,6 +31,7 @@ export function CharactersPanel() {
   const characters = useAppStore((s) => s.characters);
   const refreshCharacters = useAppStore((s) => s.refreshCharacters);
   const selectCharacterAndOpenChat = useAppStore((s) => s.selectCharacterAndOpenChat);
+  const showToast = useM2Store((s) => s.showToast);
   const groups = useM3Store((s) => s.groups);
 
   const [panelTab, setPanelTab] = useState<'characters' | 'groups'>('characters');
@@ -32,7 +39,9 @@ export function CharactersPanel() {
   const [onlyFav, setOnlyFav] = useState(false);
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [editing, setEditing] = useState<StoredCharacter | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [feedback, setFeedback] = useState<InlineFeedback | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const zh = locale === 'zh-CN';
@@ -59,17 +68,29 @@ export function CharactersPanel() {
     });
   }, [characters, query, onlyFav, selectedTag]);
 
-  const handleImportFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    setStatusMsg(zh ? '正在导入角色卡…' : 'Importing character card…');
+  const handleConfirmImport = async () => {
+    if (pendingFiles.length === 0 || importing) return;
+    setImporting(true);
+    setFeedback(null);
     try {
-      for (const file of Array.from(files)) {
-        await api.importCharacterFile(file);
+      const names: string[] = [];
+      for (const file of pendingFiles) {
+        const saved = await api.importCharacterFile(file);
+        names.push(saved.name);
       }
       await refreshCharacters();
-      setStatusMsg(zh ? `成功导入 ${files.length} 张角色卡` : `Imported ${files.length} card(s)`);
+      setPendingFiles([]);
+      const msg = zh
+        ? `导入成功！已导入 ${names.length} 张角色卡：${names.join('、')}`
+        : `Imported ${names.length} character card(s): ${names.join(', ')}`;
+      setFeedback({ kind: 'success', text: msg });
+      showToast(msg, 'success');
     } catch (err) {
-      setStatusMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setFeedback({ kind: 'error', text: zh ? `导入失败：${msg}` : `Import failed: ${msg}` });
+      showToast(zh ? `角色卡导入失败：${msg}` : `Import failed: ${msg}`, 'error');
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -105,7 +126,9 @@ export function CharactersPanel() {
       is_favorite: editing.is_favorite,
     });
     await refreshCharacters();
-    setStatusMsg(zh ? '角色卡已保存' : 'Character saved');
+    const msg = zh ? `角色卡「${editing.name}」已保存` : `Saved "${editing.name}"`;
+    setFeedback({ kind: 'success', text: msg });
+    showToast(msg, 'success');
     setEditing(null);
   };
 
@@ -283,8 +306,12 @@ export function CharactersPanel() {
           multiple
           className="hidden"
           onChange={(e) => {
-            void handleImportFiles(e.target.files);
+            const picked = Array.from(e.target.files ?? []);
             e.target.value = '';
+            if (picked.length > 0) {
+              setPendingFiles(picked);
+              setFeedback(null);
+            }
           }}
         />
         <button
@@ -340,11 +367,57 @@ export function CharactersPanel() {
         </div>
       )}
 
-      {statusMsg && (
-        <div className="rounded-md border border-[var(--SmartThemeBorderColor)] bg-black/25 px-2.5 py-1.5 text-[11px] text-[var(--SmartThemeEmColor)]">
-          {statusMsg}
+      {/* Pending Character Cards Import Confirmation */}
+      {pendingFiles.length > 0 && (
+        <div className="space-y-2 rounded-lg border border-[var(--rst-accent)] bg-[var(--rst-accent-soft)] p-3">
+          <div className="flex items-center gap-1.5 font-semibold text-[var(--SmartThemeBodyColor)]">
+            <FileImage className="h-4 w-4 shrink-0 text-[var(--rst-accent)]" />
+            <span>
+              {zh
+                ? `待导入角色卡（共 ${pendingFiles.length} 个文件）`
+                : `Ready to import (${pendingFiles.length} file(s))`}
+            </span>
+          </div>
+          <ul className="max-h-28 space-y-0.5 overflow-y-auto text-[11px] text-[var(--SmartThemeEmColor)]">
+            {pendingFiles.map((f, i) => (
+              <li key={`${f.name}-${i}`} className="truncate">
+                • {f.name} ({(f.size / 1024).toFixed(1)} KB)
+              </li>
+            ))}
+          </ul>
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => setPendingFiles([])}
+              className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2.5 py-1 hover:bg-white/10"
+            >
+              <X className="h-3.5 w-3.5" /> {zh ? '取消' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => void handleConfirmImport()}
+              className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1 font-semibold text-slate-950 hover:brightness-110 disabled:opacity-50"
+            >
+              {importing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Check className="h-3.5 w-3.5" />
+              )}
+              {importing
+                ? zh
+                  ? '导入中…'
+                  : 'Importing…'
+                : zh
+                  ? '确认导入角色卡'
+                  : 'Confirm Import'}
+            </button>
+          </div>
         </div>
       )}
+
+      <StatusBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       {filtered.length === 0 ? (
         <div className="rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] p-6 text-center text-[var(--rst-muted)]">
