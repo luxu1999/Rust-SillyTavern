@@ -6,6 +6,7 @@ pub mod migrations;
 pub mod repo;
 pub mod repo_m2;
 pub mod repo_m3;
+pub mod repo_m4;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -25,6 +26,10 @@ pub use repo_m2::{
     flatten_vars_to_strings,
 };
 pub use repo_m3::{ChatSummaryData, StoredGroup};
+pub use repo_m4::{
+    ChatStatsReport, DataMaidCleanResult, DataMaidReport, LocalUserRecord, VectorChunkInput,
+    VectorCollectionSummary, VectorSearchHit, chunk_text, cosine_similarity, embed_text_local,
+};
 
 /// Thread-safe handle to the local SQLite database.
 #[derive(Clone)]

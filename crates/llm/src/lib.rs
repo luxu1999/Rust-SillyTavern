@@ -12,7 +12,8 @@ use tokio::sync::mpsc;
 pub use error::{LlmError, LlmResult};
 pub use think_tag::ThinkTagSplitter;
 pub use types::{
-    ConnectionTestResult, LlmChunk, LlmRequestConfig, ModelInfo, ProviderKind, TokenUsage,
+    ConnectionTestResult, LlmChunk, LlmRequestConfig, ModelInfo, ProviderKind, TokenLogprob,
+    TokenUsage, ToolCallEvent, TopLogprobAlt,
 };
 
 use rst_prompt::PromptMessage;
@@ -41,6 +42,12 @@ pub async fn stream_chat_completion(
                 providers::text_completion::stream_text_completion(&client, &config, &messages, &tx)
                     .await
             }
+            ProviderKind::NovelAi => {
+                providers::longtail::stream_novelai(&client, &config, &messages, &tx).await
+            }
+            ProviderKind::AiHorde => {
+                providers::longtail::stream_aihorde(&client, &config, &messages, &tx).await
+            }
         };
         if let Err(err) = result {
             let _ = tx.send(Err(err)).await;
@@ -64,7 +71,20 @@ pub async fn list_models(config: &LlmRequestConfig) -> LlmResult<Vec<ModelInfo>>
         ProviderKind::TextCompletion => {
             providers::text_completion::list_text_completion_models(&client, config).await
         }
+        ProviderKind::NovelAi => Ok(providers::longtail::list_novelai_models()),
+        ProviderKind::AiHorde => providers::longtail::list_aihorde_models(&client, config).await,
     }
+}
+
+/// Computes an embedding vector using an OpenAI-compatible `/embeddings` endpoint.
+pub async fn fetch_embedding(
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+    input: &str,
+) -> LlmResult<Vec<f32>> {
+    let client = reqwest::Client::builder().build()?;
+    providers::openai::fetch_openai_embedding(&client, base_url, api_key, model, input).await
 }
 
 /// Performs a tiny 1-turn test request to verify endpoint, API key, and model connectivity.
@@ -85,7 +105,9 @@ pub async fn test_connection(mut config: LlmRequestConfig) -> ConnectionTestResu
             while let Some(item) = rx.recv().await {
                 match item {
                     Ok(LlmChunk::TextDelta(t)) => reply.push_str(&t),
-                    Ok(LlmChunk::ReasoningDelta(_)) => {}
+                    Ok(LlmChunk::ReasoningDelta(_))
+                    | Ok(LlmChunk::ToolCall(_))
+                    | Ok(LlmChunk::Logprobs(_)) => {}
                     Ok(LlmChunk::Done { .. }) => break,
                     Err(err) => {
                         return ConnectionTestResult {

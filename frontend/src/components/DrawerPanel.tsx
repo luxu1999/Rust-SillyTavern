@@ -14,6 +14,7 @@ import { ExtensionsHubPanel } from '@/features/extensions/ExtensionsHubPanel';
 import { BackgroundsPanel } from '@/features/backgrounds/BackgroundsPanel';
 import { ThemeSettingsSection } from '@/features/settings/ThemeSettingsSection';
 import { BackupsSection } from '@/features/settings/BackupsSection';
+import { M4SettingsSections } from '@/features/settings/M4SettingsSections';
 
 interface DrawerPanelProps {
   drawerId: DrawerId;
@@ -158,6 +159,7 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
           <div className="space-y-4">
             <ThemeSettingsSection />
             <BackupsSection />
+            <M4SettingsSections />
 
             <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
               <div className="mb-2 text-xs font-medium text-[var(--rst-muted)]">

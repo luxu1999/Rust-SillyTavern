@@ -78,7 +78,19 @@ pub async fn stream_anthropic(
     });
     if let Some(obj) = body.as_object_mut() {
         if !system_parts.is_empty() {
-            obj.insert("system".into(), json!(system_parts.join("\n\n")));
+            let joined = system_parts.join("\n\n");
+            if config.prompt_caching {
+                obj.insert(
+                    "system".into(),
+                    json!([{
+                        "type": "text",
+                        "text": joined,
+                        "cache_control": { "type": "ephemeral" }
+                    }]),
+                );
+            } else {
+                obj.insert("system".into(), json!(joined));
+            }
         }
         if let Some(t) = config.temperature {
             obj.insert("temperature".into(), json!(t));
@@ -86,18 +98,29 @@ pub async fn stream_anthropic(
         if let Some(tp) = config.top_p {
             obj.insert("top_p".into(), json!(tp));
         }
+        if let Some(tk) = config.top_k
+            && tk > 0
+        {
+            obj.insert("top_k".into(), json!(tk));
+        }
         if !config.stop_sequences.is_empty() {
             obj.insert("stop_sequences".into(), json!(config.stop_sequences));
         }
     }
 
-    let resp = client
+    let mut req = client
         .post(&url)
         .header("x-api-key", config.api_key.trim())
-        .header("anthropic-version", "2023-06-01")
-        .json(&body)
-        .send()
-        .await?;
+        .header("anthropic-version", "2023-06-01");
+    if config.prompt_caching {
+        req = req.header("anthropic-beta", "prompt-caching-2024-07-31");
+    }
+    for (k, v) in &config.custom_headers {
+        if !k.trim().is_empty() {
+            req = req.header(k.trim(), v.trim());
+        }
+    }
+    let resp = req.json(&body).send().await?;
 
     let status = resp.status();
     if !status.is_success() {

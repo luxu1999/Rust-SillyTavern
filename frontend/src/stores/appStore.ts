@@ -20,6 +20,7 @@ import {
 import { m3Api } from '@/api/m3Client';
 import { getActiveExtensionPrompts, stEventSource, ST_EVENT_TYPES } from '@/compat/stShim';
 import { useM3Store } from '@/stores/m3Store';
+import { useM4Store } from '@/stores/m4Store';
 
 export interface ConnectionSettings {
   provider: ProviderKind;
@@ -398,10 +399,45 @@ export const useAppStore = create<AppDataState>((set, get) => ({
     }
     void stEventSource.emit(ST_EVENT_TYPES.GENERATION_STARTED, mode);
 
+    const m4State = useM4Store.getState();
+    const sAdv = m4State.advancedSamplers;
+    let parsedLogitBias: Record<string, number> | undefined;
+    if (sAdv.logit_bias_json.trim()) {
+      try {
+        parsedLogitBias = JSON.parse(sAdv.logit_bias_json) as Record<string, number>;
+      } catch {
+        // ignore invalid user JSON
+      }
+    }
+    let parsedTools: unknown[] | undefined;
+    if (sAdv.tools_json.trim()) {
+      try {
+        const arr = JSON.parse(sAdv.tools_json) as unknown;
+        if (Array.isArray(arr)) parsedTools = arr;
+      } catch {
+        // ignore invalid user JSON
+      }
+    }
+    const stopSequences = sAdv.stop_strings
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+
     const llm: LlmConnectionPayload = {
       provider: state.connection.provider,
       base_url: state.connection.base_url,
       model: state.connection.model,
+      top_k: sAdv.top_k,
+      min_p: sAdv.min_p,
+      repetition_penalty: sAdv.repetition_penalty,
+      seed: sAdv.seed,
+      cfg_scale: sAdv.cfg_scale,
+      logit_bias: parsedLogitBias,
+      logprobs: sAdv.logprobs,
+      top_logprobs: sAdv.logprobs ? sAdv.top_logprobs : null,
+      tools: parsedTools,
+      prompt_caching: sAdv.prompt_caching,
+      stop_sequences: stopSequences.length > 0 ? stopSequences : undefined,
     };
 
     await streamGenerateChat(
@@ -417,6 +453,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
         extension_prompts: extensionPrompts,
         image_attachments: imageAttachments,
         text_attachments: textAttachments,
+        rag: m4State.ragConfig.enabled ? m4State.ragConfig : null,
         tokenizer: state.tokenizer,
         mode,
         llm,
@@ -457,6 +494,14 @@ export const useAppStore = create<AppDataState>((set, get) => ({
               };
             });
             void get().refreshChats();
+            const m4After = useM4Store.getState();
+            m4After.setLastDiagnostics(payload.logprobs ?? [], payload.tool_calls ?? []);
+            if (m4After.expressionsEnabled && savedMsg.content) {
+              void m4After.detectEmotionForText(savedMsg.content);
+            }
+            if (m4After.ttsConfig.autoSpeak && savedMsg.content) {
+              void m4After.speakText(savedMsg.content);
+            }
             void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_RECEIVED, savedMsg.mes_index);
             void stEventSource.emit(ST_EVENT_TYPES.GENERATION_ENDED, savedMsg.mes_index);
           } else {
@@ -505,6 +550,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
     const s = get();
     if (!s.activeChat) return;
     const m3 = useM3Store.getState();
+    const m4 = useM4Store.getState();
     try {
       const preview = await api.previewPrompt({
         chat_id: s.activeChat.id,
@@ -517,6 +563,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
         extension_prompts: getActiveExtensionPrompts(),
         image_attachments: m3.pendingImages,
         text_attachments: m3.pendingDocs,
+        rag: m4.ragConfig.enabled ? m4.ragConfig : null,
         tokenizer: s.tokenizer,
         mode: 'normal',
       });

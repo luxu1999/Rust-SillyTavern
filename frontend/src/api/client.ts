@@ -3,12 +3,15 @@ import type {
   ImageAttachment,
   TextAttachmentInput,
 } from '@/api/m3Client';
+import type { RagQueryConfig, TokenLogprob, ToolCallEvent } from '@/api/m4Client';
 
 export type ProviderKind =
   | 'open_ai_compatible'
   | 'anthropic'
   | 'google_gemini'
-  | 'text_completion';
+  | 'text_completion'
+  | 'novel_ai'
+  | 'ai_horde';
 export type PromptRole = 'system' | 'user' | 'assistant';
 export type TokenizerKind = 'cl100k_base' | 'o200k_base' | 'char_estimate';
 export type GenerateMode = 'normal' | 'regenerate' | 'continue' | 'impersonate';
@@ -300,7 +303,18 @@ export interface LlmConnectionPayload {
   model: string;
   temperature?: number | null;
   top_p?: number | null;
+  top_k?: number | null;
+  min_p?: number | null;
+  repetition_penalty?: number | null;
   max_tokens?: number | null;
+  seed?: number | null;
+  cfg_scale?: number | null;
+  logit_bias?: Record<string, number>;
+  logprobs?: boolean;
+  top_logprobs?: number | null;
+  tools?: unknown[];
+  prompt_caching?: boolean;
+  stop_sequences?: string[];
 }
 
 export interface PromptRequestPayload {
@@ -315,6 +329,7 @@ export interface PromptRequestPayload {
   extension_prompts?: ExtensionPromptInjection[];
   image_attachments?: ImageAttachment[];
   text_attachments?: TextAttachmentInput[];
+  rag?: RagQueryConfig | null;
   tokenizer: TokenizerKind;
   mode: GenerateMode;
 }
@@ -534,6 +549,8 @@ export interface StreamCallbacks {
     mode: GenerateMode;
     text: string;
     reasoning: string;
+    tool_calls?: ToolCallEvent[];
+    logprobs?: TokenLogprob[];
     message: StoredMessage | null;
   }) => void;
   onError?: (error: string) => void;

@@ -5,8 +5,10 @@ use axum::response::Response;
 use http::{HeaderValue, StatusCode, header};
 use serde::Deserialize;
 
-use rst_assets::CharacterCard;
 use rst_assets::png_chunks::{generate_placeholder_png, generate_thumbnail_png};
+use rst_assets::{
+    CharacterCard, CharxAssetFile, export_charx_bytes, is_zip_bytes, parse_charx_bytes,
+};
 use rst_storage::{StoredCharacter, StoredCharacterSummary};
 
 use crate::AppState;
@@ -98,8 +100,25 @@ pub async fn import_character(
     let saved = tokio::task::spawn_blocking(move || -> Result<StoredCharacter, String> {
         paths.ensure_dirs().map_err(|e| e.to_string())?;
         let is_png = bytes.len() >= 8 && &bytes[..8] == b"\x89PNG\r\n\x1a\n";
+        let is_charx = is_zip_bytes(&bytes) || file_name.to_ascii_lowercase().ends_with(".charx");
+        let mut extracted_gallery: Vec<CharxAssetFile> = Vec::new();
 
-        let (card, png_bytes, thumb_bytes) = if is_png {
+        let (card, png_bytes, thumb_bytes) = if is_charx {
+            let parsed = parse_charx_bytes(&bytes).map_err(|e| e.to_string())?;
+            extracted_gallery = parsed.assets;
+            let raw_img = match parsed.avatar_png {
+                Some(img) => img,
+                None => generate_placeholder_png(256).map_err(|e| e.to_string())?,
+            };
+            let thumb = generate_thumbnail_png(&raw_img, 256)
+                .or_else(|_| generate_placeholder_png(256))
+                .map_err(|e| e.to_string())?;
+            let embedded = parsed
+                .card
+                .to_png_bytes(&thumb)
+                .unwrap_or_else(|_| raw_img.clone());
+            (parsed.card, embedded, thumb)
+        } else if is_png {
             let card = CharacterCard::from_png_bytes(&bytes).map_err(|e| e.to_string())?;
             let thumb = generate_thumbnail_png(&bytes, 256)
                 .or_else(|_| generate_placeholder_png(256))
@@ -127,6 +146,29 @@ pub async fn import_character(
             .map_err(|e| e.to_string())?;
         std::fs::write(paths.thumbnails_dir().join(&avatar_file), &thumb_bytes)
             .map_err(|e| e.to_string())?;
+
+        if !extracted_gallery.is_empty() {
+            let char_gallery = paths.gallery_dir().join(&id);
+            let _ = std::fs::create_dir_all(&char_gallery);
+            for (idx, asset) in extracted_gallery.iter().enumerate() {
+                let leaf = std::path::Path::new(&asset.path)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("asset.bin");
+                let safe_leaf: String = leaf
+                    .chars()
+                    .map(|c| {
+                        if c.is_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect();
+                let target_name = format!("{idx:02}_{safe_leaf}");
+                let _ = std::fs::write(char_gallery.join(target_name), &asset.bytes);
+            }
+        }
 
         storage
             .upsert_character(Some(id), &card, &avatar_file, None)
@@ -259,6 +301,31 @@ pub async fn export_character(
                     "application/json; charset=utf-8",
                     format!("{safe_name}.json"),
                 ))
+            } else if format == "charx" {
+                let avatar_path = paths.avatars_dir().join(&ch.avatar_file);
+                let avatar_bytes = if !ch.avatar_file.is_empty() && avatar_path.is_file() {
+                    std::fs::read(&avatar_path).ok()
+                } else {
+                    None
+                };
+                let mut extras = Vec::new();
+                let char_gallery = paths.gallery_dir().join(&ch.id);
+                if let Ok(entries) = std::fs::read_dir(&char_gallery) {
+                    for entry in entries.flatten() {
+                        if entry.metadata().map(|m| m.is_file()).unwrap_or(false)
+                            && let Ok(data) = std::fs::read(entry.path())
+                        {
+                            let fname = entry.file_name().to_string_lossy().into_owned();
+                            extras.push(CharxAssetFile {
+                                path: format!("assets/gallery/{fname}"),
+                                bytes: data,
+                            });
+                        }
+                    }
+                }
+                let zip_out = export_charx_bytes(&ch.card, avatar_bytes.as_deref(), &extras)
+                    .map_err(|e| e.to_string())?;
+                Ok((zip_out, "application/zip", format!("{safe_name}.charx")))
             } else {
                 let avatar_path = paths.avatars_dir().join(&ch.avatar_file);
                 let base_png = if !ch.avatar_file.is_empty() && avatar_path.is_file() {

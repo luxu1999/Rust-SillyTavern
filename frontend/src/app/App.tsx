@@ -5,9 +5,11 @@ import { DrawerPanel } from '@/components/DrawerPanel';
 import { ChatStage } from '@/components/ChatStage';
 import { PromptInspectorModal } from '@/features/chat/PromptInspectorModal';
 import { BranchTreeModal } from '@/features/chat/BranchTreeModal';
+import { SettingSearchModal } from '@/features/settings/SettingSearchModal';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
 import { useM3Store } from '@/stores/m3Store';
+import { useM4Store } from '@/stores/m4Store';
 import { useUiStore } from '@/stores/uiStore';
 
 export function App() {
@@ -20,6 +22,7 @@ export function App() {
   const bootstrapAll = useAppStore((s) => s.bootstrapAll);
   const activePresetId = useAppStore((s) => s.activePresetId);
   const activeChatId = useAppStore((s) => s.activeChat?.id ?? null);
+  const activeCharacterId = useAppStore((s) => s.activeCharacter?.id ?? null);
 
   const bootstrapM2 = useM2Store((s) => s.bootstrapM2);
   const loadPresetRegex = useM2Store((s) => s.loadPresetRegex);
@@ -31,12 +34,17 @@ export function App() {
   const bootstrapM3 = useM3Store((s) => s.bootstrapM3);
   const refreshChatSummary = useM3Store((s) => s.refreshChatSummary);
 
+  const bootstrapM4 = useM4Store((s) => s.bootstrapM4);
+  const refreshSprites = useM4Store((s) => s.refreshSprites);
+  const setSettingSearchOpen = useM4Store((s) => s.setSettingSearchOpen);
+
   useEffect(() => {
     void refreshHealth();
     void bootstrapAll();
     void bootstrapM2();
     void bootstrapM3();
-  }, [refreshHealth, bootstrapAll, bootstrapM2, bootstrapM3]);
+    void bootstrapM4();
+  }, [refreshHealth, bootstrapAll, bootstrapM2, bootstrapM3, bootstrapM4]);
 
   useEffect(() => {
     void loadPresetRegex(activePresetId);
@@ -48,14 +56,23 @@ export function App() {
   }, [activeChatId, refreshChatVars, refreshChatSummary]);
 
   useEffect(() => {
+    void refreshSprites(activeCharacterId);
+  }, [activeCharacterId, refreshSprites]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSettingSearchOpen(true);
+        return;
+      }
       if (event.key === 'Escape' && activeDrawer) {
         closeDrawer();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeDrawer, closeDrawer]);
+  }, [activeDrawer, closeDrawer, setSettingSearchOpen]);
 
   return (
     <div
@@ -115,6 +132,7 @@ export function App() {
 
       <PromptInspectorModal />
       <BranchTreeModal />
+      <SettingSearchModal />
 
       {/* Top-layer Floating Toast (always visible above drawers and modals) */}
       {toastNotice && (

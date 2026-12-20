@@ -434,7 +434,9 @@ pub async fn summarize_chat(
         match chunk {
             Ok(LlmChunk::TextDelta(t)) => text.push_str(&t),
             Ok(LlmChunk::Done { .. }) => break,
-            Ok(LlmChunk::ReasoningDelta(_)) => {}
+            Ok(LlmChunk::ReasoningDelta(_))
+            | Ok(LlmChunk::ToolCall(_))
+            | Ok(LlmChunk::Logprobs(_)) => {}
             Err(err) => return Err(api_err(StatusCode::BAD_GATEWAY, err.to_string())),
         }
     }

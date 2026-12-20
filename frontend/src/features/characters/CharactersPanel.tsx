@@ -165,6 +165,12 @@ export function CharactersPanel() {
             >
               <Download className="h-3.5 w-3.5" /> JSON
             </a>
+            <a
+              href={`/api/characters/${encodeURIComponent(editing.id)}/export?format=charx`}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] px-2.5 py-1 hover:bg-white/10"
+            >
+              <Download className="h-3.5 w-3.5" /> CharX
+            </a>
             <button
               type="button"
               onClick={() => void handleSaveEdit()}
@@ -297,12 +303,12 @@ export function CharactersPanel() {
           className="inline-flex items-center gap-1.5 rounded-md bg-[var(--rst-accent)] px-3 py-1.5 font-medium text-slate-950 hover:brightness-110"
         >
           <Upload className="h-3.5 w-3.5" />
-          {zh ? '导入 PNG / JSON 卡' : 'Import PNG / JSON'}
+          {zh ? '导入 PNG / JSON / CharX' : 'Import PNG / JSON / CharX'}
         </button>
         <input
           ref={fileInputRef}
           type="file"
-          accept=".png,.json"
+          accept=".png,.json,.charx"
           multiple
           className="hidden"
           onChange={(e) => {

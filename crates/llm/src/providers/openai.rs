@@ -7,7 +7,9 @@ use rst_prompt::{PromptMessage, PromptRole};
 use crate::error::{LlmError, LlmResult};
 use crate::providers::sse::SseDecoder;
 use crate::think_tag::{SplitEvent, ThinkTagSplitter};
-use crate::types::{LlmChunk, LlmRequestConfig, ModelInfo, TokenUsage};
+use crate::types::{
+    LlmChunk, LlmRequestConfig, ModelInfo, TokenLogprob, TokenUsage, ToolCallEvent, TopLogprobAlt,
+};
 
 fn normalize_openai_base(raw: &str) -> String {
     let trimmed = raw.trim().trim_end_matches('/');
@@ -70,6 +72,21 @@ pub async fn stream_openai(
         if let Some(tp) = config.top_p {
             obj.insert("top_p".into(), json!(tp));
         }
+        if let Some(tk) = config.top_k
+            && tk > 0
+        {
+            obj.insert("top_k".into(), json!(tk));
+        }
+        if let Some(mp) = config.min_p
+            && mp > 0.0
+        {
+            obj.insert("min_p".into(), json!(mp));
+        }
+        if let Some(rp) = config.repetition_penalty
+            && (rp - 1.0).abs() > f64::EPSILON
+        {
+            obj.insert("repetition_penalty".into(), json!(rp));
+        }
         if let Some(mt) = config.max_tokens {
             obj.insert("max_tokens".into(), json!(mt));
         }
@@ -79,6 +96,26 @@ pub async fn stream_openai(
         if let Some(fp) = config.frequency_penalty {
             obj.insert("frequency_penalty".into(), json!(fp));
         }
+        if let Some(seed) = config.seed {
+            obj.insert("seed".into(), json!(seed));
+        }
+        if let Some(cfg) = config.cfg_scale
+            && (cfg - 1.0).abs() > f64::EPSILON
+        {
+            obj.insert("cfg_scale".into(), json!(cfg));
+        }
+        if !config.logit_bias.is_empty() {
+            obj.insert("logit_bias".into(), json!(config.logit_bias));
+        }
+        if config.logprobs {
+            obj.insert("logprobs".into(), json!(true));
+            if let Some(top_lp) = config.top_logprobs {
+                obj.insert("top_logprobs".into(), json!(top_lp.clamp(1, 20)));
+            }
+        }
+        if !config.tools.is_empty() {
+            obj.insert("tools".into(), json!(config.tools));
+        }
         if !config.stop_sequences.is_empty() {
             obj.insert("stop".into(), json!(config.stop_sequences));
         }
@@ -87,6 +124,11 @@ pub async fn stream_openai(
     let mut req = client.post(&url).json(&body);
     if !config.api_key.trim().is_empty() {
         req = req.bearer_auth(config.api_key.trim());
+    }
+    for (k, v) in &config.custom_headers {
+        if !k.trim().is_empty() {
+            req = req.header(k.trim(), v.trim());
+        }
     }
 
     let resp = req.send().await?;
@@ -122,6 +164,32 @@ pub async fn stream_openai(
                 }
             }
         }
+        if let Some(calls) = msg.get("tool_calls").and_then(Value::as_array) {
+            for tc in calls {
+                let id = tc["id"].as_str().unwrap_or_default().to_string();
+                let name = tc["function"]["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                let arguments = tc["function"]["arguments"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+                if !name.is_empty() {
+                    let _ = tx
+                        .send(Ok(LlmChunk::ToolCall(ToolCallEvent {
+                            id,
+                            name,
+                            arguments,
+                        })))
+                        .await;
+                }
+            }
+        }
+        let lps = parse_logprobs(&payload["choices"][0]["logprobs"]);
+        if !lps.is_empty() {
+            let _ = tx.send(Ok(LlmChunk::Logprobs(lps))).await;
+        }
         let _ = tx
             .send(Ok(LlmChunk::Done {
                 finish_reason: payload["choices"][0]["finish_reason"]
@@ -137,6 +205,8 @@ pub async fn stream_openai(
     let mut splitter = ThinkTagSplitter::default();
     let mut finish_reason: Option<String> = None;
     let mut usage: Option<TokenUsage> = None;
+    let mut tool_acc: std::collections::BTreeMap<usize, (String, String, String)> =
+        std::collections::BTreeMap::new();
 
     let mut byte_stream = resp.bytes_stream();
     while let Some(chunk_res) = byte_stream.next().await {
@@ -154,6 +224,25 @@ pub async fn stream_openai(
                     finish_reason = Some(fr.to_string());
                 }
                 let delta = &choice["delta"];
+                let lps = parse_logprobs(&choice["logprobs"]);
+                if !lps.is_empty() {
+                    let _ = tx.send(Ok(LlmChunk::Logprobs(lps))).await;
+                }
+                if let Some(tc_arr) = delta.get("tool_calls").and_then(Value::as_array) {
+                    for tc in tc_arr {
+                        let idx = tc["index"].as_u64().unwrap_or(0) as usize;
+                        let entry = tool_acc.entry(idx).or_default();
+                        if let Some(id) = tc["id"].as_str() {
+                            entry.0.push_str(id);
+                        }
+                        if let Some(name) = tc["function"]["name"].as_str() {
+                            entry.1.push_str(name);
+                        }
+                        if let Some(args) = tc["function"]["arguments"].as_str() {
+                            entry.2.push_str(args);
+                        }
+                    }
+                }
                 if let Some(reasoning) = delta
                     .get("reasoning_content")
                     .or_else(|| delta.get("reasoning"))
@@ -189,6 +278,18 @@ pub async fn stream_openai(
             SplitEvent::Reasoning(r) => LlmChunk::ReasoningDelta(r),
         };
         let _ = tx.send(Ok(out)).await;
+    }
+
+    for (_idx, (id, name, arguments)) in tool_acc {
+        if !name.is_empty() {
+            let _ = tx
+                .send(Ok(LlmChunk::ToolCall(ToolCallEvent {
+                    id,
+                    name,
+                    arguments,
+                })))
+                .await;
+        }
     }
 
     let _ = tx
@@ -234,6 +335,75 @@ pub async fn list_openai_models(
         .unwrap_or_default();
     models.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(models)
+}
+
+fn parse_logprobs(val: &Value) -> Vec<TokenLogprob> {
+    let Some(arr) = val.get("content").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|item| {
+            let token = item.get("token")?.as_str()?.to_string();
+            let logprob = item.get("logprob")?.as_f64()?;
+            let top_logprobs = item
+                .get("top_logprobs")
+                .and_then(Value::as_array)
+                .map(|alts| {
+                    alts.iter()
+                        .filter_map(|a| {
+                            Some(TopLogprobAlt {
+                                token: a.get("token")?.as_str()?.to_string(),
+                                logprob: a.get("logprob")?.as_f64()?,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(TokenLogprob {
+                token,
+                logprob,
+                top_logprobs,
+            })
+        })
+        .collect()
+}
+
+/// Calls an OpenAI-compatible `/embeddings` endpoint to compute a dense vector.
+pub async fn fetch_openai_embedding(
+    client: &reqwest::Client,
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+    input: &str,
+) -> LlmResult<Vec<f32>> {
+    let base = normalize_openai_base(base_url);
+    let url = format!("{base}/embeddings");
+    let body = json!({
+        "model": if model.trim().is_empty() { "text-embedding-3-small" } else { model.trim() },
+        "input": input,
+    });
+    let mut req = client.post(&url).json(&body);
+    if !api_key.trim().is_empty() {
+        req = req.bearer_auth(api_key.trim());
+    }
+    let resp = req.send().await?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(LlmError::ApiStatus {
+            status: status.as_u16(),
+            body: resp.text().await.unwrap_or_default(),
+        });
+    }
+    let val: Value = resp.json().await?;
+    let vec: Vec<f32> = val["data"][0]["embedding"]
+        .as_array()
+        .ok_or_else(|| {
+            LlmError::InvalidConfig("embeddings response missing data[0].embedding".into())
+        })?
+        .iter()
+        .filter_map(|x| x.as_f64().map(|f| f as f32))
+        .collect();
+    Ok(vec)
 }
 
 fn parse_usage(val: &Value) -> Option<TokenUsage> {

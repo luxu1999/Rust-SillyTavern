@@ -19,9 +19,17 @@ import {
   AlertTriangle,
   Check,
   X,
+  Database,
+  Languages,
+  ImagePlus,
+  Smile,
 } from 'lucide-react';
 import type { TokenizerKind } from '@/api/client';
 import { StatusBanner, type InlineFeedback } from '@/components/StatusBanner';
+import { VectorsTab } from '@/features/extensions/VectorsTab';
+import { TranslateSpeechTab } from '@/features/extensions/TranslateSpeechTab';
+import { ImageGalleryTab } from '@/features/extensions/ImageGalleryTab';
+import { ExpressionsStatsTab } from '@/features/extensions/ExpressionsStatsTab';
 import {
   m2Api,
   type QuickReplySet,
@@ -37,7 +45,17 @@ import { useM2Store } from '@/stores/m2Store';
 import { useM3Store } from '@/stores/m3Store';
 import { useUiStore } from '@/stores/uiStore';
 
-type ExtTab = 'regex' | 'variables' | 'qr' | 'summary' | 'tokenizer' | 'compat';
+type ExtTab =
+  | 'regex'
+  | 'variables'
+  | 'qr'
+  | 'summary'
+  | 'tokenizer'
+  | 'vectors'
+  | 'speech'
+  | 'image'
+  | 'expressions'
+  | 'compat';
 
 const TOKEN_PILL_COLORS = [
   'bg-sky-500/20 text-sky-200 border-sky-400/30',
@@ -217,11 +235,15 @@ export function ExtensionsHubPanel() {
         {(
           [
             ['regex', Regex, zh ? '正则' : 'Regex'],
-            ['variables', Braces, zh ? '变量' : 'Variables'],
+            ['variables', Braces, zh ? '变量' : 'Vars'],
             ['qr', Zap, zh ? '快捷回复' : 'QR'],
             ['summary', BookText, zh ? '总结' : 'Summary'],
             ['tokenizer', Hash, zh ? '分词器' : 'Tokens'],
-            ['compat', Puzzle, zh ? '插件/ST兼容' : 'Extensions'],
+            ['vectors', Database, zh ? '向量RAG' : 'RAG'],
+            ['speech', Languages, zh ? '翻译/语音' : 'Voice'],
+            ['image', ImagePlus, zh ? '生图/图库' : 'Image'],
+            ['expressions', Smile, zh ? '表情/统计' : 'Stats'],
+            ['compat', Puzzle, zh ? '插件/兼容' : 'Compat'],
           ] as const
         ).map(([id, Icon, label]) => (
           <button
@@ -905,6 +927,12 @@ export function ExtensionsHubPanel() {
           )}
         </div>
       )}
+
+      {/* M4 Tabs */}
+      {tab === 'vectors' && <VectorsTab />}
+      {tab === 'speech' && <TranslateSpeechTab />}
+      {tab === 'image' && <ImageGalleryTab />}
+      {tab === 'expressions' && <ExpressionsStatsTab />}
 
       {/* TAB 6: ST-COMPAT & THIRD-PARTY EXTENSIONS (kept mounted for legacy jQuery anchors) */}
       <div className={tab === 'compat' ? 'space-y-3' : 'hidden'}>

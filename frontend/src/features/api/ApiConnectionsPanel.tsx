@@ -9,6 +9,7 @@ import {
 import { m2Api } from '@/api/m2Client';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
+import { useM4Store } from '@/stores/m4Store';
 import { useUiStore } from '@/stores/uiStore';
 
 const QUICK_PRESETS: { label: string; provider: ProviderKind; base_url: string; model: string }[] =
@@ -50,6 +51,36 @@ const QUICK_PRESETS: { label: string; provider: ProviderKind; base_url: string; 
       model: 'gemini-2.5-flash',
     },
     {
+      label: 'Volcengine 火山',
+      provider: 'open_ai_compatible',
+      base_url: 'https://ark.cn-beijing.volces.com/api/v3',
+      model: 'doubao-1-5-pro-32k',
+    },
+    {
+      label: 'MiniMax',
+      provider: 'open_ai_compatible',
+      base_url: 'https://api.minimax.chat/v1',
+      model: 'MiniMax-Text-01',
+    },
+    {
+      label: 'xAI Grok',
+      provider: 'open_ai_compatible',
+      base_url: 'https://api.x.ai/v1',
+      model: 'grok-2-latest',
+    },
+    {
+      label: 'Groq',
+      provider: 'open_ai_compatible',
+      base_url: 'https://api.groq.com/openai/v1',
+      model: 'llama-3.3-70b-versatile',
+    },
+    {
+      label: 'Mistral',
+      provider: 'open_ai_compatible',
+      base_url: 'https://api.mistral.ai/v1',
+      model: 'mistral-large-latest',
+    },
+    {
       label: 'llama.cpp (Text)',
       provider: 'text_completion',
       base_url: 'http://127.0.0.1:8080',
@@ -61,11 +92,25 @@ const QUICK_PRESETS: { label: string; provider: ProviderKind; base_url: string; 
       base_url: 'http://127.0.0.1:5001',
       model: 'koboldcpp',
     },
+    {
+      label: 'NovelAI',
+      provider: 'novel_ai',
+      base_url: 'https://text.novelai.net',
+      model: 'kayra-v1',
+    },
+    {
+      label: 'AI Horde',
+      provider: 'ai_horde',
+      base_url: 'https://aihorde.net/api/v2',
+      model: 'auto',
+    },
   ];
 
 function secretIdForProvider(provider: ProviderKind): string {
   if (provider === 'anthropic') return 'anthropic_api_key';
   if (provider === 'google_gemini') return 'gemini_api_key';
+  if (provider === 'novel_ai') return 'novelai_api_key';
+  if (provider === 'ai_horde') return 'horde_api_key';
   return 'openai_api_key';
 }
 
@@ -80,6 +125,8 @@ export function ApiConnectionsPanel() {
   const profiles = useM2Store((s) => s.profiles);
   const refreshProfiles = useM2Store((s) => s.refreshProfiles);
   const showToast = useM2Store((s) => s.showToast);
+  const promptCaching = useM4Store((s) => s.advancedSamplers.prompt_caching);
+  const setAdvancedSamplers = useM4Store((s) => s.setAdvancedSamplers);
 
   const [profileName, setProfileName] = useState('');
   const [apiKeyDraft, setApiKeyDraft] = useState('');
@@ -180,11 +227,26 @@ export function ApiConnectionsPanel() {
             }
             className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-slate-900 px-2.5 py-1.5"
           >
-            <option value="open_ai_compatible">OpenAI Compatible (OpenAI / DeepSeek / OpenRouter / 中转 / Ollama)</option>
-            <option value="anthropic">Anthropic Claude (Messages API)</option>
+            <option value="open_ai_compatible">OpenAI Compatible (OpenAI / DeepSeek / OpenRouter / 火山 / MiniMax / Mistral / xAI / Groq / Ollama)</option>
+            <option value="anthropic">Anthropic Claude (Messages API + Prompt Caching)</option>
             <option value="google_gemini">Google Gemini (Native v1beta)</option>
             <option value="text_completion">Text Completion (Ollama / llama.cpp / KoboldCpp)</option>
+            <option value="novel_ai">NovelAI (Kayra / Clio / Erato)</option>
+            <option value="ai_horde">AI Horde (Distributed Community Workers)</option>
           </select>
+        </label>
+
+        <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[var(--SmartThemeEmColor)]">
+          <input
+            type="checkbox"
+            checked={promptCaching}
+            onChange={(e) => void setAdvancedSamplers({ prompt_caching: e.target.checked })}
+          />
+          <span>
+            {zh
+              ? '启用 Prompt Caching 缓存断点（Claude 系统提示词缓存降本提速）'
+              : 'Enable Prompt Caching breakpoints (Claude ephemeral system cache)'}
+          </span>
         </label>
 
         <label className="block space-y-1">

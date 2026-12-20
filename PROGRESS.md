@@ -7,10 +7,10 @@
 
 ## 1. 进度总览看板（Dashboard）
 
-- **当前所处阶段**：`M4 · 官方全功能齐平`（**Init、M0、M1、M2、M3 已全部 100% 完成**）
-- **当前明确起点**：**`M4-1` Vectors 向量存储与 RAG 召回（聊天/世界书/Data Bank 切片检索）**
+- **当前所处阶段**：`M5 · Android .apk 原生发布与跨端同步`（**Init、M0、M1、M2、M3、M4 已全部 100% 完成**）
+- **当前明确起点**：**`M5-1` 配置 Android SDK/NDK 与 Tauri 2 Android 工程，成功编出 `aarch64` `.apk`**
 - **最新本地提交 / 云盘同步**：`main` 分支（每次完成单个任务后提交并运行 `.\scripts\sync-gdrive.ps1`）
-- **当前平台目标**：Windows 绿色版 `dist-win\Rust-SillyTavern.exe`（28.5 MB）已完整集成 M3 老 JS 扩展生态兼容、群聊与高频内置扩展，下一阶段攻克 M4 多模态与长尾高阶能力
+- **当前平台目标**：Windows 绿色版 `dist-win\Rust-SillyTavern.exe`（30.2 MB）已达成原版 SillyTavern 全功能齐平（M0–M4 全部完成），下一阶段正式进入 M5 Android `.apk` 发布
 
 | 里程碑 | 阶段名称 | 状态 | 任务进度 | 阶段核心出口标志（过关条件） |
 |---|---|---|---|---|
@@ -19,8 +19,8 @@
 | **M1** | **Windows MVP 可玩闭环** | ✅ 已完成 | 8 / 8 (100%) | 导入真实角色卡/世界书/预设，Prompt 逐字对齐原版，流式聊天+存库+产出 `.exe` |
 | **M2** | **中文酒馆核心玩法达标** | ✅ 已完成 | 7 / 7 (100%) | 双通道正则 + `iframe` 状态栏 + 变量 + Slash/QR + 酒馆助手常用 API + 主题 |
 | **M3** | **老 JS 扩展生态兼容** | ✅ 已完成 | 6 / 6 (100%) | `getContext()` / `eventSource` + 模块路径重写 + 免 `git` 装插件 + 群聊 + 附件/总结 |
-| **M4** | 官方全功能齐平 | ⬜ 待开始 | 0 / 5 (0%) | 向量 RAG、翻译、TTS/STT、生图、表情差分、Data Maid、Logprobs/Tool Calling |
-| **M5** | **Android `.apk` 原生发布** | ⬜ 未开始 | 0 / 4 (0%) | 编出可安装 `.apk`、后台生成保活、SAF 导入导出、PC↔手机局域网同步 |
+| **M4** | **官方全功能齐平** | ✅ 已完成 | 5 / 5 (100%) | 向量 RAG、翻译、TTS/STT、生图、表情差分、Data Maid、Logprobs/Tool Calling |
+| **M5** | **Android `.apk` 原生发布** | ⬜ 待开始 | 0 / 4 (0%) | 编出可安装 `.apk`、后台生成保活、SAF 导入导出、PC↔手机局域网同步 |
 
 > **状态图例**：`⬜ 未开始` · `🔄 进行中` · `✅ 已完成` · `⛔ 阻塞` · `⏭️ 已延后`
 
@@ -97,18 +97,18 @@
 
 ---
 
-### ▶ M4：官方全功能齐平（多模态与长尾高阶能力）（**下一阶段起点：`M4-1`**）
+### ✅ M4：官方全功能齐平（多模态与长尾高阶能力）（已完成）
 | 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
 |---|---|---|---|---|
-| `M4-1` | Vectors 向量存储与 RAG 召回（聊天/世界书/Data Bank 切片检索） | `M3-5` | ⬜ | 长剧情回忆召回准确、响应快 |
-| `M4-2` | Translate 双向翻译 + TTS 语音合成/播放 + STT 语音输入 | `M3-5` | ⬜ | 支持主流 TTS/翻译接口与角色音色绑定 |
-| `M4-3` | 生图接入（ComfyUI / WebUI / OpenAI Image）+ Image Captioning 识图 + 图库/Assets/CharX | `M3-5` | ⬜ | 对话内出图与识图流畅可用 |
-| `M4-4` | Expressions 表情差分立绘 + Tool Calling + Logprobs + CFG/Logit Bias + Stats 统计 | `M3-4` | ⬜ | 高阶参数与工具调用完整可用 |
-| `M4-5` | Data Maid 数据清理、全局设置搜索、MovingUI、多用户模式与长尾后端（NovelAI/Horde 等） | `M3-6` | ⬜ | 达到与原版 ST v1.19.1 功能基本齐平 |
+| `M4-1` | Vectors 向量存储与 RAG 召回（SQLite Migration v4 + 离线 CJK/英文 256 维嵌入 + OpenAI `/embeddings` + Auto-RAG 注入） | `M3-5` | ✅ | 聊天/世界书/Data Bank 切片向量化、余弦召回与 Prompt 自动注入通过 `m4_e2e` 验证 |
+| `M4-2` | Translate 双向翻译（LLM / LibreTranslate）+ TTS 语音合成/自动朗读（系统语音 / OpenAI TTS）+ STT 语音输入（Web Speech / Whisper 代理） | `M3-5` | ✅ | 扩展中心「翻译/语音」与聊天栏朗读/麦克风按钮全链路可用 |
+| `M4-3` | 生图接入（OpenAI / Automatic1111 WebUI / ComfyUI）+ Image Captioning 识图 + 图库/Assets + CharX (`.charx`) 无损导入/导出 | `M3-5` | ✅ | `.charx` 导入自动提取图库与导出往返通过单测与 `m4_e2e` 验证 |
+| `M4-4` | Expressions 表情差分立绘与情绪识别 + Tool Calling + Logprobs + CFG/Logit Bias/高阶采样 + Prompt Caching + Stats 统计 | `M3-4` | ✅ | 立绘上传/情绪分类/对话统计/高阶参数透传与 `m4_e2e` 全通过 |
+| `M4-5` | Data Maid 孤儿文件扫描清理与 `VACUUM`、全局设置搜索 (`Ctrl+K`)、MovingUI 布局与气泡风格、多用户账户、NovelAI & AI Horde 后端 | `M3-6` | ✅ | Data Maid 实测清理与多用户接口通过 `m4_e2e`，Windows 便携版 `.exe` 30.2 MB 产出 |
 
 ---
 
-### M5：Android `.apk` 原生发布与跨端同步
+### ▶ M5：Android `.apk` 原生发布与跨端同步（**下一阶段起点：`M5-1`**）
 | 编号 | 任务 | 依赖 | 状态 | 验收标准（DoD） |
 |---|---|---|---|---|
 | `M5-1` | 配置 Android SDK/NDK 与 Tauri 2 Android 工程，成功编出 `aarch64` `.apk` | `M1-7` | ⬜ | 真机安装 `.apk` 正常打开并完整跑通 M1/M2 核心玩法 |
@@ -166,4 +166,6 @@ cargo test --workspace
 | 2026-12-20 | `M0-1` ~ `M0-5` | 完成 M0 全阶段：Rust Workspace 6 Crate、SQLite WAL+FTS5、Axum Loopback 鉴权服务、React 仿酒馆 9 图标毛玻璃外壳、Tauri 2 Windows 原生窗口实测通过 | `56c9079` |
 | 2026-12-20 | `M1-1` ~ `M1-8` | 完成 M1 Windows MVP 全阶段：无损 PNG/世界书/预设/JSONL 引擎、Prompt Manager + Golden Tests、OpenAI/Claude/Gemini SSE 流式网关与 Secrets 隔离、完整 React 聊天与 5 大面板、26.3 MB 单文件绿色版 `Rust-SillyTavern.exe` 独立实测通过 | `c6190dc` |
 | 2026-12-20 | `M2-1` ~ `M2-7` | 完成 M2 中文酒馆核心玩法：双通道正则、安全 `iframe` 状态栏+视口休眠+`TavernHelper` 桥接、局部/全局变量、STscript/QR、分支树/批量编辑、`月亮浅眠` 主题导入+Custom CSS、背景、连接方案、本地 Text Completion 与世界书递归/互斥组（31/31 测试全绿） | `c551f9a` |
-| 2026-12-20 | `M3-1` ~ `M3-6` | 完成 M3 老 JS 扩展生态兼容与高频内置扩展：ES Module 路径重写 + `/compat/st-shim/*`、免 Git GitHub/ZIP 扩展管理器、`ST-Compat` 垫片与按需 jQuery、多角色群聊（Migration v3 + 点名栏）、多模态 Vision/文档附件、Memory/Summarize、Token Counter 切片、JSONL 备份恢复与 `docs/EXT_COMPAT.md`（33/33 测试全绿 + 28.5 MB 便携版 `.exe`） | *M3 完成提交* |
+| 2026-12-20 | `M3-1` ~ `M3-6` | 完成 M3 老 JS 扩展生态兼容与高频内置扩展：ES Module 路径重写 + `/compat/st-shim/*`、免 Git GitHub/ZIP 扩展管理器、`ST-Compat` 垫片与按需 jQuery、多角色群聊（Migration v3 + 点名栏）、多模态 Vision/文档附件、Memory/Summarize、Token Counter 切片、JSONL 备份恢复与 `docs/EXT_COMPAT.md`（33/33 测试全绿 + 28.5 MB 便携版 `.exe`） | `db54e3f` |
+| 2026-12-20 | `UX Fix` | 统一升级全站导入交互：新增预设/世界书/主题/角色卡/正则/JSONL 待导入预览与显式「确认导入」按钮、最顶层 `z-50` 浮层 Toast 与抽屉底部「确定 / 完成」栏 | `bee4e54` |
+| 2026-12-20 | `M4-1` ~ `M4-5` | 完成 M4 官方全功能齐平：SQLite Migration v4 离线/远程向量 RAG 与自动召回、双向翻译 + TTS/STT、OpenAI/A1111/ComfyUI 生图 + 识图 + 图库 + CharX、表情差分立绘、Tool Calling + Logprobs + CFG/Logit Bias + Prompt Caching + Stats、Data Maid 清理、Ctrl+K 全局设置搜索、MovingUI、多用户与 NovelAI/AI Horde（36/36 测试全绿 + 30.2 MB 便携版 `.exe`） | *M4 完成提交* |

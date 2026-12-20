@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::convert::Infallible;
 
 use axum::Json;
@@ -6,7 +7,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::Stream;
 use http::StatusCode;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use tokio_stream::wrappers::ReceiverStream;
 
@@ -15,14 +16,15 @@ use rst_assets::{
     extract_preset_regex_scripts,
 };
 use rst_llm::{
-    ConnectionTestResult, LlmChunk, LlmRequestConfig, ModelInfo, ProviderKind,
-    list_models as llm_list_models, stream_chat_completion, test_connection as llm_test_connection,
+    ConnectionTestResult, LlmChunk, LlmRequestConfig, ModelInfo, ProviderKind, TokenLogprob,
+    ToolCallEvent, list_models as llm_list_models, stream_chat_completion,
+    test_connection as llm_test_connection,
 };
 use rst_prompt::{
     AssembledPrompt, AuthorNoteConfig, ChatTurnInput, ImageAttachment, MacroContext,
     PromptAssemblyInput, PromptMessage, PromptRole, TokenizerKind, assemble_chat_prompt,
 };
-use rst_storage::flatten_vars_to_strings;
+use rst_storage::{embed_text_local, flatten_vars_to_strings};
 
 use crate::AppState;
 use crate::routes::{ApiResult, api_err, internal_err};
@@ -41,6 +43,30 @@ pub struct ExtensionPromptInjection {
 pub struct TextAttachmentInput {
     pub name: String,
     pub content: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RagQueryConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub collections: Vec<String>,
+    #[serde(default = "default_rag_top_k")]
+    pub top_k: usize,
+    #[serde(default = "default_rag_min_score")]
+    pub min_score: f32,
+    #[serde(default = "default_rag_depth")]
+    pub depth: u32,
+}
+
+fn default_rag_top_k() -> usize {
+    4
+}
+fn default_rag_min_score() -> f32 {
+    0.15
+}
+fn default_rag_depth() -> u32 {
+    2
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -66,6 +92,8 @@ pub struct PromptRequestParams {
     pub image_attachments: Vec<ImageAttachment>,
     #[serde(default)]
     pub text_attachments: Vec<TextAttachmentInput>,
+    #[serde(default)]
+    pub rag: Option<RagQueryConfig>,
     #[serde(default)]
     pub tokenizer: TokenizerKind,
     /// Generation mode: `normal` | `regenerate` | `continue` | `impersonate`
@@ -95,11 +123,35 @@ pub struct LlmConnectionInput {
     #[serde(default)]
     pub top_p: Option<f64>,
     #[serde(default)]
+    pub top_k: Option<i64>,
+    #[serde(default)]
+    pub min_p: Option<f64>,
+    #[serde(default)]
+    pub repetition_penalty: Option<f64>,
+    #[serde(default)]
     pub max_tokens: Option<u32>,
     #[serde(default)]
     pub presence_penalty: Option<f64>,
     #[serde(default)]
     pub frequency_penalty: Option<f64>,
+    #[serde(default)]
+    pub seed: Option<i64>,
+    #[serde(default)]
+    pub cfg_scale: Option<f64>,
+    #[serde(default)]
+    pub logit_bias: HashMap<String, f64>,
+    #[serde(default)]
+    pub logprobs: bool,
+    #[serde(default)]
+    pub top_logprobs: Option<u8>,
+    #[serde(default)]
+    pub tools: Vec<Value>,
+    #[serde(default)]
+    pub custom_headers: HashMap<String, String>,
+    #[serde(default)]
+    pub prompt_caching: bool,
+    #[serde(default)]
+    pub stop_sequences: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -122,6 +174,8 @@ fn resolve_llm_config(
         ProviderKind::OpenAiCompatible | ProviderKind::TextCompletion => "openai_api_key",
         ProviderKind::Anthropic => "anthropic_api_key",
         ProviderKind::GoogleGemini => "gemini_api_key",
+        ProviderKind::NovelAi => "novelai_api_key",
+        ProviderKind::AiHorde => "horde_api_key",
     };
     let secret_id = input.secret_id.as_deref().unwrap_or(default_secret_id);
     let api_key = input
@@ -138,10 +192,21 @@ fn resolve_llm_config(
         model: input.model.clone(),
         temperature: input.temperature.or(preset.temperature),
         top_p: input.top_p.or(preset.top_p),
+        top_k: input.top_k.or(preset.top_k),
+        min_p: input.min_p.or(preset.min_p),
+        repetition_penalty: input.repetition_penalty.or(preset.repetition_penalty),
         max_tokens: input.max_tokens.or(preset.openai_max_tokens).or(Some(1024)),
         presence_penalty: input.presence_penalty.or(preset.presence_penalty),
         frequency_penalty: input.frequency_penalty.or(preset.frequency_penalty),
-        stop_sequences: Vec::new(),
+        seed: input.seed,
+        cfg_scale: input.cfg_scale,
+        logit_bias: input.logit_bias.clone(),
+        logprobs: input.logprobs,
+        top_logprobs: input.top_logprobs,
+        tools: input.tools.clone(),
+        custom_headers: input.custom_headers.clone(),
+        prompt_caching: input.prompt_caching,
+        stop_sequences: input.stop_sequences.clone(),
         stream: preset.stream_openai.unwrap_or(true),
     }
 }
@@ -500,6 +565,45 @@ fn build_prompt_bundle(
         );
     }
 
+    // Inject Vector RAG recall results if enabled (M4-1)
+    if let Some(ref rag) = params.rag
+        && rag.enabled
+    {
+        let query_text = chat
+            .messages
+            .iter()
+            .rev()
+            .take(2)
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !query_text.trim().is_empty() {
+            let q_vec = embed_text_local(&query_text);
+            if let Ok(hits) =
+                state
+                    .storage
+                    .query_vectors(&rag.collections, &q_vec, rag.top_k, rag.min_score)
+                && !hits.is_empty()
+            {
+                let recalled = hits
+                    .iter()
+                    .map(|h| format!("- ({:.2}) {}", h.score, h.content))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let idx = assembled.messages.len().saturating_sub(rag.depth as usize);
+                assembled.messages.insert(
+                    idx,
+                    PromptMessage {
+                        role: PromptRole::System,
+                        content: format!("[Recalled Memory (RAG)]\n{recalled}"),
+                        name: None,
+                        images: Vec::new(),
+                    },
+                );
+            }
+        }
+    }
+
     // Attach multimodal Vision images to the last user message (M3-5)
     if !params.image_attachments.is_empty() {
         if let Some(last_user) = assembled
@@ -661,6 +765,8 @@ pub async fn stream_generate(
 
         let mut text_acc = String::new();
         let mut reasoning_acc = String::new();
+        let mut tool_calls_acc: Vec<ToolCallEvent> = Vec::new();
+        let mut logprobs_acc: Vec<TokenLogprob> = Vec::new();
         let mut usage_out = serde_json::Value::Null;
         let mut aborted = false;
 
@@ -688,6 +794,14 @@ pub async fn stream_generate(
                                 aborted = true;
                                 break;
                             }
+                        }
+                        Ok(LlmChunk::ToolCall(tc)) => {
+                            let _ = sse_tx.send(Ok(Event::default().event("tool_call").data(json!(&tc).to_string()))).await;
+                            tool_calls_acc.push(tc);
+                        }
+                        Ok(LlmChunk::Logprobs(lps)) => {
+                            let _ = sse_tx.send(Ok(Event::default().event("logprobs").data(json!(&lps).to_string()))).await;
+                            logprobs_acc.extend(lps);
                         }
                         Ok(LlmChunk::Done { finish_reason, usage }) => {
                             usage_out = json!({ "finish_reason": finish_reason, "usage": usage });
@@ -762,6 +876,8 @@ pub async fn stream_generate(
             "mode": mode,
             "text": text_acc,
             "reasoning": reasoning_acc,
+            "tool_calls": tool_calls_acc,
+            "logprobs": logprobs_acc,
             "message": persisted_msg,
             "meta": usage_out,
         });

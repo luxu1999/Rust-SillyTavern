@@ -30,6 +30,9 @@ import {
   FileText,
   X,
   Check,
+  Mic,
+  Volume2,
+  Wrench,
 } from 'lucide-react';
 import { api, type SearchHit } from '@/api/client';
 import { m2Api, type RegexScript } from '@/api/m2Client';
@@ -37,6 +40,7 @@ import { MESSAGES } from '@/i18n/messages';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
 import { useM3Store } from '@/stores/m3Store';
+import { useM4Store } from '@/stores/m4Store';
 import { useUiStore } from '@/stores/uiStore';
 import { ChatMessageItem } from '@/features/chat/ChatMessageItem';
 import { executeStScript, SLASH_COMMANDS_CATALOG } from '@/features/stscript/engine';
@@ -85,6 +89,16 @@ export function ChatStage() {
   const removePendingImage = useM3Store((s) => s.removePendingImage);
   const addPendingDoc = useM3Store((s) => s.addPendingDoc);
   const removePendingDoc = useM3Store((s) => s.removePendingDoc);
+
+  const expressionsEnabled = useM4Store((s) => s.expressionsEnabled);
+  const activeSprites = useM4Store((s) => s.activeSprites);
+  const currentEmotion = useM4Store((s) => s.currentEmotion);
+  const movingUi = useM4Store((s) => s.movingUi);
+  const lastLogprobs = useM4Store((s) => s.lastLogprobs);
+  const lastToolCalls = useM4Store((s) => s.lastToolCalls);
+  const speakText = useM4Store((s) => s.speakText);
+
+  const [listeningStt, setListeningStt] = useState(false);
 
   const [draft, setDraft] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -339,6 +353,49 @@ export function ChatStage() {
     setSearchHits(hits);
   };
 
+  const activeSprite = useMemo(() => {
+    if (!expressionsEnabled || activeSprites.length === 0) return null;
+    return (
+      activeSprites.find((s) => s.emotion === currentEmotion) ??
+      activeSprites.find((s) => s.emotion === 'neutral') ??
+      activeSprites[0]
+    );
+  }, [expressionsEnabled, activeSprites, currentEmotion]);
+
+  const handleToggleStt = () => {
+    type SpeechRecCtor = new () => {
+      lang: string;
+      interimResults: boolean;
+      onresult: ((ev: { results: { [i: number]: { [j: number]: { transcript: string } } } }) => void) | null;
+      onend: (() => void) | null;
+      onerror: (() => void) | null;
+      start: () => void;
+    };
+    const w = window as unknown as {
+      SpeechRecognition?: SpeechRecCtor;
+      webkitSpeechRecognition?: SpeechRecCtor;
+    };
+    const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+    if (!Ctor) {
+      showToast(
+        zh ? '当前 WebView 暂不支持原生麦克风识别，可使用后端 Whisper 接口' : 'SpeechRecognition unavailable',
+        'error',
+      );
+      return;
+    }
+    const rec = new Ctor();
+    rec.lang = zh ? 'zh-CN' : 'en-US';
+    rec.interimResults = false;
+    setListeningStt(true);
+    rec.onresult = (ev) => {
+      const spoken = ev.results?.[0]?.[0]?.transcript ?? '';
+      if (spoken) setDraft((prev) => (prev ? `${prev} ${spoken}` : spoken));
+    };
+    rec.onend = () => setListeningStt(false);
+    rec.onerror = () => setListeningStt(false);
+    rec.start();
+  };
+
   const avatarUrl = activeCharacter?.avatar_file
     ? `/api/thumbnails/${encodeURIComponent(activeCharacter.avatar_file)}`
     : undefined;
@@ -352,11 +409,31 @@ export function ChatStage() {
     activeChat?.header.user_name ||
     'User';
 
+  const stageAlignClass =
+    movingUi.stageAlign === 'left'
+      ? 'items-start'
+      : movingUi.stageAlign === 'right'
+        ? 'items-end'
+        : 'items-center';
+
   return (
     <main
       id="sheld"
-      className="relative flex min-h-0 flex-1 flex-col items-center overflow-hidden px-2 pb-[env(safe-area-inset-bottom)] pt-2 sm:px-4"
+      className={`relative flex min-h-0 flex-1 flex-col overflow-hidden px-2 pb-[env(safe-area-inset-bottom)] pt-2 sm:px-4 ${stageAlignClass}`}
     >
+      {/* Live Character Expression Sprite Overlay (M4-4) */}
+      {activeChat && activeSprite && (
+        <div className="pointer-events-none fixed bottom-24 right-4 z-10 hidden flex-col items-center lg:flex">
+          <img
+            src={activeSprite.url}
+            alt={activeSprite.emotion}
+            className="max-h-64 max-w-[180px] rounded-xl border border-[var(--SmartThemeBorderColor)] bg-black/30 object-contain shadow-2xl backdrop-blur-xs"
+          />
+          <span className="mt-1 rounded-full bg-black/60 px-2 py-0.5 font-mono text-[10px] text-[var(--rst-accent)]">
+            {activeSprite.emotion}
+          </span>
+        </div>
+      )}
       <div className="rst-chat-surface flex min-h-0 w-full max-w-[var(--rst-chat-max-width)] flex-1 flex-col overflow-hidden rounded-t-xl border border-b-0 shadow-2xl">
         {/* Top Chat Sub-Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--SmartThemeBorderColor)] bg-black/25 px-3 py-2 text-xs sm:px-4">
@@ -385,7 +462,7 @@ export function ChatStage() {
                   {t.appName}
                 </span>
                 <span className="rounded bg-[var(--rst-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--rst-accent)]">
-                  M3
+                  M4
                 </span>
               </>
             )}
@@ -686,15 +763,15 @@ export function ChatStage() {
             <div className="space-y-4">
               <section className="rounded-xl border border-[var(--SmartThemeBorderColor)] bg-gradient-to-br from-white/[0.05] to-white/[0.02] p-5 shadow-sm">
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-[var(--rst-accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--rst-accent)]">
-                  Rust-SillyTavern · M3 老扩展兼容 & 多角色群聊就绪
+                  Rust-SillyTavern · M4 官方全功能齐平就绪
                 </div>
                 <h1 className="mt-2 text-lg font-semibold text-[var(--SmartThemeBodyColor)]">
                   {t.welcomeTitle}
                 </h1>
                 <p className="mt-1.5 text-sm leading-relaxed text-[var(--SmartThemeEmColor)]">
                   {zh
-                    ? '现已支持 ST-Compat 老 JS 扩展兼容层（免 Git 一键安装 GitHub / ZIP）、多角色群聊、Vision 图片与文档附件、AI 剧情总结、Token 分词可视化与 JSONL 快照备份。'
-                    : 'ST-Compat legacy JS extensions (Git-free GitHub/ZIP installer), Group Chats, Vision & document attachments, Memory Summarize, Token Counter, and JSONL Backups are live.'}
+                    ? '现已全量集成：离线向量 RAG 记忆召回、双向翻译 & TTS/STT 语音、ComfyUI/WebUI/OpenAI 生图与识图、CharX 图库资产、表情差分立绘、Logprobs / Tool Calling / CFG、Data Maid 数据清理、全局设置搜索 (Ctrl+K)、MovingUI 与 NovelAI/AI Horde。'
+                    : 'Full M4 suite live: Vector RAG, Translate/TTS/STT, Image Gen & Captioning, CharX Gallery, Expression Sprites, Logprobs/Tool Calling/CFG, Data Maid, Ctrl+K Setting Search, MovingUI, and NovelAI/AI Horde.'}
                 </p>
 
                 <div className="mt-4 flex flex-wrap gap-2 text-xs">
@@ -882,11 +959,55 @@ export function ChatStage() {
           )}
         </div>
 
+        {/* Last Generation Tool Calls & Logprobs Diagnostic Strip (M4-4) */}
+        {(lastToolCalls.length > 0 || lastLogprobs.length > 0) && activeChat && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-[var(--SmartThemeBorderColor)] bg-black/25 px-3 py-1 text-[11px]">
+            {lastToolCalls.length > 0 && (
+              <span className="inline-flex items-center gap-1 text-amber-300">
+                <Wrench className="h-3 w-3" />
+                {lastToolCalls.map((tc) => `${tc.name}(${tc.arguments})`).join(', ')}
+              </span>
+            )}
+            {lastLogprobs.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
+                <span className="text-[var(--rst-muted)]">Logprobs:</span>
+                {lastLogprobs.slice(0, 12).map((lp, idx) => (
+                  <span
+                    key={idx}
+                    title={lp.top_logprobs?.map((a) => `${a.token}: ${Math.exp(a.logprob).toFixed(2)}`).join(' | ')}
+                    className="rounded bg-white/10 px-1 py-0.2 text-sky-200"
+                  >
+                    {lp.token} ({(Math.exp(lp.logprob) * 100).toFixed(0)}%)
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Action & Quick Reply Bar (#qr--bar) */}
         <div
           id="qr--bar"
           className="flex flex-wrap items-center gap-1.5 border-t border-[var(--SmartThemeBorderColor)] bg-black/20 px-3 py-1.5 text-xs"
         >
+          <button
+            type="button"
+            disabled={!activeChat || messages.length === 0}
+            title={zh ? '朗读最新一条 AI 回复 (TTS)' : 'Speak latest AI reply'}
+            onClick={async () => {
+              const lastAi = [...messages].reverse().find((m) => m.role !== 'user');
+              if (lastAi) {
+                try {
+                  await speakText(lastAi.content);
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : String(err), 'error');
+                }
+              }
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-1 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35"
+          >
+            <Volume2 className="h-3 w-3" /> {zh ? '朗读' : 'TTS'}
+          </button>
           <button
             type="button"
             disabled={!activeChat || isGenerating}
@@ -1040,6 +1161,20 @@ export function ChatStage() {
               void handleAttachFiles(picked);
             }}
           />
+
+          <button
+            type="button"
+            title={zh ? '语音输入 (STT)' : 'Voice Input (STT)'}
+            onClick={handleToggleStt}
+            className={[
+              'hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg sm:flex',
+              listeningStt
+                ? 'bg-red-500/30 text-red-300 animate-pulse'
+                : 'text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]',
+            ].join(' ')}
+          >
+            <Mic className="h-4 w-4" />
+          </button>
 
           <textarea
             id="send_textarea"

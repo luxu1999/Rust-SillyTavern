@@ -80,6 +80,18 @@ impl AppPaths {
         self.extensions_dir().join("third-party")
     }
 
+    pub fn gallery_dir(&self) -> PathBuf {
+        self.data_root.join("gallery")
+    }
+
+    pub fn sprites_dir(&self) -> PathBuf {
+        self.data_root.join("sprites")
+    }
+
+    pub fn users_dir(&self) -> PathBuf {
+        self.data_root.join("users")
+    }
+
     pub fn logs_dir(&self) -> PathBuf {
         self.data_root.join("logs")
     }
@@ -98,6 +110,9 @@ impl AppPaths {
             self.backups_dir(),
             self.extensions_dir(),
             self.third_party_extensions_dir(),
+            self.gallery_dir(),
+            self.sprites_dir(),
+            self.users_dir(),
             self.logs_dir(),
         ];
 

@@ -1,5 +1,7 @@
+import { Search } from 'lucide-react';
 import { TOP_BAR_DRAWERS } from '@/app/drawers';
 import { MESSAGES } from '@/i18n/messages';
+import { useM4Store } from '@/stores/m4Store';
 import { useUiStore } from '@/stores/uiStore';
 
 export function TopNavBar() {
@@ -8,7 +10,9 @@ export function TopNavBar() {
   const pinnedLeft = useUiStore((s) => s.pinnedLeft);
   const pinnedRight = useUiStore((s) => s.pinnedRight);
   const toggleDrawer = useUiStore((s) => s.toggleDrawer);
+  const setSettingSearchOpen = useM4Store((s) => s.setSettingSearchOpen);
   const t = MESSAGES[locale];
+  const zh = locale === 'zh-CN';
 
   return (
     <header
@@ -53,6 +57,15 @@ export function TopNavBar() {
           );
         })}
       </nav>
+      <button
+        type="button"
+        title={zh ? '全局设置搜索 (Ctrl+K)' : 'Search Settings (Ctrl+K)'}
+        onClick={() => setSettingSearchOpen(true)}
+        className="absolute right-2 hidden h-8 items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/5 px-2 text-[11px] text-[var(--rst-muted)] hover:border-[var(--rst-accent)] hover:text-[var(--SmartThemeBodyColor)] md:inline-flex"
+      >
+        <Search className="h-3.5 w-3.5" />
+        <span className="font-mono text-[10px]">Ctrl+K</span>
+      </button>
     </header>
   );
 }

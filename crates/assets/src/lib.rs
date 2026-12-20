@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod character;
+pub mod charx;
 pub mod chat_jsonl;
 pub mod error;
 pub mod persona;
@@ -13,6 +14,7 @@ pub mod theme;
 pub mod worldbook;
 
 pub use character::{CharacterCard, CharacterData, CharacterSpec};
+pub use charx::{CharxAssetFile, ParsedCharx, export_charx_bytes, is_zip_bytes, parse_charx_bytes};
 pub use chat_jsonl::{
     ChatHeader, ChatMessageLine, ParsedChat, export_chat_jsonl, parse_chat_jsonl,
 };

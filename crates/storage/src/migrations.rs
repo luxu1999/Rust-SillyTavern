@@ -176,9 +176,37 @@ ALTER TABLE chats ADD COLUMN group_id TEXT REFERENCES groups(id) ON DELETE CASCA
 CREATE INDEX IF NOT EXISTS idx_chats_group_id ON chats(group_id);
 "#,
     },
+    Migration {
+        version: 4,
+        name: "m4_vectors_rag_and_local_users",
+        sql: r#"
+CREATE TABLE IF NOT EXISTS vector_chunks (
+    id TEXT PRIMARY KEY NOT NULL,
+    collection TEXT NOT NULL,
+    source_id TEXT NOT NULL DEFAULT '',
+    chunk_index INTEGER NOT NULL DEFAULT 0,
+    content TEXT NOT NULL,
+    embedding_json TEXT NOT NULL,
+    dim INTEGER NOT NULL,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_vector_chunks_collection ON vector_chunks(collection);
+
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY NOT NULL,
+    handle TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL DEFAULT '',
+    is_admin INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+"#,
+    },
 ];
 
-pub const LATEST_VERSION: u32 = 3;
+pub const LATEST_VERSION: u32 = 4;
 
 fn ensure_migrations_table(conn: &Connection) -> StorageResult<()> {
     conn.execute_batch(

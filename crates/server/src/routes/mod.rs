@@ -4,6 +4,7 @@ pub mod chats;
 pub mod generate;
 pub mod m2_api;
 pub mod m3_api;
+pub mod m4_api;
 
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::routing::{get, patch, post, put};
@@ -203,6 +204,48 @@ pub fn api_router() -> Router<AppState> {
             "/backups/{filename}",
             axum::routing::delete(m3_api::delete_backup),
         )
+        // M4: Vectors/RAG, Translate/TTS/STT, Image Gen/Caption/Gallery, Expressions/Stats, Data Maid, Users
+        .route("/vectors/collections", get(m4_api::list_vector_collections))
+        .route(
+            "/vectors/index-chat/{chat_id}",
+            post(m4_api::index_chat_vectors),
+        )
+        .route(
+            "/vectors/index-worldbook/{wb_id}",
+            post(m4_api::index_worldbook_vectors),
+        )
+        .route("/vectors/index-text", post(m4_api::index_text_vectors))
+        .route("/vectors/query", post(m4_api::query_vectors_api))
+        .route(
+            "/vectors/{collection}",
+            axum::routing::delete(m4_api::delete_vector_collection_api),
+        )
+        .route("/translate", post(m4_api::translate_text))
+        .route("/tts/speak", post(m4_api::tts_speak))
+        .route("/stt/transcribe", post(m4_api::stt_transcribe))
+        .route("/image/generate", post(m4_api::generate_image))
+        .route("/image/caption", post(m4_api::caption_image))
+        .route(
+            "/gallery",
+            get(m4_api::list_gallery).post(m4_api::upload_gallery),
+        )
+        .route(
+            "/gallery/file/{folder}/{filename}",
+            get(m4_api::serve_gallery_file).delete(m4_api::delete_gallery_file),
+        )
+        .route("/sprites/{char_id}", get(m4_api::list_sprites))
+        .route("/sprites/{char_id}/{emotion}", post(m4_api::upload_sprite))
+        .route(
+            "/sprites/file/{char_id}/{filename}",
+            get(m4_api::serve_sprite).delete(m4_api::delete_sprite),
+        )
+        .route("/expressions/classify", post(m4_api::classify_expression))
+        .route("/stats", get(m4_api::get_global_stats))
+        .route("/stats/{chat_id}", get(m4_api::get_chat_stats))
+        .route("/data-maid/scan", get(m4_api::scan_data_maid))
+        .route("/data-maid/clean", post(m4_api::clean_data_maid))
+        .route("/users", get(m4_api::list_users).post(m4_api::create_user))
+        .route("/users/{id}", axum::routing::delete(m4_api::delete_user))
         // Prompt Inspector & LLM Streaming Gateway
         .route("/prompt/preview", post(generate::preview_prompt))
         .route("/llm/models", post(generate::list_models))

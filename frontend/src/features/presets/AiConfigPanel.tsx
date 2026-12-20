@@ -10,11 +10,13 @@ import {
   X,
   Loader2,
   FileJson,
+  Sliders,
 } from 'lucide-react';
 import { api, type ChatCompletionPreset, type PromptRole, type StoredPreset } from '@/api/client';
 import { StatusBanner, type InlineFeedback } from '@/components/StatusBanner';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
+import { useM4Store } from '@/stores/m4Store';
 import { useUiStore } from '@/stores/uiStore';
 
 interface PendingPresetImport {
@@ -34,8 +36,11 @@ export function AiConfigPanel() {
   const setAuthorNote = useAppStore((s) => s.setAuthorNote);
   const refreshPresets = useAppStore((s) => s.refreshPresets);
   const showToast = useM2Store((s) => s.showToast);
+  const advancedSamplers = useM4Store((s) => s.advancedSamplers);
+  const setAdvancedSamplers = useM4Store((s) => s.setAdvancedSamplers);
 
   const [loaded, setLoaded] = useState<StoredPreset | null>(null);
+  const [advOpen, setAdvOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [pendingImport, setPendingImport] = useState<PendingPresetImport | null>(null);
   const [importing, setImporting] = useState(false);
@@ -375,6 +380,148 @@ export function AiConfigPanel() {
                   setDirty(true);
                 }}
                 className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+              />
+            </label>
+          </div>
+        )}
+      </div>
+
+      {/* Advanced Samplers / CFG / Logit Bias / Logprobs / Tool Calling (M4-4) */}
+      <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
+        <button
+          type="button"
+          onClick={() => setAdvOpen((v) => !v)}
+          className="flex w-full items-center justify-between text-left font-semibold text-[var(--SmartThemeBodyColor)]"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Sliders className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+            {zh ? '高阶采样 / CFG / Logit Bias / Tool Calling / Logprobs' : 'Advanced Samplers, Logprobs & Tools'}
+          </span>
+          <span className="text-[11px] text-[var(--rst-muted)]">
+            {advOpen ? (zh ? '收起' : 'Hide') : (zh ? '展开' : 'Expand')}
+          </span>
+        </button>
+
+        {advOpen && (
+          <div className="mt-2.5 space-y-2 border-t border-white/10 pt-2.5">
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-0.5">
+                <span className="text-[11px] text-[var(--rst-muted)]">Top-K</span>
+                <input
+                  type="number"
+                  value={advancedSamplers.top_k ?? ''}
+                  placeholder="0"
+                  onChange={(e) =>
+                    void setAdvancedSamplers({
+                      top_k: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[11px] text-[var(--rst-muted)]">Min-P</span>
+                <input
+                  type="number"
+                  step={0.01}
+                  value={advancedSamplers.min_p ?? ''}
+                  placeholder="0.05"
+                  onChange={(e) =>
+                    void setAdvancedSamplers({
+                      min_p: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[11px] text-[var(--rst-muted)]">Repetition Penalty</span>
+                <input
+                  type="number"
+                  step={0.05}
+                  value={advancedSamplers.repetition_penalty ?? ''}
+                  placeholder="1.05"
+                  onChange={(e) =>
+                    void setAdvancedSamplers({
+                      repetition_penalty: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[11px] text-[var(--rst-muted)]">CFG Scale</span>
+                <input
+                  type="number"
+                  step={0.1}
+                  value={advancedSamplers.cfg_scale ?? ''}
+                  placeholder="1.0"
+                  onChange={(e) =>
+                    void setAdvancedSamplers({
+                      cfg_scale: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[11px] text-[var(--rst-muted)]">Seed</span>
+                <input
+                  type="number"
+                  value={advancedSamplers.seed ?? ''}
+                  placeholder="Random"
+                  onChange={(e) =>
+                    void setAdvancedSamplers({
+                      seed: e.target.value ? Number(e.target.value) : null,
+                    })
+                  }
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5 pt-4 text-[11px]">
+                <input
+                  type="checkbox"
+                  checked={advancedSamplers.logprobs}
+                  onChange={(e) => void setAdvancedSamplers({ logprobs: e.target.checked })}
+                />
+                <span>{zh ? '返回 Token Logprobs' : 'Request Logprobs'}</span>
+              </label>
+            </div>
+
+            <label className="block space-y-0.5">
+              <span className="text-[11px] text-[var(--rst-muted)]">
+                {zh ? 'Stop Strings（每行一个停止词）' : 'Stop Strings (one per line)'}
+              </span>
+              <textarea
+                rows={2}
+                value={advancedSamplers.stop_strings}
+                onChange={(e) => void setAdvancedSamplers({ stop_strings: e.target.value })}
+                className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 p-1.5 font-mono text-[11px]"
+              />
+            </label>
+
+            <label className="block space-y-0.5">
+              <span className="text-[11px] text-[var(--rst-muted)]">
+                Logit Bias JSON ({'{"token_id": -5}'})
+              </span>
+              <input
+                value={advancedSamplers.logit_bias_json}
+                onChange={(e) => void setAdvancedSamplers({ logit_bias_json: e.target.value })}
+                placeholder='{"50256": -100}'
+                className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1 font-mono text-[11px]"
+              />
+            </label>
+
+            <label className="block space-y-0.5">
+              <span className="text-[11px] text-[var(--rst-muted)]">
+                Tool Calling Definitions JSON (OpenAI `tools` Array)
+              </span>
+              <textarea
+                rows={2}
+                value={advancedSamplers.tools_json}
+                onChange={(e) => void setAdvancedSamplers({ tools_json: e.target.value })}
+                placeholder='[{"type":"function","function":{"name":"roll_dice","parameters":{"type":"object"}}}]'
+                className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 p-1.5 font-mono text-[11px]"
               />
             </label>
           </div>
