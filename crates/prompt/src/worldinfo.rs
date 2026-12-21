@@ -12,7 +12,15 @@ use crate::tokenizer::{TokenizerKind, count_tokens};
 #[derive(Debug, Clone)]
 pub struct WorldInfoConfig {
     pub default_scan_depth: usize,
+    /// Legacy fallback budget when `max_context == 0`; when `max_context > 0`, budget follows
+    /// official SillyTavern's `max_context * budget_percent / 100` (optionally capped by `budget_cap`).
     pub default_token_budget: usize,
+    /// Official SillyTavern `world_info_budget` percentage of `max_context` (default 25%).
+    pub budget_percent: u32,
+    /// Optional hard cap in tokens (`0` = uncapped, matching SillyTavern `world_info_budget_cap`).
+    pub budget_cap: usize,
+    /// Effective model context window size in tokens (used with `budget_percent`).
+    pub max_context: usize,
     pub default_case_sensitive: bool,
     pub default_match_whole_words: bool,
     pub recursive_scanning: bool,
@@ -27,7 +35,10 @@ impl Default for WorldInfoConfig {
     fn default() -> Self {
         Self {
             default_scan_depth: 4,
-            default_token_budget: 2048,
+            default_token_budget: 4096,
+            budget_percent: 25,
+            budget_cap: 0,
+            max_context: 16_384,
             default_case_sensitive: false,
             default_match_whole_words: true,
             recursive_scanning: true,
@@ -36,6 +47,24 @@ impl Default for WorldInfoConfig {
             tokenizer: TokenizerKind::Cl100kBase,
             wi_format: "{0}".to_string(),
         }
+    }
+}
+
+impl WorldInfoConfig {
+    /// Computes the effective World Info token budget matching official SillyTavern (`world-info.js`):
+    /// `Math.round(world_info_budget * maxContext / 100)`, capped by `budget_cap` if `> 0`.
+    /// Ignores stale per-file Chub `token_budget` metadata (e.g. `500`) just like SillyTavern does.
+    pub fn effective_token_budget(&self) -> usize {
+        let mut budget = if self.max_context > 0 && self.budget_percent > 0 {
+            let pct = (self.budget_percent as u64).min(100);
+            (((self.max_context as u64) * pct + 50) / 100).max(512) as usize
+        } else {
+            self.default_token_budget
+        };
+        if self.budget_cap > 0 && budget > self.budget_cap {
+            budget = self.budget_cap;
+        }
+        budget
     }
 }
 
@@ -71,6 +100,8 @@ pub struct WorldInfoEvaluation {
     pub at_depth: Vec<DepthInjection>,
     pub triggered: Vec<TriggeredEntryTrace>,
     pub total_tokens: usize,
+    pub budget_tokens: usize,
+    pub skipped_by_budget: usize,
 }
 
 /// Evaluates active SillyTavern worldbooks against recent chat messages (newest last),
@@ -90,8 +121,9 @@ pub fn evaluate_worldbooks(
         }
     }
 
-    // Deterministic SillyTavern priority order: lower `order` first, tie-break by `uid`.
-    all_candidates.sort_by_key(|(wb_idx, _, _, e)| (e.order, e.uid, *wb_idx));
+    // Official SillyTavern activation & budget priority: higher `order` first (`b.order - a.order`),
+    // tie-breaking deterministically by `uid` and worldbook precedence.
+    all_candidates.sort_by_key(|(wb_idx, _, _, e)| (std::cmp::Reverse(e.order), e.uid, *wb_idx));
 
     let msg_count = recent_messages.len() as u32;
     let max_steps = if config.recursive_scanning {
@@ -191,10 +223,16 @@ pub fn evaluate_worldbooks(
     // Apply SillyTavern Inclusion Groups: at most one entry per non-empty `group`.
     let resolved_list = resolve_inclusion_groups(matched_list, config.deterministic_probability);
 
-    let mut eval = WorldInfoEvaluation::default();
+    let budget = config.effective_token_budget();
+    let mut eval = WorldInfoEvaluation {
+        budget_tokens: budget,
+        ..Default::default()
+    };
     let mut used_budget_tokens = 0usize;
 
-    for (_wb_idx, wb_name, wb, entry, reason) in resolved_list {
+    // 1. Allocate budget in SillyTavern priority order (higher `order` first).
+    let mut accepted: Vec<(usize, &str, &WorldbookEntry, String, String, usize)> = Vec::new();
+    for (wb_idx, wb_name, _wb, entry, reason) in resolved_list {
         let expanded = expand_macros(&entry.content, macro_ctx);
         let formatted = if config.wi_format.contains("{0}") {
             config.wi_format.replace("{0}", &expanded)
@@ -203,20 +241,22 @@ pub fn evaluate_worldbooks(
         };
         let tokens = count_tokens(&formatted, config.tokenizer);
 
-        let budget = wb
-            .token_budget
-            .map(|b| b as usize)
-            .filter(|&b| b > 0)
-            .unwrap_or(config.default_token_budget);
-
         if !entry.ignore_budget && budget > 0 && used_budget_tokens + tokens > budget {
+            eval.skipped_by_budget += 1;
             continue;
         }
         if !entry.ignore_budget {
             used_budget_tokens += tokens;
         }
         eval.total_tokens += tokens;
+        accepted.push((wb_idx, wb_name, entry, reason, formatted, tokens));
+    }
 
+    // 2. Emit into prompt slots in SillyTavern insertion order (lower `order` earlier,
+    // higher `order` closer to recent chat — matching ST's `sort(b.order - a.order).forEach(unshift)`).
+    accepted.sort_by_key(|(wb_idx, _, entry, _, _, _)| (entry.order, entry.uid, *wb_idx));
+
+    for (_wb_idx, wb_name, entry, reason, formatted, tokens) in accepted {
         match entry.position_enum() {
             WorldbookPosition::BeforeChar => eval.before_char.push(formatted),
             WorldbookPosition::AfterChar => eval.after_char.push(formatted),
@@ -403,11 +443,14 @@ fn key_matches(key: &str, haystack: &str, case_sensitive: bool, whole_words: boo
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ' ');
     if whole_words && is_ascii_word_key {
+        // Match JavaScript / SillyTavern ASCII `\b` semantics so English keys adjacent to
+        // CJK characters (e.g. "我是Rossi", "找一下Jean") trigger reliably without false-matching
+        // longer English words like "Jeanette".
         let escaped = regex::escape(key);
         let pattern = if case_sensitive {
-            format!(r"\b{escaped}\b")
+            format!(r"(?:^|[^A-Za-z0-9_]){escaped}(?:$|[^A-Za-z0-9_])")
         } else {
-            format!(r"(?i)\b{escaped}\b")
+            format!(r"(?i)(?:^|[^A-Za-z0-9_]){escaped}(?:$|[^A-Za-z0-9_])")
         };
         if let Ok(re) = regex::Regex::new(&pattern) {
             return re.is_match(haystack);
@@ -533,5 +576,67 @@ mod tests {
             .count();
         assert_eq!(weather_count, 1);
         assert!(eval.before_char.contains(&"Weather Rainy".to_string()));
+    }
+
+    #[test]
+    fn ignores_legacy_small_file_budget_and_matches_ascii_keys_in_cjk_text() {
+        let long_jean = "琴（Jean）的自定义世界书设定内容。".repeat(80);
+        let long_rossi = "洛茜（Rossi）的自定义异界角色设定内容。".repeat(60);
+        let json = serde_json::json!({
+            "name": "ChubExportLore",
+            "token_budget": 500,
+            "scan_depth": 50,
+            "entries": {
+                "0": {
+                    "uid": 0,
+                    "comment": "Jean",
+                    "key": ["Jean"],
+                    "content": long_jean,
+                    "constant": true,
+                    "order": 1,
+                    "position": 0
+                },
+                "1": {
+                    "uid": 1,
+                    "comment": "Rossi",
+                    "key": ["Rossi"],
+                    "content": long_rossi,
+                    "constant": false,
+                    "order": 100,
+                    "position": 0
+                },
+                "2": {
+                    "uid": 2,
+                    "comment": "FalsePositiveGuard",
+                    "key": ["Bar"],
+                    "content": "Should not trigger on Barbara.",
+                    "constant": false,
+                    "order": 50,
+                    "position": 0
+                }
+            }
+        })
+        .to_string();
+
+        let wb = Worldbook::from_json_str(&json).expect("wb");
+        let msgs = vec!["刚刚遇到了Rossi，还路过了Barbara的教堂。".to_string()];
+        let mut macro_ctx = MacroContext::default();
+        let cfg = WorldInfoConfig {
+            max_context: 65_536,
+            budget_percent: 25,
+            deterministic_probability: true,
+            ..Default::default()
+        };
+        let eval = evaluate_worldbooks(&[("ChubExportLore", &wb)], &msgs, &cfg, &mut macro_ctx);
+
+        // Both large entries (>500 tokens each) MUST survive despite file's legacy token_budget=500
+        assert_eq!(eval.skipped_by_budget, 0);
+        assert!(eval.triggered.iter().any(|t| t.comment == "Jean"));
+        assert!(eval.triggered.iter().any(|t| t.comment == "Rossi"));
+        // ASCII word boundary must still prevent "Bar" from matching "Barbara"
+        assert!(!eval.triggered.iter().any(|t| t.comment == "FalsePositiveGuard"));
+        // Placement order keeps ascending order (1 before 100)
+        assert_eq!(eval.triggered[0].comment, "Jean");
+        assert_eq!(eval.triggered[1].comment, "Rossi");
     }
 }

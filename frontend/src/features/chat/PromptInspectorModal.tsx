@@ -138,6 +138,22 @@ export function PromptInspectorModal() {
 
           {tab === 'worldinfo' && (
             <div className="space-y-2">
+              {typeof preview.worldinfo_budget === 'number' && preview.worldinfo_budget > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-3 py-2 font-mono text-[11px]">
+                  <span className="text-[var(--SmartThemeBodyColor)]">
+                    {zh
+                      ? `世界书预算：已用 ${(preview.worldinfo_tokens ?? 0).toLocaleString()} / ${preview.worldinfo_budget.toLocaleString()} tokens（触发 ${preview.triggered_worldinfo.length} 条）`
+                      : `WI Budget: ${(preview.worldinfo_tokens ?? 0).toLocaleString()} / ${preview.worldinfo_budget.toLocaleString()} tokens (${preview.triggered_worldinfo.length} triggered)`}
+                  </span>
+                  {(preview.worldinfo_skipped_by_budget ?? 0) > 0 && (
+                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-500">
+                      {zh
+                        ? `${preview.worldinfo_skipped_by_budget} 条因预算上限被跳过`
+                        : `${preview.worldinfo_skipped_by_budget} skipped by budget`}
+                    </span>
+                  )}
+                </div>
+              )}
               {preview.triggered_worldinfo.length === 0 ? (
                 <p className="text-center text-[var(--rst-muted)]">
                   {zh ? '当前对话未触发任何世界书条目。' : 'No worldbook entries triggered.'}
@@ -146,7 +162,7 @@ export function PromptInspectorModal() {
                 preview.triggered_worldinfo.map((wi, idx) => (
                   <div
                     key={`${wi.worldbook_name}-${wi.uid}-${idx}`}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/25 p-2.5"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-2.5"
                   >
                     <div>
                       <div className="font-semibold text-[var(--SmartThemeBodyColor)]">

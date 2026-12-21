@@ -299,6 +299,9 @@ export interface AssembledPrompt {
   messages: PromptMessage[];
   sections: PromptSectionTrace[];
   triggered_worldinfo: TriggeredEntryTrace[];
+  worldinfo_tokens?: number;
+  worldinfo_budget?: number;
+  worldinfo_skipped_by_budget?: number;
   total_tokens: number;
   max_context: number;
   max_tokens: number;

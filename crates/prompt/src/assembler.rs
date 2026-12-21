@@ -85,6 +85,12 @@ pub struct AssembledPrompt {
     pub messages: Vec<PromptMessage>,
     pub sections: Vec<PromptSectionTrace>,
     pub triggered_worldinfo: Vec<TriggeredEntryTrace>,
+    #[serde(default)]
+    pub worldinfo_tokens: usize,
+    #[serde(default)]
+    pub worldinfo_budget: usize,
+    #[serde(default)]
+    pub worldinfo_skipped_by_budget: usize,
     pub total_tokens: usize,
     pub max_context: u32,
     pub max_tokens: u32,
@@ -159,9 +165,12 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
         macro_ctx.last_char_message = last_a.content.clone();
     }
 
-    // Evaluate active worldbooks against visible chat messages.
+    // Evaluate active worldbooks against visible chat messages using SillyTavern's
+    // context-scaled budget (25% of `max_context`) rather than legacy per-file Chub caps.
     let wi_messages: Vec<String> = visible_turns.iter().map(|m| m.content.clone()).collect();
     let wi_cfg = WorldInfoConfig {
+        max_context: max_context as usize,
+        budget_percent: 25,
         tokenizer,
         wi_format: input
             .preset
@@ -245,7 +254,12 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
         .filter(|p| p.position == 3 && !p.description.trim().is_empty())
         .map(|p| expand_macros(&p.description, &mut macro_ctx));
 
-    if input.author_note.is_some() || persona_top_an.is_some() || persona_bottom_an.is_some() {
+    if input.author_note.is_some()
+        || persona_top_an.is_some()
+        || persona_bottom_an.is_some()
+        || !wi_eval.before_an.is_empty()
+        || !wi_eval.after_an.is_empty()
+    {
         let mut an_parts = Vec::new();
         if let Some(top) = persona_top_an
             && !top.trim().is_empty()
@@ -483,6 +497,9 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
         messages,
         sections,
         triggered_worldinfo: wi_eval.triggered,
+        worldinfo_tokens: wi_eval.total_tokens,
+        worldinfo_budget: wi_eval.budget_tokens,
+        worldinfo_skipped_by_budget: wi_eval.skipped_by_budget,
         total_tokens,
         max_context,
         max_tokens,
