@@ -140,14 +140,21 @@ export function ExtensionsHubPanel() {
   const [extNotice, setExtNotice] = useState<string | null>(null);
   const [extUpdateFeedback, setExtUpdateFeedback] = useState<InlineFeedback | null>(null);
 
+  const regexFileRef = useRef<HTMLInputElement>(null);
+  const extZipRef = useRef<HTMLInputElement>(null);
+  const classicMountSlotRef = useRef<HTMLDivElement>(null);
+  const autoCheckedCompatRef = useRef(false);
+
   const updatableExtIds = extensions
     .filter((ext) => extensionUpdates[ext.id]?.has_update && extensionUpdates[ext.id]?.can_update)
     .map((ext) => ext.id);
   const anyExtUpdating = updatingExtensionIds.length > 0;
 
-  const handleCheckExtensionUpdates = async () => {
+  const handleCheckExtensionUpdates = async (silent = false) => {
     if (checkingExtensionUpdates || extensions.length === 0) return;
-    setExtUpdateFeedback(null);
+    if (!silent) {
+      setExtUpdateFeedback(null);
+    }
     try {
       const results = await checkExtensionUpdates();
       const avail = results.filter((r) => r.has_update && r.can_update);
@@ -157,24 +164,40 @@ export function ExtensionsHubPanel() {
           ? `检测到 ${avail.length} 个扩展有新版本可更新（可单独点“更新”或点“全部更新”）`
           : `${avail.length} extension update(s) available`;
         setExtUpdateFeedback({ kind: 'info', text: msg });
-        showToast(msg, 'info');
-      } else if (errCount > 0) {
+        if (!silent) showToast(msg, 'info');
+      } else if (!silent && errCount > 0) {
         const msg = zh
           ? `检测完成：暂无更新（${errCount} 个扩展因网络原因检测失败）`
           : `Checked: no updates (${errCount} failed to reach remote)`;
         setExtUpdateFeedback({ kind: 'error', text: msg });
         showToast(msg, 'error');
-      } else {
+      } else if (!silent) {
         const msg = zh ? '检测完成：所有已安装扩展均已是最新版本' : 'All extensions are up to date';
         setExtUpdateFeedback({ kind: 'success', text: msg });
         showToast(msg, 'success');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setExtUpdateFeedback({ kind: 'error', text: zh ? `检测更新失败：${msg}` : `Check failed: ${msg}` });
-      showToast(msg, 'error');
+      if (!silent) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setExtUpdateFeedback({
+          kind: 'error',
+          text: zh ? `检测更新失败：${msg}` : `Check failed: ${msg}`,
+        });
+        showToast(msg, 'error');
+      }
     }
   };
+
+  useEffect(() => {
+    if (tab !== 'compat') {
+      autoCheckedCompatRef.current = false;
+      return;
+    }
+    if (extensions.length > 0 && !autoCheckedCompatRef.current) {
+      autoCheckedCompatRef.current = true;
+      void handleCheckExtensionUpdates(true);
+    }
+  }, [tab, extensions.length]);
 
   const handleUpdateOneExtension = async (id: string, displayName: string) => {
     setExtUpdateFeedback(null);
@@ -219,10 +242,6 @@ export function ExtensionsHubPanel() {
       showToast(msg, 'error');
     }
   };
-
-  const regexFileRef = useRef<HTMLInputElement>(null);
-  const extZipRef = useRef<HTMLInputElement>(null);
-  const classicMountSlotRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setSummaryDraft(chatSummary);
@@ -1192,7 +1211,7 @@ export function ExtensionsHubPanel() {
             </div>
             {extensions.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
-                {updatableExtIds.length > 0 && (
+                {!checkingExtensionUpdates && (updatableExtIds.length > 0 || anyExtUpdating) && (
                   <button
                     type="button"
                     disabled={anyExtUpdating || checkingExtensionUpdates}
@@ -1212,7 +1231,7 @@ export function ExtensionsHubPanel() {
                 <button
                   type="button"
                   disabled={checkingExtensionUpdates || anyExtUpdating}
-                  onClick={() => void handleCheckExtensionUpdates()}
+                  onClick={() => void handleCheckExtensionUpdates(false)}
                   title={zh ? '刷新并检测所有扩展是否有远端更新' : 'Check all extensions for updates'}
                   className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-1 text-[11px] font-medium text-[var(--SmartThemeBodyColor)] hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)] disabled:opacity-45"
                 >
@@ -1247,7 +1266,9 @@ export function ExtensionsHubPanel() {
               const st = extensionLoadStatus[ext.id];
               const upd = extensionUpdates[ext.id];
               const isUpdatingThis = updatingExtensionIds.includes(ext.id);
-              const canUpdateThis = Boolean(ext.source_url || upd?.can_update);
+              const showSingleUpdateBtn =
+                isUpdatingThis ||
+                (!checkingExtensionUpdates && Boolean(upd?.has_update && upd?.can_update));
               return (
                 <div
                   key={ext.id}
@@ -1322,25 +1343,17 @@ export function ExtensionsHubPanel() {
                       </div>
                     </label>
                     <div className="flex shrink-0 items-center gap-1">
-                      {canUpdateThis && (
+                      {showSingleUpdateBtn && (
                         <button
                           type="button"
                           disabled={isUpdatingThis || checkingExtensionUpdates}
                           title={
-                            upd?.has_update
-                              ? zh
-                                ? `更新「${ext.display_name}」到最新版`
-                                : `Update ${ext.display_name}`
-                              : zh
-                                ? `重新拉取更新「${ext.display_name}」`
-                                : `Re-pull latest ${ext.display_name}`
+                            zh
+                              ? `更新「${ext.display_name}」到最新版`
+                              : `Update ${ext.display_name}`
                           }
                           onClick={() => void handleUpdateOneExtension(ext.id, ext.display_name)}
-                          className={
-                            upd?.has_update
-                              ? 'inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-2 py-1 text-[11px] font-semibold text-slate-950 hover:brightness-110 disabled:opacity-45'
-                              : 'inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1 text-[10px] text-[var(--rst-muted)] hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)] disabled:opacity-45'
-                          }
+                          className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-2 py-1 text-[11px] font-semibold text-slate-950 hover:brightness-110 disabled:opacity-45"
                         >
                           {isUpdatingThis ? (
                             <Loader2 className="h-3 w-3 animate-spin" />
