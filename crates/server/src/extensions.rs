@@ -42,6 +42,10 @@ pub struct InstalledExtension {
     pub display_name: String,
     pub enabled: bool,
     pub source_url: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub commit_sha: Option<String>,
     pub version: String,
     pub author: String,
     pub js_entry: Option<String>,
@@ -51,9 +55,43 @@ pub struct InstalledExtension {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtensionUpdateStatus {
+    pub id: String,
+    pub display_name: String,
+    pub local_version: String,
+    pub remote_version: Option<String>,
+    pub local_commit: Option<String>,
+    pub remote_commit: Option<String>,
+    pub branch: Option<String>,
+    pub source_url: Option<String>,
+    pub has_update: bool,
+    pub can_update: bool,
+    /// `update_available` | `up_to_date` | `no_source` | `error`
+    pub status: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtensionUpdateFailure {
+    pub id: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchUpdateResult {
+    pub updated: Vec<InstalledExtension>,
+    pub skipped: Vec<String>,
+    pub failed: Vec<ExtensionUpdateFailure>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct ExtInstallMeta {
     pub enabled: bool,
     pub source_url: Option<String>,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub commit_sha: Option<String>,
     pub installed_at: i64,
 }
 
@@ -811,15 +849,31 @@ fn read_extension_dir(dir: &Path, id: &str) -> Option<InstalledExtension> {
             .unwrap_or(ExtInstallMeta {
                 enabled: true,
                 source_url: None,
+                branch: None,
+                commit_sha: None,
                 installed_at: 0,
             })
     } else {
         ExtInstallMeta {
             enabled: true,
             source_url: None,
+            branch: None,
+            commit_sha: None,
             installed_at: 0,
         }
     };
+
+    let effective_source_url = meta
+        .source_url
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            let hp = manifest.home_page.trim();
+            if hp.starts_with("http://") || hp.starts_with("https://") {
+                Some(hp.to_string())
+            } else {
+                None
+            }
+        });
 
     let js_rel = if !manifest.js.trim().is_empty() {
         Some(manifest.js.trim().to_string())
@@ -847,7 +901,9 @@ fn read_extension_dir(dir: &Path, id: &str) -> Option<InstalledExtension> {
         id: id.to_string(),
         display_name,
         enabled: meta.enabled,
-        source_url: meta.source_url,
+        source_url: effective_source_url,
+        branch: meta.branch,
+        commit_sha: meta.commit_sha,
         version: manifest.version,
         author: manifest.author,
         js_entry: js_rel.map(|f| format!("/scripts/extensions/third-party/{id}/{f}")),
@@ -857,12 +913,43 @@ fn read_extension_dir(dir: &Path, id: &str) -> Option<InstalledExtension> {
     })
 }
 
+pub fn get_installed_extension(
+    paths: &AppPaths,
+    id: &str,
+) -> Result<Option<InstalledExtension>, String> {
+    let dir = safe_ext_dir(paths, id)?;
+    if !dir.is_dir() {
+        return Ok(None);
+    }
+    Ok(read_extension_dir(&dir, id))
+}
+
 /// Extracts a ZIP archive (e.g. GitHub repo archive or local extension ZIP) into
 /// `paths.third_party_extensions_dir()/<ext_id>`, automatically stripping a single top-level wrapper folder.
 pub fn install_extension_from_zip(
     paths: &AppPaths,
     ext_id_hint: &str,
     source_url: Option<String>,
+    zip_bytes: &[u8],
+) -> Result<InstalledExtension, String> {
+    install_extension_from_zip_with_meta(
+        paths,
+        ext_id_hint,
+        source_url,
+        None,
+        None,
+        None,
+        zip_bytes,
+    )
+}
+
+pub fn install_extension_from_zip_with_meta(
+    paths: &AppPaths,
+    ext_id_hint: &str,
+    source_url: Option<String>,
+    branch: Option<String>,
+    commit_sha: Option<String>,
+    preserve_enabled: Option<bool>,
     zip_bytes: &[u8],
 ) -> Result<InstalledExtension, String> {
     let safe_id: String = ext_id_hint
@@ -909,6 +996,20 @@ pub fn install_extension_from_zip(
     }
     let strip_prefix = if has_common_root { common_root } else { None };
 
+    let existing_enabled = if let Some(v) = preserve_enabled {
+        v
+    } else {
+        let old_meta = paths
+            .third_party_extensions_dir()
+            .join(&ext_id)
+            .join(".rst-ext.json");
+        std::fs::read_to_string(&old_meta)
+            .ok()
+            .and_then(|s| serde_json::from_str::<ExtInstallMeta>(&s).ok())
+            .map(|m| m.enabled)
+            .unwrap_or(true)
+    };
+
     let target_dir = paths.third_party_extensions_dir().join(&ext_id);
     if target_dir.exists() {
         std::fs::remove_dir_all(&target_dir).map_err(|e| e.to_string())?;
@@ -948,8 +1049,10 @@ pub fn install_extension_from_zip(
     }
 
     let meta = ExtInstallMeta {
-        enabled: true,
+        enabled: existing_enabled,
         source_url,
+        branch,
+        commit_sha,
         installed_at: chrono::Utc::now().timestamp(),
     };
     let meta_json = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
@@ -971,6 +1074,8 @@ pub fn set_extension_enabled(
             ExtInstallMeta {
                 enabled,
                 source_url: None,
+                branch: None,
+                commit_sha: None,
                 installed_at: chrono::Utc::now().timestamp(),
             },
         )
@@ -978,6 +1083,8 @@ pub fn set_extension_enabled(
         ExtInstallMeta {
             enabled,
             source_url: None,
+            branch: None,
+            commit_sha: None,
             installed_at: chrono::Utc::now().timestamp(),
         }
     };
@@ -1004,8 +1111,11 @@ pub fn safe_ext_dir(paths: &AppPaths, id: &str) -> Result<PathBuf, String> {
     Ok(paths.third_party_extensions_dir().join(id))
 }
 
-/// Converts a GitHub repo URL (e.g. `https://github.com/owner/repo`) into downloadable ZIP archive candidates.
-pub fn github_zip_candidates(repo_url: &str, branch: Option<&str>) -> Vec<(String, String)> {
+/// Converts a GitHub / GitLab repo URL or ZIP URL into `(ext_id_hint, branch_opt, zip_url)` candidates.
+pub fn repo_zip_candidates(
+    repo_url: &str,
+    branch: Option<&str>,
+) -> Vec<(String, Option<String>, String)> {
     let cleaned = repo_url
         .trim()
         .trim_end_matches('/')
@@ -1017,32 +1127,189 @@ pub fn github_zip_candidates(repo_url: &str, branch: Option<&str>) -> Vec<(Strin
             .unwrap_or("extension")
             .trim_end_matches(".zip")
             .to_string();
-        return vec![(hint, cleaned.to_string())];
+        return vec![(
+            hint,
+            branch
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string),
+            cleaned.to_string(),
+        )];
     }
 
     let parts: Vec<&str> = cleaned.split('/').collect();
     if cleaned.contains("github.com") && parts.len() >= 5 {
         let owner = parts[parts.len() - 2];
         let repo = parts[parts.len() - 1];
-        if let Some(b) = branch.filter(|s| !s.trim().is_empty()) {
+        if let Some(b) = branch.map(str::trim).filter(|s| !s.is_empty()) {
             return vec![(
                 repo.to_string(),
+                Some(b.to_string()),
                 format!("https://github.com/{owner}/{repo}/archive/refs/heads/{b}.zip"),
             )];
         }
         return vec![
             (
                 repo.to_string(),
+                Some("main".to_string()),
                 format!("https://github.com/{owner}/{repo}/archive/refs/heads/main.zip"),
             ),
             (
                 repo.to_string(),
+                Some("master".to_string()),
                 format!("https://github.com/{owner}/{repo}/archive/refs/heads/master.zip"),
             ),
         ];
     }
 
-    vec![("extension".to_string(), cleaned.to_string())]
+    if cleaned.contains("gitlab.com") && parts.len() >= 5 {
+        let owner = parts[parts.len() - 2];
+        let repo = parts[parts.len() - 1];
+        if let Some(b) = branch.map(str::trim).filter(|s| !s.is_empty()) {
+            return vec![(
+                repo.to_string(),
+                Some(b.to_string()),
+                format!("https://gitlab.com/{owner}/{repo}/-/archive/{b}/{repo}-{b}.zip"),
+            )];
+        }
+        return vec![
+            (
+                repo.to_string(),
+                Some("main".to_string()),
+                format!("https://gitlab.com/{owner}/{repo}/-/archive/main/{repo}-main.zip"),
+            ),
+            (
+                repo.to_string(),
+                Some("master".to_string()),
+                format!("https://gitlab.com/{owner}/{repo}/-/archive/master/{repo}-master.zip"),
+            ),
+        ];
+    }
+
+    vec![(
+        parts.last().copied().unwrap_or("extension").to_string(),
+        branch
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string),
+        if cleaned.ends_with(".zip") {
+            cleaned.to_string()
+        } else {
+            format!("{cleaned}/archive.zip")
+        },
+    )]
+}
+
+/// Converts a GitHub repo URL into downloadable `(hint, zip_url)` candidates.
+pub fn github_zip_candidates(repo_url: &str, branch: Option<&str>) -> Vec<(String, String)> {
+    repo_zip_candidates(repo_url, branch)
+        .into_iter()
+        .map(|(hint, _, url)| (hint, url))
+        .collect()
+}
+
+/// Returns candidate `(branch_opt, raw_manifest_url, optional_commit_sha_api_url)` tuples
+/// for checking whether a remote extension repository has a newer version or commit.
+pub fn remote_manifest_candidates(
+    repo_url: &str,
+    branch: Option<&str>,
+) -> Vec<(Option<String>, String, Option<String>)> {
+    let cleaned = repo_url
+        .trim()
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
+    let parts: Vec<&str> = cleaned.split('/').collect();
+    let branches: Vec<&str> = match branch.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(b) => vec![b],
+        None => vec!["main", "master"],
+    };
+
+    if cleaned.contains("github.com") && parts.len() >= 5 {
+        let owner = parts[parts.len() - 2];
+        let repo = parts[parts.len() - 1];
+        return branches
+            .into_iter()
+            .map(|b| {
+                (
+                    Some(b.to_string()),
+                    format!("https://raw.githubusercontent.com/{owner}/{repo}/{b}/manifest.json"),
+                    Some(format!(
+                        "https://api.github.com/repos/{owner}/{repo}/commits/{b}"
+                    )),
+                )
+            })
+            .collect();
+    }
+
+    if cleaned.contains("gitlab.com") && parts.len() >= 5 {
+        let owner = parts[parts.len() - 2];
+        let repo = parts[parts.len() - 1];
+        return branches
+            .into_iter()
+            .map(|b| {
+                (
+                    Some(b.to_string()),
+                    format!("https://gitlab.com/{owner}/{repo}/-/raw/{b}/manifest.json"),
+                    None,
+                )
+            })
+            .collect();
+    }
+
+    if cleaned.starts_with("http://") || cleaned.starts_with("https://") {
+        // Generic / self-hosted HTTP repository base (also used in E2E tests)
+        let manifest_url = if cleaned.ends_with("/manifest.json") {
+            cleaned.to_string()
+        } else {
+            format!("{cleaned}/manifest.json")
+        };
+        return vec![(
+            branch
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string),
+            manifest_url,
+            None,
+        )];
+    }
+
+    Vec::new()
+}
+
+/// Compares two version strings (`4.13.2` vs `4.13.1`, `v2.10.0` vs `2.2.20`).
+/// Returns `true` when `remote` is strictly newer than `local` (or differs when non-numeric).
+pub fn version_is_newer(remote: &str, local: &str) -> bool {
+    let r = remote.trim().trim_start_matches(['v', 'V']);
+    let l = local.trim().trim_start_matches(['v', 'V']);
+    if r.is_empty() {
+        return false;
+    }
+    if l.is_empty() {
+        return true;
+    }
+    if r == l {
+        return false;
+    }
+
+    let parse_nums = |s: &str| -> Option<Vec<u64>> {
+        let core = s.split(['-', '+']).next().unwrap_or(s);
+        let nums: Option<Vec<u64>> = core.split('.').map(|p| p.parse::<u64>().ok()).collect();
+        nums.filter(|v| !v.is_empty())
+    };
+
+    if let (Some(rn), Some(ln)) = (parse_nums(r), parse_nums(l)) {
+        let max_len = rn.len().max(ln.len());
+        for i in 0..max_len {
+            let rv = *rn.get(i).unwrap_or(&0);
+            let lv = *ln.get(i).unwrap_or(&0);
+            if rv != lv {
+                return rv > lv;
+            }
+        }
+        return r != l;
+    }
+
+    r != l
 }
 
 #[cfg(test)]
@@ -1101,5 +1368,15 @@ import { generateRaw, saveChat, getSlideToggleOptions } from '/script.js';
         assert!(out.contains("from '/compat/st-shim/f-localStorage.js'"));
         assert!(out.contains("from '/compat/st-shim/script.js'"));
         assert!(!out.contains("?need="));
+    }
+
+    #[test]
+    fn compares_semver_extension_versions_accurately() {
+        use super::version_is_newer;
+        assert!(version_is_newer("4.13.2", "4.13.1"));
+        assert!(version_is_newer("v2.10.0", "2.2.20"));
+        assert!(!version_is_newer("4.13.1", "4.13.1"));
+        assert!(!version_is_newer("4.13.0", "4.13.1"));
+        assert!(version_is_newer("1.0.0", ""));
     }
 }

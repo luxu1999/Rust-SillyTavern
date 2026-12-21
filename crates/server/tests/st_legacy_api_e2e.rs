@@ -290,3 +290,166 @@ async fn st_legacy_api_and_extra_macros_end_to_end() {
     server.shutdown().await;
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn extension_check_updates_single_update_and_batch_update_e2e() {
+    use std::io::Write as _;
+    use std::sync::{Arc, Mutex};
+
+    use axum::Router;
+    use axum::extract::State as AxumState;
+    use axum::routing::get;
+    use tokio::net::TcpListener;
+
+    fn make_ext_zip(name: &str, version: &str) -> Vec<u8> {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let opts = zip::write::SimpleFileOptions::default();
+            z.start_file(format!("{name}-main/manifest.json"), opts)
+                .unwrap();
+            let manifest = json!({
+                "display_name": name,
+                "version": version,
+                "js": "index.js",
+                "author": "tester"
+            });
+            z.write_all(manifest.to_string().as_bytes()).unwrap();
+            z.start_file(format!("{name}-main/index.js"), opts).unwrap();
+            z.write_all(format!("export const ver = '{version}';").as_bytes())
+                .unwrap();
+            z.finish().unwrap();
+        }
+        buf.into_inner()
+    }
+
+    let remote_ver = Arc::new(Mutex::new("1.0.0".to_string()));
+    let mock_app = Router::new()
+        .route(
+            "/alpha/manifest.json",
+            get(|AxumState(ver): AxumState<Arc<Mutex<String>>>| async move {
+                let v = ver.lock().unwrap().clone();
+                json!({ "display_name": "Alpha Ext", "version": v, "js": "index.js" }).to_string()
+            }),
+        )
+        .route(
+            "/alpha/archive.zip",
+            get(|AxumState(ver): AxumState<Arc<Mutex<String>>>| async move {
+                let v = ver.lock().unwrap().clone();
+                make_ext_zip("Alpha Ext", &v)
+            }),
+        )
+        .route(
+            "/beta/manifest.json",
+            get(|AxumState(ver): AxumState<Arc<Mutex<String>>>| async move {
+                let v = ver.lock().unwrap().clone();
+                json!({ "display_name": "Beta Ext", "version": v, "js": "index.js" }).to_string()
+            }),
+        )
+        .route(
+            "/beta/archive.zip",
+            get(|AxumState(ver): AxumState<Arc<Mutex<String>>>| async move {
+                let v = ver.lock().unwrap().clone();
+                make_ext_zip("Beta Ext", &v)
+            }),
+        )
+        .with_state(Arc::clone(&remote_ver));
+
+    let mock_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_addr = mock_listener.local_addr().unwrap();
+    let mock_handle = tokio::spawn(async move {
+        let _ = axum::serve(mock_listener, mock_app).await;
+    });
+    let mock_base = format!("http://127.0.0.1:{}", mock_addr.port());
+
+    let tmp = std::env::temp_dir().join(format!("rst_ext_upd_e2e_{}", uuid::Uuid::new_v4()));
+    let paths = AppPaths::new(&tmp);
+    let storage = Storage::open(&paths).expect("open storage");
+    let server = spawn_loopback(paths, storage, ServerConfig::default())
+        .await
+        .expect("spawn server");
+    let base = server.base_url();
+    let token = server.session_token.as_str().to_string();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+
+    // Install both Alpha & Beta at v1.0.0
+    for name in ["alpha", "beta"] {
+        let res = client
+            .post(format!("{base}/api/extensions/install-url"))
+            .header("x-rst-token", &token)
+            .json(&json!({ "url": format!("{mock_base}/{name}") }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+    }
+
+    // Check updates at v1.0.0 -> both should be up_to_date
+    let checks_v1: Value = client
+        .post(format!("{base}/api/extensions/check-updates"))
+        .header("x-rst-token", &token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let arr1 = checks_v1.as_array().unwrap();
+    assert_eq!(arr1.len(), 2);
+    assert!(
+        arr1.iter()
+            .all(|s| s["has_update"] == false && s["status"] == "up_to_date")
+    );
+
+    // Bump remote version to 1.2.0 -> both should now report update_available
+    *remote_ver.lock().unwrap() = "1.2.0".to_string();
+    let checks_v2: Value = client
+        .post(format!("{base}/api/extensions/check-updates"))
+        .header("x-rst-token", &token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let arr2 = checks_v2.as_array().unwrap();
+    assert!(
+        arr2.iter()
+            .all(|s| s["has_update"] == true && s["remote_version"] == "1.2.0")
+    );
+
+    // 1) Update single extension (`alpha`)
+    let upd_alpha: Value = client
+        .post(format!("{base}/api/extensions/alpha/update"))
+        .header("x-rst-token", &token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(upd_alpha["version"], "1.2.0");
+
+    // 2) Batch update remaining (`update-all` auto-detects only `beta` still needs update)
+    let batch: Value = client
+        .post(format!("{base}/api/extensions/update-all"))
+        .header("x-rst-token", &token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(batch["updated"].as_array().map(Vec::len), Some(1));
+    assert_eq!(batch["updated"][0]["id"], "beta");
+    assert_eq!(batch["updated"][0]["version"], "1.2.0");
+    assert_eq!(batch["failed"].as_array().map(Vec::len), Some(0));
+
+    mock_handle.abort();
+    server.shutdown().await;
+    let _ = std::fs::remove_dir_all(&tmp);
+}

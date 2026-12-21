@@ -777,9 +777,12 @@ export async function loadThirdPartyExtensions(
         }
       }
 
-      if (ext.js_entry && !loadedJsUrls.has(ext.js_entry)) {
-        await import(/* @vite-ignore */ ext.js_entry);
-        loadedJsUrls.add(ext.js_entry);
+      if (ext.js_entry) {
+        const versionedUrl = `${ext.js_entry}?v=${ext.installed_at || 0}`;
+        if (!loadedJsUrls.has(versionedUrl)) {
+          await import(/* @vite-ignore */ versionedUrl);
+          loadedJsUrls.add(versionedUrl);
+        }
       }
 
       results[ext.id] = { id: ext.id, status: 'loaded' };

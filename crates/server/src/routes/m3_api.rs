@@ -1,7 +1,10 @@
+use std::time::Duration;
+
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Multipart, Path, Query, State};
 use axum::response::Response;
+use futures_util::future::join_all;
 use http::{HeaderValue, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,9 +16,12 @@ use rst_storage::{ChatSummaryData, StoredChatDetail, StoredChatSummary, StoredGr
 
 use crate::AppState;
 use crate::extensions::{
-    InstalledExtension, github_zip_candidates, install_extension_from_zip,
-    list_installed_extensions, map_direct_st_script_path, rewrite_legacy_st_imports_for_file,
+    BatchUpdateResult, ExtensionManifest, ExtensionUpdateFailure, ExtensionUpdateStatus,
+    InstalledExtension, get_installed_extension, install_extension_from_zip,
+    install_extension_from_zip_with_meta, list_installed_extensions, map_direct_st_script_path,
+    remote_manifest_candidates, repo_zip_candidates, rewrite_legacy_st_imports_for_file,
     safe_ext_dir, serve_st_shim_module_with_needs, set_extension_enabled, uninstall_extension,
+    version_is_newer,
 };
 use crate::routes::generate::{LlmConnectionInput, resolve_llm_config_public};
 use crate::routes::{ApiResult, api_err, internal_err};
@@ -141,24 +147,175 @@ pub struct InstallExtensionUrlPayload {
     pub branch: Option<String>,
 }
 
-pub async fn install_extension_url(
-    State(state): State<AppState>,
-    Json(payload): Json<InstallExtensionUrlPayload>,
-) -> ApiResult<Json<InstalledExtension>> {
-    let candidates = github_zip_candidates(&payload.url, payload.branch.as_deref());
-    let client = reqwest::Client::builder()
-        .user_agent("Rust-SillyTavern/0.1")
-        .build()
-        .map_err(internal_err)?;
+async fn fetch_remote_commit_sha(client: &reqwest::Client, sha_url: &str) -> Option<String> {
+    let resp = client
+        .get(sha_url)
+        .header("Accept", "application/vnd.github.sha")
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let text = resp.text().await.ok()?;
+    let trimmed = text.trim();
+    if trimmed.len() >= 7 && trimmed.len() <= 64 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
 
+async fn check_single_extension_update(
+    client: &reqwest::Client,
+    ext: InstalledExtension,
+) -> ExtensionUpdateStatus {
+    let Some(source_url) = ext.source_url.clone().filter(|s| !s.trim().is_empty()) else {
+        return ExtensionUpdateStatus {
+            id: ext.id,
+            display_name: ext.display_name,
+            local_version: ext.version,
+            remote_version: None,
+            local_commit: ext.commit_sha,
+            remote_commit: None,
+            branch: ext.branch,
+            source_url: None,
+            has_update: false,
+            can_update: false,
+            status: "no_source".to_string(),
+            error: None,
+        };
+    };
+
+    let candidates = remote_manifest_candidates(&source_url, ext.branch.as_deref());
+    if candidates.is_empty() {
+        return ExtensionUpdateStatus {
+            id: ext.id,
+            display_name: ext.display_name,
+            local_version: ext.version,
+            remote_version: None,
+            local_commit: ext.commit_sha,
+            remote_commit: None,
+            branch: ext.branch,
+            source_url: Some(source_url),
+            has_update: false,
+            can_update: false,
+            status: "no_source".to_string(),
+            error: None,
+        };
+    }
+
+    let mut last_err = "failed to fetch remote manifest.json".to_string();
+    for (branch_opt, manifest_url, sha_api_opt) in candidates {
+        match client.get(&manifest_url).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                let raw = match resp.text().await {
+                    Ok(t) => t,
+                    Err(e) => {
+                        last_err = e.to_string();
+                        continue;
+                    }
+                };
+                let remote_manifest: ExtensionManifest = match serde_json::from_str(&raw) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        last_err = format!("invalid remote manifest.json: {e}");
+                        continue;
+                    }
+                };
+                let remote_commit = match sha_api_opt {
+                    Some(ref sha_url) => fetch_remote_commit_sha(client, sha_url).await,
+                    None => None,
+                };
+                let remote_ver = remote_manifest.version.trim().to_string();
+                let ver_newer = version_is_newer(&remote_ver, &ext.version);
+                let commit_newer = match (&remote_commit, &ext.commit_sha) {
+                    (Some(rc), Some(lc)) if !rc.is_empty() && !lc.is_empty() => rc != lc,
+                    _ => false,
+                };
+                let has_update = ver_newer || commit_newer;
+
+                return ExtensionUpdateStatus {
+                    id: ext.id,
+                    display_name: ext.display_name,
+                    local_version: ext.version,
+                    remote_version: if remote_ver.is_empty() {
+                        None
+                    } else {
+                        Some(remote_ver)
+                    },
+                    local_commit: ext.commit_sha,
+                    remote_commit,
+                    branch: branch_opt.or(ext.branch),
+                    source_url: Some(source_url),
+                    has_update,
+                    can_update: true,
+                    status: if has_update {
+                        "update_available".to_string()
+                    } else {
+                        "up_to_date".to_string()
+                    },
+                    error: None,
+                };
+            }
+            Ok(resp) => {
+                last_err = format!("HTTP {} from {}", resp.status().as_u16(), manifest_url);
+            }
+            Err(err) => {
+                last_err = err.to_string();
+            }
+        }
+    }
+
+    ExtensionUpdateStatus {
+        id: ext.id,
+        display_name: ext.display_name,
+        local_version: ext.version,
+        remote_version: None,
+        local_commit: ext.commit_sha,
+        remote_commit: None,
+        branch: ext.branch,
+        source_url: Some(source_url),
+        has_update: false,
+        can_update: true,
+        status: "error".to_string(),
+        error: Some(last_err),
+    }
+}
+
+async fn perform_extension_update_by_id(
+    state: &AppState,
+    client: &reqwest::Client,
+    id: &str,
+) -> Result<InstalledExtension, String> {
+    let paths_read = state.paths.clone();
+    let id_read = id.to_string();
+    let existing =
+        tokio::task::spawn_blocking(move || get_installed_extension(&paths_read, &id_read))
+            .await
+            .map_err(|e| e.to_string())??
+            .ok_or_else(|| format!("extension '{id}' not found"))?;
+
+    let source_url = existing
+        .source_url
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| {
+            format!(
+                "extension '{}' has no remote source URL",
+                existing.display_name
+            )
+        })?;
+
+    let candidates = repo_zip_candidates(&source_url, existing.branch.as_deref());
     let mut last_err = "no candidate download URLs".to_string();
-    let mut downloaded: Option<(String, Vec<u8>)> = None;
+    let mut downloaded: Option<(Option<String>, Vec<u8>)> = None;
 
-    for (hint, zip_url) in candidates {
+    for (_hint, branch_opt, zip_url) in candidates {
         match client.get(&zip_url).send().await {
             Ok(resp) if resp.status().is_success() => {
                 if let Ok(bytes) = resp.bytes().await {
-                    downloaded = Some((hint, bytes.to_vec()));
+                    downloaded = Some((branch_opt, bytes.to_vec()));
                     break;
                 }
             }
@@ -171,18 +328,203 @@ pub async fn install_extension_url(
         }
     }
 
-    let (hint, zip_bytes) = downloaded.ok_or_else(|| api_err(StatusCode::BAD_GATEWAY, last_err))?;
+    let (resolved_branch, zip_bytes) = downloaded.ok_or(last_err)?;
+
+    // Best-effort capture of remote commit SHA for GitHub repos so future checks detect untagged commits too
+    let remote_sha = if let Some((_, _, Some(sha_url))) =
+        remote_manifest_candidates(&source_url, resolved_branch.as_deref())
+            .into_iter()
+            .next()
+    {
+        fetch_remote_commit_sha(client, &sha_url).await
+    } else {
+        None
+    };
+
+    let paths_write = state.paths.clone();
+    let id_write = existing.id.clone();
+    let enabled = existing.enabled;
+    tokio::task::spawn_blocking(move || {
+        install_extension_from_zip_with_meta(
+            &paths_write,
+            &id_write,
+            Some(source_url),
+            resolved_branch,
+            remote_sha,
+            Some(enabled),
+            &zip_bytes,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+pub async fn install_extension_url(
+    State(state): State<AppState>,
+    Json(payload): Json<InstallExtensionUrlPayload>,
+) -> ApiResult<Json<InstalledExtension>> {
+    let candidates = repo_zip_candidates(&payload.url, payload.branch.as_deref());
+    let client = reqwest::Client::builder()
+        .user_agent("Rust-SillyTavern/0.1")
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(internal_err)?;
+
+    let mut last_err = "no candidate download URLs".to_string();
+    let mut downloaded: Option<(String, Option<String>, Vec<u8>)> = None;
+
+    for (hint, branch_opt, zip_url) in candidates {
+        match client.get(&zip_url).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(bytes) = resp.bytes().await {
+                    downloaded = Some((hint, branch_opt, bytes.to_vec()));
+                    break;
+                }
+            }
+            Ok(resp) => {
+                last_err = format!("HTTP {} from {}", resp.status().as_u16(), zip_url);
+            }
+            Err(err) => {
+                last_err = err.to_string();
+            }
+        }
+    }
+
+    let (hint, resolved_branch, zip_bytes) =
+        downloaded.ok_or_else(|| api_err(StatusCode::BAD_GATEWAY, last_err))?;
+    let remote_sha = if let Some((_, _, Some(sha_url))) =
+        remote_manifest_candidates(&payload.url, resolved_branch.as_deref())
+            .into_iter()
+            .next()
+    {
+        fetch_remote_commit_sha(&client, &sha_url).await
+    } else {
+        None
+    };
+
     let paths = state.paths.clone();
     let source_url = Some(payload.url);
 
     let ext = tokio::task::spawn_blocking(move || {
-        install_extension_from_zip(&paths, &hint, source_url, &zip_bytes)
+        install_extension_from_zip_with_meta(
+            &paths,
+            &hint,
+            source_url,
+            resolved_branch,
+            remote_sha,
+            None,
+            &zip_bytes,
+        )
     })
     .await
     .map_err(internal_err)?
     .map_err(|m| api_err(StatusCode::BAD_REQUEST, m))?;
 
     Ok(Json(ext))
+}
+
+pub async fn check_extensions_updates(
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<ExtensionUpdateStatus>>> {
+    let paths = state.paths.clone();
+    let list = tokio::task::spawn_blocking(move || list_installed_extensions(&paths))
+        .await
+        .map_err(internal_err)?
+        .map_err(internal_err)?;
+
+    let client = reqwest::Client::builder()
+        .user_agent("Rust-SillyTavern/0.1")
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(internal_err)?;
+
+    let checks = list
+        .into_iter()
+        .map(|ext| check_single_extension_update(&client, ext));
+    let statuses = join_all(checks).await;
+    Ok(Json(statuses))
+}
+
+pub async fn update_single_extension(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<InstalledExtension>> {
+    let client = reqwest::Client::builder()
+        .user_agent("Rust-SillyTavern/0.1")
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(internal_err)?;
+
+    let updated = perform_extension_update_by_id(&state, &client, &id)
+        .await
+        .map_err(|m| api_err(StatusCode::BAD_GATEWAY, m))?;
+    Ok(Json(updated))
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct BatchUpdatePayload {
+    #[serde(default)]
+    pub ids: Vec<String>,
+}
+
+pub async fn update_all_extensions(
+    State(state): State<AppState>,
+    payload: Option<Json<BatchUpdatePayload>>,
+) -> ApiResult<Json<BatchUpdateResult>> {
+    let requested_ids = payload.map(|p| p.0.ids).unwrap_or_default();
+    let paths = state.paths.clone();
+    let installed = tokio::task::spawn_blocking(move || list_installed_extensions(&paths))
+        .await
+        .map_err(internal_err)?
+        .map_err(internal_err)?;
+
+    let client = reqwest::Client::builder()
+        .user_agent("Rust-SillyTavern/0.1")
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(internal_err)?;
+
+    let mut target_ids: Vec<String> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+
+    if !requested_ids.is_empty() {
+        target_ids = requested_ids;
+    } else {
+        // Check all installed extensions first and only update those with available updates
+        let check_client = reqwest::Client::builder()
+            .user_agent("Rust-SillyTavern/0.1")
+            .timeout(Duration::from_secs(12))
+            .build()
+            .map_err(internal_err)?;
+        let statuses = join_all(
+            installed
+                .into_iter()
+                .map(|ext| check_single_extension_update(&check_client, ext)),
+        )
+        .await;
+        for st in statuses {
+            if st.has_update && st.can_update {
+                target_ids.push(st.id);
+            } else {
+                skipped.push(st.id);
+            }
+        }
+    }
+
+    let mut updated = Vec::new();
+    let mut failed = Vec::new();
+    for id in target_ids {
+        match perform_extension_update_by_id(&state, &client, &id).await {
+            Ok(ext) => updated.push(ext),
+            Err(error) => failed.push(ExtensionUpdateFailure { id, error }),
+        }
+    }
+
+    Ok(Json(BatchUpdateResult {
+        updated,
+        skipped,
+        failed,
+    }))
 }
 
 pub async fn install_extension_zip(

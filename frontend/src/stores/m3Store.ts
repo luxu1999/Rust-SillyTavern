@@ -3,7 +3,9 @@ import { api } from '@/api/client';
 import {
   m3Api,
   type BackupFileEntry,
+  type BatchUpdateResult,
   type ChatSummaryData,
+  type ExtensionUpdateStatus,
   type ImageAttachment,
   type InstalledExtension,
   type StoredGroup,
@@ -18,6 +20,9 @@ import {
 interface M3State {
   extensions: InstalledExtension[];
   extensionLoadStatus: Record<string, ExtensionLoadResult>;
+  extensionUpdates: Record<string, ExtensionUpdateStatus>;
+  checkingExtensionUpdates: boolean;
+  updatingExtensionIds: string[];
   legacyCompatEnabled: boolean;
   groups: StoredGroup[];
   activeGroupId: string | null;
@@ -28,6 +33,9 @@ interface M3State {
 
   bootstrapM3: () => Promise<void>;
   refreshExtensions: () => Promise<void>;
+  checkExtensionUpdates: () => Promise<ExtensionUpdateStatus[]>;
+  updateSingleExtension: (id: string) => Promise<InstalledExtension>;
+  updateBatchExtensions: (ids?: string[]) => Promise<BatchUpdateResult>;
   refreshGroups: () => Promise<void>;
   refreshBackups: () => Promise<void>;
   refreshChatSummary: (chatId: string | null) => Promise<void>;
@@ -45,6 +53,9 @@ const DEFAULT_SUMMARY: ChatSummaryData = { text: '', depth: 2, enabled: true };
 export const useM3Store = create<M3State>((set, get) => ({
   extensions: [],
   extensionLoadStatus: {},
+  extensionUpdates: {},
+  checkingExtensionUpdates: false,
+  updatingExtensionIds: [],
   legacyCompatEnabled: true,
   groups: [],
   activeGroupId: null,
@@ -85,6 +96,101 @@ export const useM3Store = create<M3State>((set, get) => ({
     if (get().legacyCompatEnabled) {
       const loadStatus = await loadThirdPartyExtensions(extensions, true);
       set({ extensionLoadStatus: loadStatus });
+    }
+  },
+
+  checkExtensionUpdates: async () => {
+    set({ checkingExtensionUpdates: true });
+    try {
+      const statuses = await m3Api.checkExtensionUpdates();
+      const map: Record<string, ExtensionUpdateStatus> = {};
+      for (const st of statuses) {
+        map[st.id] = st;
+      }
+      set({ extensionUpdates: map });
+      return statuses;
+    } finally {
+      set({ checkingExtensionUpdates: false });
+    }
+  },
+
+  updateSingleExtension: async (id) => {
+    set((s) => ({
+      updatingExtensionIds: s.updatingExtensionIds.includes(id)
+        ? s.updatingExtensionIds
+        : [...s.updatingExtensionIds, id],
+    }));
+    try {
+      const updated = await m3Api.updateExtension(id);
+      await get().refreshExtensions();
+      set((s) => {
+        const prev = s.extensionUpdates[id];
+        return {
+          extensionUpdates: {
+            ...s.extensionUpdates,
+            [id]: {
+              id: updated.id,
+              display_name: updated.display_name,
+              local_version: updated.version,
+              remote_version: updated.version || prev?.remote_version || null,
+              local_commit: updated.commit_sha ?? null,
+              remote_commit: updated.commit_sha ?? null,
+              branch: updated.branch ?? prev?.branch ?? null,
+              source_url: updated.source_url,
+              has_update: false,
+              can_update: Boolean(updated.source_url),
+              status: 'up_to_date',
+              error: null,
+            },
+          },
+        };
+      });
+      return updated;
+    } finally {
+      set((s) => ({
+        updatingExtensionIds: s.updatingExtensionIds.filter((x) => x !== id),
+      }));
+    }
+  },
+
+  updateBatchExtensions: async (ids) => {
+    const targetIds =
+      ids && ids.length > 0
+        ? ids
+        : Object.values(get().extensionUpdates)
+            .filter((u) => u.has_update && u.can_update)
+            .map((u) => u.id);
+    set((s) => ({
+      updatingExtensionIds: Array.from(new Set([...s.updatingExtensionIds, ...targetIds])),
+    }));
+    try {
+      const result = await m3Api.updateAllExtensions(ids);
+      await get().refreshExtensions();
+      set((s) => {
+        const nextUpdates = { ...s.extensionUpdates };
+        for (const ext of result.updated) {
+          nextUpdates[ext.id] = {
+            id: ext.id,
+            display_name: ext.display_name,
+            local_version: ext.version,
+            remote_version: ext.version || null,
+            local_commit: ext.commit_sha ?? null,
+            remote_commit: ext.commit_sha ?? null,
+            branch: ext.branch ?? null,
+            source_url: ext.source_url,
+            has_update: false,
+            can_update: Boolean(ext.source_url),
+            status: 'up_to_date',
+            error: null,
+          };
+        }
+        return { extensionUpdates: nextUpdates };
+      });
+      return result;
+    } finally {
+      set((s) => ({
+        updatingExtensionIds: s.updatingExtensionIds.filter((x) => !targetIds.includes(x)),
+      }));
     }
   },
 

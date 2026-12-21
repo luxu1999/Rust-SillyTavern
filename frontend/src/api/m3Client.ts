@@ -10,12 +10,35 @@ export interface InstalledExtension {
   display_name: string;
   enabled: boolean;
   source_url: string | null;
+  branch?: string | null;
+  commit_sha?: string | null;
   version: string;
   author: string;
   js_entry: string | null;
   css_entry: string | null;
   loading_order: number;
   installed_at: number;
+}
+
+export interface ExtensionUpdateStatus {
+  id: string;
+  display_name: string;
+  local_version: string;
+  remote_version: string | null;
+  local_commit: string | null;
+  remote_commit: string | null;
+  branch: string | null;
+  source_url: string | null;
+  has_update: boolean;
+  can_update: boolean;
+  status: 'update_available' | 'up_to_date' | 'no_source' | 'error';
+  error: string | null;
+}
+
+export interface BatchUpdateResult {
+  updated: InstalledExtension[];
+  skipped: string[];
+  failed: Array<{ id: string; error: string }>;
 }
 
 export interface StoredGroup {
@@ -117,6 +140,19 @@ export const m3Api = {
     reqJson<InstalledExtension>(`/api/extensions/${encodeURIComponent(id)}/toggle`, {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
+    }),
+  checkExtensionUpdates: () =>
+    reqJson<ExtensionUpdateStatus[]>('/api/extensions/check-updates', {
+      method: 'POST',
+    }),
+  updateExtension: (id: string) =>
+    reqJson<InstalledExtension>(`/api/extensions/${encodeURIComponent(id)}/update`, {
+      method: 'POST',
+    }),
+  updateAllExtensions: (ids?: string[]) =>
+    reqJson<BatchUpdateResult>('/api/extensions/update-all', {
+      method: 'POST',
+      body: JSON.stringify({ ids: ids ?? [] }),
     }),
   deleteExtension: (id: string) =>
     reqJson<{ deleted: boolean }>(`/api/extensions/${encodeURIComponent(id)}`, {

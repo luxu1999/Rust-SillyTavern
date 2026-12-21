@@ -174,7 +174,19 @@ pub fn api_router() -> Router<AppState> {
             "/extensions/install-zip",
             post(m3_api::install_extension_zip),
         )
+        .route(
+            "/extensions/check-updates",
+            post(m3_api::check_extensions_updates),
+        )
+        .route(
+            "/extensions/update-all",
+            post(m3_api::update_all_extensions),
+        )
         .route("/extensions/{id}/toggle", put(m3_api::toggle_extension))
+        .route(
+            "/extensions/{id}/update",
+            post(m3_api::update_single_extension),
+        )
         .route(
             "/extensions/{id}",
             axum::routing::delete(m3_api::delete_extension),

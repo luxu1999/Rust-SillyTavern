@@ -23,6 +23,7 @@ const DEFAULT_SMART_VARS: Record<string, string> = {
   '--rst-card-bg': 'rgba(0, 0, 0, 0.2)',
   '--rst-muted': '#94a3b8',
   '--rst-success': '#4ade80',
+  '--rst-warning': '#fbbf24',
   '--rst-danger': '#f87171',
 };
 
@@ -142,6 +143,7 @@ export function applyThemePreset(theme: ThemePreset | null) {
     root.style.setProperty('--rst-card-bg', 'rgba(255, 250, 240, 0.85)');
     root.style.setProperty('--rst-muted', '#6b6258');
     root.style.setProperty('--rst-success', '#15803d');
+    root.style.setProperty('--rst-warning', '#b45309');
     root.style.setProperty('--rst-danger', '#dc2626');
     if (parseRgbaAlpha(theme.border_color) <= 0.05) {
       root.style.setProperty('--SmartThemeBorderColor', 'rgba(139, 90, 43, 0.22)');
