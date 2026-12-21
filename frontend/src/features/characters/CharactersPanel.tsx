@@ -31,6 +31,7 @@ export function CharactersPanel() {
   const characters = useAppStore((s) => s.characters);
   const refreshCharacters = useAppStore((s) => s.refreshCharacters);
   const selectCharacterAndOpenChat = useAppStore((s) => s.selectCharacterAndOpenChat);
+  const createNewChat = useAppStore((s) => s.createNewChat);
   const showToast = useM2Store((s) => s.showToast);
   const groups = useM3Store((s) => s.groups);
 
@@ -467,9 +468,9 @@ export function CharactersPanel() {
               <div className="flex shrink-0 items-center gap-0.5">
                 <button
                   type="button"
-                  title={zh ? '开始/打开对话' : 'Open chat'}
+                  title={zh ? '与该角色新建聊天' : 'Start new chat with character'}
                   onClick={async () => {
-                    await selectCharacterAndOpenChat(ch.id);
+                    await createNewChat({ characterId: ch.id });
                     closeDrawer();
                   }}
                   className="rounded p-1.5 text-[var(--rst-accent)] hover:bg-white/10"

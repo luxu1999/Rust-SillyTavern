@@ -72,6 +72,7 @@ interface AppDataState {
   selectCharacterAndOpenChat: (characterId: string) => Promise<void>;
   openGroupChat: (groupId: string) => Promise<void>;
   openChat: (chatId: string) => Promise<void>;
+  createNewChat: (opts?: { characterId?: string | null; title?: string }) => Promise<void>;
   createNewChatForActiveChar: () => Promise<void>;
   closeChatToWelcome: () => void;
 
@@ -293,6 +294,28 @@ export const useAppStore = create<AppDataState>((set, get) => ({
     }
     set({ activeChat: detail, activeCharacter: character, lastError: null });
     void stEventSource.emit(ST_EVENT_TYPES.CHAT_CHANGED, detail.id);
+  },
+
+  createNewChat: async (opts) => {
+    const { personas, activePersonaId } = get();
+    const persona = personas.find((p) => p.id === activePersonaId);
+    useM3Store.getState().setActiveGroupId(null);
+    let character: StoredCharacter | null = null;
+    if (opts?.characterId) {
+      try {
+        character = await api.getCharacter(opts.characterId);
+      } catch {
+        character = null;
+      }
+    }
+    const created = await api.createChat({
+      character_id: character?.id ?? null,
+      title: opts?.title?.trim() || undefined,
+      user_name: persona?.name || 'User',
+    });
+    await get().refreshChats();
+    set({ activeCharacter: character, activeChat: created, lastError: null });
+    void stEventSource.emit(ST_EVENT_TYPES.CHAT_CHANGED, created.id);
   },
 
   createNewChatForActiveChar: async () => {

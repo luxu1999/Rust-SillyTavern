@@ -70,7 +70,7 @@ export function ChatStage() {
 
   const openChat = useAppStore((s) => s.openChat);
   const selectCharacterAndOpenChat = useAppStore((s) => s.selectCharacterAndOpenChat);
-  const createNewChatForActiveChar = useAppStore((s) => s.createNewChatForActiveChar);
+  const createNewChat = useAppStore((s) => s.createNewChat);
   const closeChatToWelcome = useAppStore((s) => s.closeChatToWelcome);
   const refreshChats = useAppStore((s) => s.refreshChats);
   const sendUserMessageAndGenerate = useAppStore((s) => s.sendUserMessageAndGenerate);
@@ -123,6 +123,10 @@ export function ChatStage() {
     messageCount: number;
   } | null>(null);
   const [importingJsonl, setImportingJsonl] = useState(false);
+  const [newChatOpen, setNewChatOpen] = useState(false);
+  const [newChatTitle, setNewChatTitle] = useState('');
+  const [newChatCharId, setNewChatCharId] = useState<string>('');
+  const [creatingChat, setCreatingChat] = useState(false);
   const scrollParentRef = useRef<HTMLDivElement>(null);
   const jsonlInputRef = useRef<HTMLInputElement>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
@@ -458,6 +462,35 @@ export function ChatStage() {
     }
   };
 
+  const openNewChatCreator = () => {
+    setNewChatTitle('');
+    setNewChatCharId(activeCharacter?.id ?? '');
+    setNewChatOpen(true);
+  };
+
+  const handleConfirmCreateChat = async () => {
+    if (creatingChat) return;
+    setCreatingChat(true);
+    try {
+      await createNewChat({
+        characterId: newChatCharId || null,
+        title: newChatTitle.trim() || undefined,
+      });
+      setNewChatOpen(false);
+      setNewChatTitle('');
+      showToast(zh ? '已新建聊天并进入对话' : 'Created and opened new chat', 'success');
+    } catch (err) {
+      showToast(
+        zh
+          ? `新建聊天失败：${err instanceof Error ? err.message : String(err)}`
+          : `Failed to create chat: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
+    } finally {
+      setCreatingChat(false);
+    }
+  };
+
   const handleConfirmImportJsonl = async () => {
     if (!pendingJsonl || importingJsonl) return;
     setImportingJsonl(true);
@@ -706,12 +739,12 @@ export function ChatStage() {
                 </button>
                 <button
                   type="button"
-                  title={zh ? '开启新对话' : 'New Chat'}
-                  onClick={() => void createNewChatForActiveChar()}
-                  className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-1 text-[11px] hover:border-[var(--rst-accent)]"
+                  title={zh ? '新建聊天' : 'New Chat'}
+                  onClick={openNewChatCreator}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--rst-accent)]/50 bg-[var(--rst-accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--SmartThemeBodyColor)] hover:border-[var(--rst-accent)]"
                 >
-                  <MessageSquarePlus className="h-3.5 w-3.5" />
-                  <span className="hidden lg:inline">{zh ? '新对话' : 'New'}</span>
+                  <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                  <span>{zh ? '新建聊天' : 'New Chat'}</span>
                 </button>
                 <a
                   href={`/api/chats/${encodeURIComponent(activeChat.id)}/export`}
@@ -722,6 +755,19 @@ export function ChatStage() {
                   <span className="hidden xl:inline">{zh ? '导出' : 'Export'}</span>
                 </a>
               </>
+            )}
+
+            {!activeChat && (
+              <button
+                id="rst-new-chat-btn"
+                type="button"
+                title={zh ? '新建聊天对话' : 'Create New Chat'}
+                onClick={openNewChatCreator}
+                className="inline-flex items-center gap-1 rounded border border-[var(--rst-accent)] bg-[var(--rst-accent)] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs transition hover:brightness-110"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5" />
+                <span>{zh ? '新建聊天' : 'New Chat'}</span>
+              </button>
             )}
 
             <button
@@ -890,6 +936,82 @@ export function ChatStage() {
           </div>
         )}
 
+        {/* Quick New Chat Creator Bar */}
+        {newChatOpen && (
+          <div
+            id="rst-new-chat-bar"
+            className="space-y-2 border-b border-[var(--rst-accent)] bg-[var(--rst-accent-soft)] px-4 py-3 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-[var(--SmartThemeBodyColor)]">
+                <MessageSquarePlus className="h-4 w-4 text-[var(--rst-accent)]" />
+                <span>{zh ? '新建聊天' : 'New Chat'}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={creatingChat}
+                  onClick={() => setNewChatOpen(false)}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2.5 py-1 hover:border-[var(--rst-accent)]"
+                >
+                  <X className="h-3.5 w-3.5" /> {zh ? '取消' : 'Cancel'}
+                </button>
+                <button
+                  id="rst-confirm-new-chat-btn"
+                  type="button"
+                  disabled={creatingChat}
+                  onClick={() => void handleConfirmCreateChat()}
+                  className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1 font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                >
+                  {creatingChat ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Check className="h-3.5 w-3.5" />
+                  )}
+                  {creatingChat
+                    ? zh
+                      ? '创建中…'
+                      : 'Creating…'
+                    : zh
+                      ? '确认新建并进入'
+                      : 'Create & Open'}
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                value={newChatTitle}
+                onChange={(e) => setNewChatTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleConfirmCreateChat();
+                  } else if (e.key === 'Escape') {
+                    setNewChatOpen(false);
+                  }
+                }}
+                autoFocus
+                placeholder={zh ? '聊天标题（留空自动命名）…' : 'Chat title (optional)…'}
+                className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2.5 py-1.5 text-xs text-[var(--SmartThemeBodyColor)]"
+              />
+              <select
+                value={newChatCharId}
+                onChange={(e) => setNewChatCharId(e.target.value)}
+                className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2.5 py-1.5 text-xs text-[var(--SmartThemeBodyColor)]"
+              >
+                <option value="">
+                  {zh ? '自由对话（不绑定角色卡）' : 'Free Chat (No Character Card)'}
+                </option>
+                {characters.map((ch) => (
+                  <option key={ch.id} value={ch.id}>
+                    {zh ? `角色卡：${ch.name}` : `Character: ${ch.name}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+
         {/* Pending JSONL Chat Import Confirmation Bar */}
         {pendingJsonl && (
           <div className="space-y-2 border-b border-[var(--rst-accent)] bg-[var(--rst-accent-soft)] px-4 py-3 text-xs">
@@ -961,14 +1083,34 @@ export function ChatStage() {
           {!activeChat ? (
             <div className="space-y-5">
               <section className="space-y-2.5">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--rst-muted)]">
-                  {zh ? `最近聊天 (${chats.length})` : `Recent Chats (${chats.length})`}
-                </h2>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--rst-muted)]">
+                    {zh ? `最近聊天 (${chats.length})` : `Recent Chats (${chats.length})`}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={openNewChatCreator}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--rst-accent)]/50 bg-[var(--rst-accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--SmartThemeBodyColor)] transition hover:border-[var(--rst-accent)]"
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? '新建聊天' : 'New Chat'}</span>
+                  </button>
+                </div>
                 {chats.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] p-6 text-center text-xs text-[var(--rst-muted)]">
-                    {zh
-                      ? '暂无聊天记录，点击顶栏「角色卡」开始对话，或点击右上角 JSONL 导入聊天记录。'
-                      : 'No chats yet. Pick a character from the top bar or import a .jsonl log.'}
+                  <div className="space-y-3 rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] p-6 text-center text-xs text-[var(--rst-muted)]">
+                    <div>
+                      {zh
+                        ? '暂无聊天记录，可以直接新建自由对话，或点击顶栏「角色卡」/ 右上角导入 JSONL 开始。'
+                        : 'No chats yet. Start a new chat directly, pick a character, or import a .jsonl log.'}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openNewChatCreator}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--rst-accent)] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:brightness-110"
+                    >
+                      <MessageSquarePlus className="h-3.5 w-3.5" />
+                      <span>{zh ? '立即新建聊天' : 'Start New Chat'}</span>
+                    </button>
                   </div>
                 ) : (
                   <div className="space-y-2.5">
@@ -1190,12 +1332,12 @@ export function ChatStage() {
                     type="button"
                     onClick={() => {
                       setOptionsMenuOpen(false);
-                      void createNewChatForActiveChar();
+                      openNewChatCreator();
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
                   >
                     <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
-                    <span>{zh ? '开启新对话' : 'Start New Chat'}</span>
+                    <span>{zh ? '新建聊天' : 'New Chat'}</span>
                   </button>
                   <button
                     type="button"
@@ -1294,6 +1436,17 @@ export function ChatStage() {
                 </div>
               ) : (
                 <div className="mt-1 space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOptionsMenuOpen(false);
+                      openNewChatCreator();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? '新建聊天' : 'New Chat'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
