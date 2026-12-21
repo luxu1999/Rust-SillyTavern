@@ -11,8 +11,20 @@ import {
   Loader2,
   FileJson,
   Sliders,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  Search,
+  Copy,
+  Edit3,
 } from 'lucide-react';
-import { api, type ChatCompletionPreset, type PromptRole, type StoredPreset } from '@/api/client';
+import {
+  api,
+  type ChatCompletionPreset,
+  type PromptItem,
+  type PromptRole,
+  type StoredPreset,
+} from '@/api/client';
 import { StatusBanner, type InlineFeedback } from '@/components/StatusBanner';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
@@ -51,6 +63,8 @@ export function AiConfigPanel() {
   const [pendingImport, setPendingImport] = useState<PendingPresetImport | null>(null);
   const [importing, setImporting] = useState(false);
   const [feedback, setFeedback] = useState<InlineFeedback | null>(null);
+  const [expandedPromptId, setExpandedPromptId] = useState<string | null>(null);
+  const [promptSearch, setPromptSearch] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
   const zh = locale === 'zh-CN';
 
@@ -177,8 +191,104 @@ export function AiConfigPanel() {
     setDirty(true);
   };
 
+  const updatePromptItem = (identifier: string, patch: Partial<PromptItem>) => {
+    if (!loaded) return;
+    const exists = loaded.preset.prompts.some((p) => p.identifier === identifier);
+    const nextPrompts = exists
+      ? loaded.preset.prompts.map((p) => (p.identifier === identifier ? { ...p, ...patch } : p))
+      : [
+          ...loaded.preset.prompts,
+          { identifier, name: identifier, role: 'system', content: '', ...patch },
+        ];
+    setLoaded({
+      ...loaded,
+      preset: { ...loaded.preset, prompts: nextPrompts },
+    });
+    setDirty(true);
+  };
+
+  const handleAddPromptEntry = () => {
+    if (!loaded) return;
+    const newId = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const newPrompt: PromptItem = {
+      identifier: newId,
+      name: zh ? '新自定义提示词条目' : 'New Custom Prompt',
+      enabled: true,
+      role: 'system',
+      content: '',
+      system_prompt: false,
+      marker: false,
+      injection_position: 0,
+      injection_depth: 4,
+      injection_order: 100,
+    };
+    const { group, order } = getActiveOrderList(loaded.preset);
+    const nextOrder = [...order, { identifier: newId, enabled: true }];
+    const nextGroups = group
+      ? loaded.preset.prompt_order.map((g) =>
+          g.character_id === group.character_id ? { ...g, order: nextOrder } : g,
+        )
+      : [{ character_id: 100001, order: nextOrder }];
+    setLoaded({
+      ...loaded,
+      preset: {
+        ...loaded.preset,
+        prompts: [...loaded.preset.prompts, newPrompt],
+        prompt_order: nextGroups,
+      },
+    });
+    setExpandedPromptId(newId);
+    setPromptSearch('');
+    setDirty(true);
+  };
+
+  const handleDeletePromptEntry = (identifier: string) => {
+    if (!loaded) return;
+    const target = loaded.preset.prompts.find((p) => p.identifier === identifier);
+    if (target?.marker || target?.system_prompt) return;
+    const nextPrompts = loaded.preset.prompts.filter((p) => p.identifier !== identifier);
+    const nextGroups = loaded.preset.prompt_order.map((g) => ({
+      ...g,
+      order: g.order.filter((o) => o.identifier !== identifier),
+    }));
+    setLoaded({
+      ...loaded,
+      preset: {
+        ...loaded.preset,
+        prompts: nextPrompts,
+        prompt_order: nextGroups,
+      },
+    });
+    if (expandedPromptId === identifier) setExpandedPromptId(null);
+    setDirty(true);
+  };
+
   const promptMap = new Map((loaded?.preset.prompts ?? []).map((p) => [p.identifier, p]));
   const activeOrder = loaded ? getActiveOrderList(loaded.preset).order : [];
+  const promptQueryLower = promptSearch.trim().toLowerCase();
+  const visibleOrderItems = activeOrder
+    .map((entry, idx) => ({ entry, idx, item: promptMap.get(entry.identifier) }))
+    .filter(({ entry, item }) => {
+      if (!promptQueryLower) return true;
+      const label = (item?.name || entry.identifier).toLowerCase();
+      const body = (item?.content || '').toLowerCase();
+      return (
+        label.includes(promptQueryLower) ||
+        entry.identifier.toLowerCase().includes(promptQueryLower) ||
+        body.includes(promptQueryLower)
+      );
+    });
+
+  const MARKER_HINTS_ZH: Record<string, string> = {
+    worldInfoBefore: '动态占位符：自动插入设置为「角色定义前」的已触发世界书条目。',
+    worldInfoAfter: '动态占位符：自动插入设置为「角色定义后」的已触发世界书条目。',
+    personaDescription: '动态占位符：自动插入当前启用的用户人设描述 ({{persona}})。',
+    charDescription: '动态占位符：自动插入当前角色卡的「角色描述 (Description)」。',
+    charPersonality: '动态占位符：自动插入当前角色卡的「性格摘要 (Personality)」。',
+    scenario: '动态占位符：自动插入当前角色卡的「场景设定 (Scenario)」。',
+    dialogueExamples: '动态占位符：自动插入当前角色卡的「对话示例 (mes_example)」。',
+    chatHistory: '动态占位符：自动插入当前对话的历史聊天楼层。',
+  };
 
   return (
     <div className="space-y-4 text-xs">
@@ -818,82 +928,368 @@ export function AiConfigPanel() {
         />
       </div>
 
-      {/* Prompt Manager List */}
+      {/* Prompt Manager List (with full inline viewer & editor) */}
       {loaded && activeOrder.length > 0 && (
-        <div className="space-y-1.5 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
-          <div className="mb-1 flex items-center justify-between">
-            <span className="font-semibold text-[var(--SmartThemeBodyColor)]">
-              Prompt Manager ({activeOrder.filter((o) => o.enabled).length}/{activeOrder.length})
-            </span>
-            <span className="text-[10px] text-[var(--rst-muted)]">
-              {zh ? '修改后点击上方保存图标' : 'Click Save above to persist'}
-            </span>
-          </div>
-          <div className="max-h-72 space-y-1 overflow-y-auto pr-1">
-            {activeOrder.map((entry, idx) => {
-              const item = promptMap.get(entry.identifier);
-              const label = item?.name || entry.identifier;
-              return (
-                <div
-                  key={`${entry.identifier}-${idx}`}
-                  className="flex items-center justify-between gap-2 rounded border border-white/5 bg-black/25 px-2 py-1"
+        <div className="space-y-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="font-semibold text-[var(--SmartThemeBodyColor)]">
+                Prompt Manager ({activeOrder.filter((o) => o.enabled).length}/{activeOrder.length})
+              </span>
+              <span className="ml-2 text-[10px] text-[var(--rst-muted)]">
+                {zh ? '点击任意条目即可查看/编辑正文，改完点顶部「保存修改」' : 'Click any item to inspect or edit'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleAddPromptEntry}
+                className="inline-flex items-center gap-1 rounded border border-[var(--rst-accent)]/60 bg-[var(--rst-accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--rst-accent)] hover:brightness-110"
+              >
+                <Plus className="h-3 w-3" />
+                {zh ? '新增条目' : 'Add Prompt'}
+              </button>
+              {dirty && (
+                <button
+                  type="button"
+                  onClick={() => void handleSavePreset()}
+                  className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-2.5 py-1 text-[11px] font-semibold text-white hover:brightness-110"
                 >
-                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={entry.enabled}
-                      onChange={() =>
-                        mutateOrder((arr) =>
-                          arr.map((it, i) => (i === idx ? { ...it, enabled: !it.enabled } : it)),
-                        )
-                      }
-                    />
-                    <span
-                      className={[
-                        'truncate text-[11px]',
-                        entry.enabled
-                          ? 'text-[var(--SmartThemeBodyColor)]'
-                          : 'text-[var(--rst-muted)] line-through',
-                      ].join(' ')}
-                    >
-                      {label}
-                    </span>
-                  </label>
-                  <div className="flex shrink-0 items-center gap-0.5">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() =>
-                        mutateOrder((arr) => {
-                          if (idx <= 0) return arr;
-                          const copy = [...arr];
-                          [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
-                          return copy;
-                        })
-                      }
-                      className="rounded p-0.5 text-[var(--rst-muted)] hover:bg-white/10 disabled:opacity-30"
-                    >
-                      <ArrowUp className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === activeOrder.length - 1}
-                      onClick={() =>
-                        mutateOrder((arr) => {
-                          if (idx >= arr.length - 1) return arr;
-                          const copy = [...arr];
-                          [copy[idx], copy[idx + 1]] = [copy[idx + 1], copy[idx]];
-                          return copy;
-                        })
-                      }
-                      className="rounded p-0.5 text-[var(--rst-muted)] hover:bg-white/10 disabled:opacity-30"
-                    >
-                      <ArrowDown className="h-3 w-3" />
-                    </button>
+                  <Save className="h-3 w-3" />
+                  {zh ? '保存修改' : 'Save'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--rst-muted)]" />
+            <input
+              value={promptSearch}
+              onChange={(e) => setPromptSearch(e.target.value)}
+              placeholder={
+                zh
+                  ? '搜索条目名称或提示词正文（如：用户偏好 / 用户行为）…'
+                  : 'Search prompt name or content…'
+              }
+              className="w-full rounded-md border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] py-1.5 pl-8 pr-7 text-[11px] text-[var(--SmartThemeBodyColor)] focus:border-[var(--rst-accent)] focus:outline-none"
+            />
+            {promptSearch && (
+              <button
+                type="button"
+                onClick={() => setPromptSearch('')}
+                className="absolute right-2 top-1.5 rounded p-0.5 text-[var(--rst-muted)] hover:text-[var(--SmartThemeBodyColor)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="max-h-[34rem] space-y-1.5 overflow-y-auto pr-1">
+            {visibleOrderItems.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] p-4 text-center text-[11px] text-[var(--rst-muted)]">
+                {zh ? '没有匹配的提示词条目。' : 'No matching prompt entries.'}
+              </div>
+            ) : (
+              visibleOrderItems.map(({ entry, idx, item }) => {
+                const label = item?.name || entry.identifier;
+                const isMarker = Boolean(item?.marker);
+                const isExpanded = expandedPromptId === entry.identifier;
+                const rawContent = item?.content ?? '';
+                const charLen = rawContent.trim().length;
+                const isInChat = item?.injection_position === 1;
+                const roleLabel = (item?.role || 'system').toUpperCase();
+
+                return (
+                  <div
+                    key={`${entry.identifier}-${idx}`}
+                    className={[
+                      'rounded-lg border transition',
+                      isExpanded
+                        ? 'border-[var(--rst-accent)] bg-[var(--rst-bar-bg)]'
+                        : 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)]',
+                    ].join(' ')}
+                  >
+                    <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={entry.enabled}
+                          onChange={() =>
+                            mutateOrder((arr) =>
+                              arr.map((it, i) => (i === idx ? { ...it, enabled: !it.enabled } : it)),
+                            )
+                          }
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedPromptId((cur) =>
+                              cur === entry.identifier ? null : entry.identifier,
+                            )
+                          }
+                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                        >
+                          {isExpanded ? (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--rst-accent)]" />
+                          ) : (
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--rst-muted)]" />
+                          )}
+                          <span
+                            className={[
+                              'truncate text-[11px] font-medium',
+                              entry.enabled
+                                ? 'text-[var(--SmartThemeBodyColor)]'
+                                : 'text-[var(--rst-muted)] line-through',
+                            ].join(' ')}
+                          >
+                            {label}
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        {isMarker ? (
+                          <span className="rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-1.5 py-0.2 text-[10px] text-[var(--rst-muted)]">
+                            {zh ? '占位符' : 'Marker'}
+                          </span>
+                        ) : (
+                          <>
+                            {isInChat && (
+                              <span className="rounded border border-[var(--rst-accent)]/40 bg-[var(--rst-accent-soft)] px-1 py-0.2 font-mono text-[10px] text-[var(--rst-accent)]">
+                                @D{item?.injection_depth ?? 4}
+                              </span>
+                            )}
+                            <span className="rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-1.5 py-0.2 font-mono text-[10px] text-[var(--rst-muted)]">
+                              {charLen > 0 ? `${charLen}${zh ? '字' : 'c'}` : zh ? '空/分组' : 'empty'}
+                            </span>
+                          </>
+                        )}
+
+                        <button
+                          type="button"
+                          title={zh ? '查看 / 编辑内容' : 'Inspect / Edit'}
+                          onClick={() =>
+                            setExpandedPromptId((cur) =>
+                              cur === entry.identifier ? null : entry.identifier,
+                            )
+                          }
+                          className={[
+                            'rounded p-1 transition',
+                            isExpanded
+                              ? 'bg-[var(--rst-accent-soft)] text-[var(--rst-accent)]'
+                              : 'text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)] hover:text-[var(--SmartThemeBodyColor)]',
+                          ].join(' ')}
+                        >
+                          <Edit3 className="h-3 w-3" />
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          title={zh ? '上移' : 'Move Up'}
+                          onClick={() =>
+                            mutateOrder((arr) => {
+                              if (idx <= 0) return arr;
+                              const copy = [...arr];
+                              [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                              return copy;
+                            })
+                          }
+                          className="rounded p-0.5 text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)] disabled:opacity-30"
+                        >
+                          <ArrowUp className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === activeOrder.length - 1}
+                          title={zh ? '下移' : 'Move Down'}
+                          onClick={() =>
+                            mutateOrder((arr) => {
+                              if (idx >= arr.length - 1) return arr;
+                              const copy = [...arr];
+                              [copy[idx], copy[idx + 1]] = [copy[idx + 1], copy[idx]];
+                              return copy;
+                            })
+                          }
+                          className="rounded p-0.5 text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)] disabled:opacity-30"
+                        >
+                          <ArrowDown className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Expanded Prompt Viewer / Editor */}
+                    {isExpanded && (
+                      <div className="space-y-2 border-t border-[var(--SmartThemeBorderColor)] p-2.5 text-[11px]">
+                        {isMarker ? (
+                          <div className="space-y-1 text-[var(--rst-muted)]">
+                            <div className="font-mono text-[10px]">
+                              identifier: <code>{entry.identifier}</code>
+                            </div>
+                            <p className="leading-relaxed text-[var(--SmartThemeBodyColor)]">
+                              {MARKER_HINTS_ZH[entry.identifier] ||
+                                (zh
+                                  ? '这是预设的内置动态占位符，实际发送时会自动替换为对应的系统/角色/历史内容。'
+                                  : 'Built-in dynamic prompt marker populated automatically during assembly.')}
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-mono text-[10px] text-[var(--rst-muted)]">
+                                ID: {entry.identifier} · {roleLabel}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {rawContent && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await navigator.clipboard.writeText(rawContent);
+                                        showToast(zh ? '已复制该条目正文' : 'Copied prompt content', 'success');
+                                      } catch {
+                                        showToast(zh ? '复制失败' : 'Copy failed', 'error');
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-0.5 text-[10px] hover:border-[var(--rst-accent)]"
+                                  >
+                                    <Copy className="h-3 w-3" />
+                                    {zh ? '复制' : 'Copy'}
+                                  </button>
+                                )}
+                                {!item?.system_prompt && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeletePromptEntry(entry.identifier)}
+                                    className="inline-flex items-center gap-1 rounded border border-red-500/35 bg-red-500/10 px-2 py-0.5 text-[10px] text-red-500 hover:bg-red-500/20"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                    {zh ? '删除条目' : 'Delete'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <label className="block space-y-0.5">
+                                <span className="text-[10px] text-[var(--rst-muted)]">
+                                  {zh ? '条目名称' : 'Name'}
+                                </span>
+                                <input
+                                  value={item?.name ?? ''}
+                                  onChange={(e) =>
+                                    updatePromptItem(entry.identifier, { name: e.target.value })
+                                  }
+                                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1 text-[11px] text-[var(--SmartThemeBodyColor)] focus:border-[var(--rst-accent)] focus:outline-none"
+                                />
+                              </label>
+
+                              <label className="block space-y-0.5">
+                                <span className="text-[10px] text-[var(--rst-muted)]">
+                                  {zh ? '角色 (Role)' : 'Role'}
+                                </span>
+                                <select
+                                  value={item?.role ?? 'system'}
+                                  onChange={(e) =>
+                                    updatePromptItem(entry.identifier, { role: e.target.value })
+                                  }
+                                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1 text-[11px] text-[var(--SmartThemeBodyColor)] focus:border-[var(--rst-accent)] focus:outline-none"
+                                >
+                                  <option value="system">System</option>
+                                  <option value="user">User</option>
+                                  <option value="assistant">Assistant</option>
+                                </select>
+                              </label>
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                              <label className="block space-y-0.5 sm:col-span-1">
+                                <span className="text-[10px] text-[var(--rst-muted)]">
+                                  {zh ? '注入位置' : 'Position'}
+                                </span>
+                                <select
+                                  value={item?.injection_position ?? 0}
+                                  onChange={(e) =>
+                                    updatePromptItem(entry.identifier, {
+                                      injection_position: Number(e.target.value),
+                                    })
+                                  }
+                                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1 text-[11px] text-[var(--SmartThemeBodyColor)] focus:border-[var(--rst-accent)] focus:outline-none"
+                                >
+                                  <option value={0}>{zh ? '相对顺序 (0)' : 'Relative (0)'}</option>
+                                  <option value={1}>{zh ? '聊天深度 (1 · @D)' : 'In-Chat (1)'}</option>
+                                </select>
+                              </label>
+
+                              <label className="block space-y-0.5">
+                                <span className="text-[10px] text-[var(--rst-muted)]">
+                                  {zh ? '深度 (@D)' : 'Depth'}
+                                </span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={999}
+                                  disabled={!isInChat}
+                                  value={item?.injection_depth ?? 4}
+                                  onChange={(e) =>
+                                    updatePromptItem(entry.identifier, {
+                                      injection_depth: Math.max(0, Number(e.target.value) || 0),
+                                    })
+                                  }
+                                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1 font-mono text-[11px] text-[var(--SmartThemeBodyColor)] disabled:opacity-40"
+                                />
+                              </label>
+
+                              <label className="block space-y-0.5">
+                                <span className="text-[10px] text-[var(--rst-muted)]">
+                                  {zh ? '排序权重 (Order)' : 'Order'}
+                                </span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={9999}
+                                  disabled={!isInChat}
+                                  value={item?.injection_order ?? 100}
+                                  onChange={(e) =>
+                                    updatePromptItem(entry.identifier, {
+                                      injection_order: Math.max(0, Number(e.target.value) || 0),
+                                    })
+                                  }
+                                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1 font-mono text-[11px] text-[var(--SmartThemeBodyColor)] disabled:opacity-40"
+                                />
+                              </label>
+                            </div>
+
+                            <label className="block space-y-1">
+                              <div className="flex items-center justify-between text-[10px] text-[var(--rst-muted)]">
+                                <span>{zh ? '提示词正文 (Content)' : 'Prompt Content'}</span>
+                                <span className="font-mono">
+                                  {rawContent.length} {zh ? '字' : 'chars'}
+                                </span>
+                              </div>
+                              <textarea
+                                rows={Math.min(14, Math.max(4, rawContent.split('\n').length + 1))}
+                                value={rawContent}
+                                onChange={(e) =>
+                                  updatePromptItem(entry.identifier, { content: e.target.value })
+                                }
+                                placeholder={
+                                  zh
+                                    ? '该条目当前无正文（可能是分组标题分隔条），可在此直接输入提示词内容…'
+                                    : 'Empty (divider or blank entry). Type prompt content here…'
+                                }
+                                className="w-full rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] p-2 font-mono text-[11px] leading-relaxed text-[var(--SmartThemeBodyColor)] focus:border-[var(--rst-accent)] focus:outline-none"
+                              />
+                            </label>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
       )}

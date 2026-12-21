@@ -214,22 +214,68 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
         }
     }
 
-    if let Some(an) = input.author_note {
+    // Inject Persona description at depth (`position == 4`) or around Author's Note (`position == 2 | 3`)
+    if let Some(p) = input.persona
+        && !p.description.trim().is_empty()
+        && p.position == 4
+    {
+        let p_role = match p.role {
+            1 => PromptRole::User,
+            2 => PromptRole::Assistant,
+            _ => PromptRole::System,
+        };
+        let expanded = expand_macros(&p.description, &mut macro_ctx);
+        if !expanded.trim().is_empty() {
+            depth_injections.push(DepthInjection {
+                depth: p.depth,
+                order: 100,
+                role: p_role,
+                content: expanded,
+                comment: "Persona Description (@D)".to_string(),
+            });
+        }
+    }
+
+    let persona_top_an = input
+        .persona
+        .filter(|p| p.position == 2 && !p.description.trim().is_empty())
+        .map(|p| expand_macros(&p.description, &mut macro_ctx));
+    let persona_bottom_an = input
+        .persona
+        .filter(|p| p.position == 3 && !p.description.trim().is_empty())
+        .map(|p| expand_macros(&p.description, &mut macro_ctx));
+
+    if input.author_note.is_some() || persona_top_an.is_some() || persona_bottom_an.is_some() {
         let mut an_parts = Vec::new();
+        if let Some(top) = persona_top_an
+            && !top.trim().is_empty()
+        {
+            an_parts.push(top);
+        }
         if !wi_eval.before_an.is_empty() {
             an_parts.push(wi_eval.before_an.join("\n"));
         }
-        if !an.content.trim().is_empty() {
+        if let Some(an) = input.author_note
+            && !an.content.trim().is_empty()
+        {
             an_parts.push(expand_macros(&an.content, &mut macro_ctx));
         }
         if !wi_eval.after_an.is_empty() {
             an_parts.push(wi_eval.after_an.join("\n"));
         }
+        if let Some(bottom) = persona_bottom_an
+            && !bottom.trim().is_empty()
+        {
+            an_parts.push(bottom);
+        }
         if !an_parts.is_empty() {
             depth_injections.push(DepthInjection {
-                depth: an.depth,
+                depth: input.author_note.map(|a| a.depth).unwrap_or(4),
                 order: 100,
-                role: an.role,
+                role: input
+                    .author_note
+                    .map(|a| a.role)
+                    .unwrap_or(PromptRole::System),
                 content: an_parts.join("\n"),
                 comment: "Author's Note".to_string(),
             });
@@ -469,7 +515,7 @@ fn resolve_marker_or_content(
             }
         }
         "personaDescription" => persona
-            .filter(|p| !p.description.trim().is_empty())
+            .filter(|p| p.position == 0 && !p.description.trim().is_empty())
             .map(|p| expand_macros(&p.description, macro_ctx)),
         "charDescription" => character
             .filter(|c| !c.data.description.trim().is_empty())
