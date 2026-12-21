@@ -2,6 +2,7 @@ import { api } from '@/api/client';
 import type { ExtensionPromptInjection, InstalledExtension } from '@/api/m3Client';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
+import { useM3Store } from '@/stores/m3Store';
 import { useUiStore } from '@/stores/uiStore';
 
 export const ST_EVENT_TYPES = {
@@ -145,9 +146,85 @@ export async function hydrateExtensionSettings() {
   }
 }
 
+async function runGenerateRawViaRust(input: unknown): Promise<string> {
+  const opts =
+    typeof input === 'string'
+      ? { prompt: input }
+      : ((input ?? {}) as {
+          prompt?: string;
+          systemPrompt?: string;
+          prefill?: string;
+          maxTokens?: number;
+          responseLength?: number;
+        });
+  const prompt = String(opts.prompt ?? '').trim();
+  if (!prompt) return '';
+
+  const conn = useAppStore.getState().connection;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const devToken = import.meta.env.VITE_DEV_TOKEN as string | undefined;
+  if (devToken) headers['x-rst-token'] = devToken;
+
+  const res = await fetch('/api/llm/generate-raw', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers,
+    body: JSON.stringify({
+      llm: {
+        provider: conn.provider,
+        base_url: conn.base_url,
+        model: conn.model,
+      },
+      system_prompt: opts.systemPrompt ?? null,
+      prompt,
+      prefill: opts.prefill ?? null,
+      max_tokens: opts.maxTokens ?? opts.responseLength ?? null,
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => `HTTP ${res.status}`);
+    throw new Error(errText || `HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as { text?: string };
+  return data.text ?? '';
+}
+
+interface CompatChatMessage {
+  _rst_id?: number;
+  name: string;
+  is_user: boolean;
+  is_system: boolean;
+  mes: string;
+  swipes: string[];
+  swipe_id: number;
+  extra: Record<string, unknown>;
+}
+
+let lastBuiltChatShadow: CompatChatMessage[] = [];
+
+async function saveCompatChatChanges() {
+  const active = useAppStore.getState().activeChat;
+  if (!active || lastBuiltChatShadow.length === 0) return;
+  const origById = new Map(active.messages.map((m) => [m.id, m]));
+  let dirty = false;
+  for (const item of lastBuiltChatShadow) {
+    if (typeof item._rst_id !== 'number') continue;
+    const orig = origById.get(item._rst_id);
+    if (orig && orig.content !== item.mes) {
+      await api.patchMessage(item._rst_id, { content: item.mes });
+      dirty = true;
+    }
+  }
+  if (dirty) {
+    await useAppStore.getState().openChat(active.id);
+  }
+}
+
 export function buildStContext() {
   const appState = useAppStore.getState();
-  const chat = (appState.activeChat?.messages ?? []).map((m) => ({
+  const m3State = useM3Store.getState();
+  const chat: CompatChatMessage[] = (appState.activeChat?.messages ?? []).map((m) => ({
+    _rst_id: m.id,
     name: m.name,
     is_user: m.role === 'user',
     is_system: m.is_hidden || m.role === 'system',
@@ -156,6 +233,7 @@ export function buildStContext() {
     swipe_id: m.swipe_id,
     extra: { reasoning: m.reasoning ?? '' },
   }));
+  lastBuiltChatShadow = chat;
   const characters = appState.characters.map((c) => ({
     name: c.name,
     avatar: c.avatar_file,
@@ -167,6 +245,10 @@ export function buildStContext() {
   return {
     chat,
     characters,
+    groups: m3State.groups,
+    groupId: m3State.activeGroupId,
+    chatMetadata: chatMetadataBag,
+    maxContext: 32768,
     characterId: appState.activeCharacter
       ? Math.max(
           0,
@@ -178,6 +260,28 @@ export function buildStContext() {
     name2: appState.activeCharacter?.name || appState.activeChat?.header.character_name || 'Assistant',
     extensionSettings: extensionSettingsBag,
     saveSettingsDebounced,
+    saveChat: saveCompatChatChanges,
+    saveMetadata: async () => {},
+    generateRaw: runGenerateRawViaRust,
+    generateQuietPrompt: (opts: unknown) => runGenerateRawViaRust(opts),
+    macros: {
+      registry: {
+        registerMacro: (name: string, def: unknown) => {
+          registeredMacros.set(name, def);
+        },
+        unregisterMacro: (name: string) => {
+          registeredMacros.delete(name);
+        },
+        getMacro: (name: string) => registeredMacros.get(name),
+        listMacros: () => Array.from(registeredMacros.keys()),
+      },
+    },
+    registerMacro: (name: string, val: unknown) => {
+      registeredMacros.set(name, val);
+    },
+    unregisterMacro: (name: string) => {
+      registeredMacros.delete(name);
+    },
     eventSource: stEventSource,
     eventTypes: ST_EVENT_TYPES,
     setExtensionPrompt: (
@@ -210,9 +314,27 @@ export function buildStContext() {
       const s = useAppStore.getState();
       const charN = s.activeCharacter?.name || s.activeChat?.header.character_name || 'Assistant';
       const userN = s.personas.find((p) => p.id === s.activePersonaId)?.name || 'User';
-      return String(text ?? '')
+      let out = String(text ?? '')
         .replace(/\{\{char\}\}/gi, charN)
         .replace(/\{\{user\}\}/gi, userN);
+      for (const [k, def] of registeredMacros.entries()) {
+        const token = `{{${k}}}`;
+        if (!out.includes(token)) continue;
+        try {
+          let replacement = '';
+          if (typeof def === 'function') {
+            replacement = String((def as () => unknown)() ?? '');
+          } else if (def && typeof def === 'object' && 'handler' in def && typeof (def as { handler: unknown }).handler === 'function') {
+            replacement = String(((def as { handler: () => unknown }).handler)() ?? '');
+          } else {
+            replacement = String(def ?? '');
+          }
+          out = out.split(token).join(replacement);
+        } catch {
+          // ignore failing extension macro
+        }
+      }
+      return out;
     },
     callGenericPopup: async (content: unknown, type = 1, defaultVal = '') => {
       const msg = typeof content === 'string' ? content : String(content ?? '');
@@ -239,11 +361,19 @@ declare global {
   interface Window {
     SillyTavern?: { getContext: typeof buildStContext };
     __RST_ST_SHIM__?: Record<string, unknown>;
+    __RST_ST_LIB__?: Record<string, unknown>;
     $?: unknown;
     jQuery?: unknown;
     _?: unknown;
     Popper?: unknown;
     showdown?: unknown;
+    DOMPurify?: unknown;
+    Fuse?: unknown;
+    Handlebars?: unknown;
+    Bowser?: unknown;
+    moment?: unknown;
+    localforage?: unknown;
+    diff_match_patch?: unknown;
     toastr?: {
       success: (msg: string, title?: string) => void;
       info: (msg: string, title?: string) => void;
@@ -400,30 +530,54 @@ export async function installStCompatRuntime(enableJquery: boolean) {
     if (!window.jQuery) {
       loads.push(
         import('jquery').then((jqMod) => {
-          const jq = jqMod.default ?? jqMod;
+          const jq = (jqMod.default ?? jqMod) as {
+            fn?: Record<string, (...args: unknown[]) => unknown>;
+          };
+          // Polyfill classic SillyTavern jQuery plugins (select2 / jquery-ui / transit)
+          // so legacy extensions calling $(el).select2() / .sortable() / .draggable() never crash.
+          if (jq.fn) {
+            const chainableStub = function (this: unknown) {
+              return this;
+            };
+            for (const pluginName of [
+              'select2',
+              'sortable',
+              'draggable',
+              'droppable',
+              'resizable',
+              'dialog',
+              'tooltip',
+              'accordion',
+              'tabs',
+              'transition',
+              'cropper',
+              'izoomify',
+            ]) {
+              if (typeof jq.fn[pluginName] !== 'function') {
+                jq.fn[pluginName] = chainableStub;
+              }
+            }
+          }
           window.$ = jq;
           window.jQuery = jq;
         }),
       );
     }
-    if (!window._) {
+    if (!window.__RST_ST_LIB__) {
       loads.push(
-        import('lodash').then((lodashMod) => {
-          window._ = lodashMod.default ?? lodashMod;
-        }),
-      );
-    }
-    if (!window.Popper) {
-      loads.push(
-        import('@popperjs/core').then((popperMod) => {
-          window.Popper = popperMod;
-        }),
-      );
-    }
-    if (!window.showdown) {
-      loads.push(
-        import('showdown').then((showdownMod) => {
-          window.showdown = showdownMod.default ?? showdownMod;
+        import('@/compat/stLibBundle').then(({ buildStLibBundle }) => {
+          const libs = buildStLibBundle();
+          window.__RST_ST_LIB__ = { ...libs, hljs: window.hljs };
+          if (!window._) window._ = libs.lodash;
+          if (!window.Popper) window.Popper = libs.Popper;
+          if (!window.showdown) window.showdown = libs.showdown;
+          if (!window.DOMPurify) window.DOMPurify = libs.DOMPurify;
+          if (!window.Fuse) window.Fuse = libs.Fuse;
+          if (!window.Handlebars) window.Handlebars = libs.Handlebars;
+          if (!window.Bowser) window.Bowser = libs.Bowser;
+          if (!window.moment) window.moment = libs.moment;
+          if (!window.localforage) window.localforage = libs.localforage;
+          if (!window.diff_match_patch) window.diff_match_patch = libs.DiffMatchPatch;
         }),
       );
     }
@@ -463,6 +617,27 @@ export async function installStCompatRuntime(enableJquery: boolean) {
         mode === 'regenerate' || mode === 'continue' || mode === 'impersonate' ? mode : 'normal';
       await useAppStore.getState().runGenerate(m);
     },
+    generateRaw: runGenerateRawViaRust,
+    generateQuietPrompt: (opts: unknown) => runGenerateRawViaRust(opts),
+    saveChat: saveCompatChatChanges,
+    saveChatConditional: saveCompatChatChanges,
+    getSlideToggleOptions: () => ({ duration: 200, easing: 'swing' }),
+    doNavbarIconClick(this: HTMLElement | undefined, ev?: Event) {
+      const el = (this instanceof HTMLElement ? this : (ev?.currentTarget as HTMLElement | null)) ?? null;
+      const drawer = el?.closest('.drawer');
+      const content = drawer?.querySelector<HTMLElement>('.drawer-content');
+      if (!content) return;
+      const isOpen = content.classList.contains('openDrawer') || content.style.display === 'block';
+      if (isOpen) {
+        content.classList.remove('openDrawer');
+        content.classList.add('closedDrawer');
+        content.style.display = 'none';
+      } else {
+        content.classList.remove('closedDrawer');
+        content.classList.add('openDrawer');
+        content.style.display = 'block';
+      }
+    },
     stopGeneration: () => {
       void useAppStore.getState().abortActiveGeneration();
     },
@@ -470,7 +645,9 @@ export async function installStCompatRuntime(enableJquery: boolean) {
       const id = useAppStore.getState().activeChat?.id;
       if (id) await useAppStore.getState().openChat(id);
     },
-    saveChatConditional: async () => {},
+    get groups() {
+      return useM3Store.getState().groups;
+    },
     getCurrentLocale: () => useUiStore.getState().locale,
     getChatCompletionModel: () => useAppStore.getState().connection.model,
     getMaxContextSize: () => 32768,

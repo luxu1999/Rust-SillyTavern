@@ -154,12 +154,24 @@ pub fn build_router(
         .route("/__rst_auth", axum::routing::get(auth::bootstrap_session))
         .route("/version", axum::routing::get(serve_compat_version))
         .route(
+            "/lib.js",
+            axum::routing::get(routes::m3_api::serve_root_lib_js),
+        )
+        .route(
+            "/script.js",
+            axum::routing::get(routes::m3_api::serve_root_script_js),
+        )
+        .route(
             "/compat/st-shim/{module}",
             axum::routing::get(routes::m3_api::serve_compat_module),
         )
         .route(
             "/scripts/extensions/third-party/{ext_id}/{*file}",
             axum::routing::get(routes::m3_api::serve_third_party_extension_file),
+        )
+        .route(
+            "/scripts/{*module_path}",
+            axum::routing::get(routes::m3_api::serve_direct_st_script),
         )
         .nest("/api", api_router)
         .with_state(state);

@@ -209,8 +209,8 @@ fn map_legacy_specifier_for_depth(spec: &str, file_depth: usize) -> Option<&'sta
     }
 
     let core_rel: &str = if let Some(rest) = spec.strip_prefix('/') {
-        // Absolute root path: only intercept SillyTavern core files (`/script.js`, `/scripts/...`)
-        if rest == "script.js" || rest.starts_with("scripts/") {
+        // Absolute root path: intercept SillyTavern top-level `/script.js`, `/lib.js`, and `/scripts/...`
+        if rest == "script.js" || rest == "lib.js" || rest.starts_with("scripts/") {
             rest
         } else {
             return None;
@@ -232,6 +232,16 @@ fn map_legacy_specifier_for_depth(spec: &str, file_depth: usize) -> Option<&'sta
         return None;
     };
 
+    map_core_rel_to_slug(core_rel)
+}
+
+/// Maps a direct `/scripts/<module_path>` request to its ST-Compat shim slug.
+pub fn map_direct_st_script_path(module_path: &str) -> &'static str {
+    let prefixed = format!("scripts/{}", module_path.trim_start_matches('/'));
+    map_core_rel_to_slug(&prefixed).unwrap_or("generic")
+}
+
+fn map_core_rel_to_slug(core_rel: &str) -> Option<&'static str> {
     let without_query = core_rel.split('?').next().unwrap_or(core_rel);
     let trimmed_ext = without_query
         .trim_end_matches(".mjs")
@@ -248,8 +258,11 @@ fn map_legacy_specifier_for_depth(spec: &str, file_depth: usize) -> Option<&'sta
     let file_stem = no_scripts.rsplit('/').next()?;
     let mapped = match file_stem {
         "script" => "script",
+        "lib" => "lib",
         "extensions" => "extensions",
         "world-info" => "world-info",
+        "group-chats" => "group-chats",
+        "f-localStorage" => "f-localStorage",
         "slash-commands"
         | "SlashCommandParser"
         | "SlashCommand"
@@ -318,9 +331,15 @@ export const substituteParamsExtended = (...a) => S().substituteParams?.(...a) ?
 export const getRequestHeaders = (...a) => S().getRequestHeaders?.(...a) ?? { 'Content-Type': 'application/json' };
 export const sendMessageAsUser = (...a) => S().sendMessageAsUser?.(...a);
 export const Generate = (...a) => S().Generate?.(...a);
+export const generateRaw = (...a) => S().generateRaw?.(...a);
+export const generateQuietPrompt = (...a) => S().generateQuietPrompt?.(...a);
 export const stopGeneration = (...a) => S().stopGeneration?.(...a);
 export const reloadCurrentChat = (...a) => S().reloadCurrentChat?.(...a);
+export const saveChat = async (...a) => S().saveChat?.(...a);
 export const saveChatConditional = async (...a) => S().saveChatConditional?.(...a);
+export const getSlideToggleOptions = () => S().getSlideToggleOptions?.() ?? { duration: 200, easing: 'swing' };
+export const doNavbarIconClick = function (...a) { return S().doNavbarIconClick?.apply(this, a); };
+export const sendNarratorMessage = (...a) => S().sendNarratorMessage?.(...a);
 export const extension_prompt_types = { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 };
 export const extension_prompt_roles = { SYSTEM: 0, USER: 1, ASSISTANT: 2 };
 export const extension_prompts = new Proxy({}, {
@@ -398,9 +417,16 @@ export const extension_settings = new Proxy({}, {
 });
 export const getContext = (...a) => S().getContext?.(...a);
 export const saveMetadataDebounced = (...a) => S().saveMetadata?.(...a);
-export const renderExtensionTemplateAsync = async (extPath, tplName) => {
-  const res = await fetch(`/scripts/extensions/${extPath}/${tplName}.html`, { credentials: 'same-origin' });
-  return res.ok ? await res.text() : '';
+export const renderExtensionTemplateAsync = async (extPath, tplName, tplData) => {
+  const cleanExt = String(extPath ?? '').replace(/^\/+|\/+$/g, '');
+  const cleanTpl = String(tplName ?? '').replace(/^\/+/, '').replace(/\.html$/i, '');
+  const res = await fetch(`/scripts/extensions/${cleanExt}/${cleanTpl}.html`, { credentials: 'same-origin' });
+  if (!res.ok) return '';
+  let html = await res.text();
+  if (tplData && window.Handlebars?.compile) {
+    try { html = window.Handlebars.compile(html)(tplData); } catch { /* fallback to raw */ }
+  }
+  return html.replace(/^\s*(?:<!--[\s\S]*?-->\s*)+/, '').trim();
 };
 export const writeExtensionField = async () => {};
 export default { extensionTypes, extension_settings, getContext, renderExtensionTemplateAsync, saveMetadataDebounced };
@@ -590,7 +616,67 @@ export const power_user = new Proxy({}, {
 });
 export const persona_description_positions = { IN_PROMPT: 0, TOP_AN: 2, BOTTOM_AN: 3, AT_DEPTH: 4, NONE: 9 };
 export const flushEphemeralStoppingStrings = () => {};
-export default { power_user, persona_description_positions, flushEphemeralStoppingStrings };
+export const applyPowerUserSettings = () => {};
+export const getContextSettings = () => ({ story_string: '', example_separator: '***', chat_start: '***' });
+export const loadPowerUserSettings = () => power_user;
+export default { power_user, persona_description_positions, flushEphemeralStoppingStrings, applyPowerUserSettings, getContextSettings, loadPowerUserSettings };
+"#,
+        ),
+        "lib" => Some(
+            r#"const L = () => window.__RST_ST_LIB__ || {};
+export const lodash = new Proxy(function (...a) { return L().lodash?.(...a); }, { get: (_, k) => L().lodash?.[k] });
+export const Fuse = new Proxy(function (...a) { return L().Fuse ? new (L().Fuse)(...a) : null; }, {
+  construct: (_, a) => new (L().Fuse)(...a),
+  get: (_, k) => L().Fuse?.[k],
+});
+export const DOMPurify = new Proxy({}, { get: (_, k) => { const d = L().DOMPurify; const v = d?.[k]; return typeof v === 'function' ? v.bind(d) : v; } });
+export const hljs = new Proxy({}, { get: (_, k) => { const h = L().hljs || window.hljs; const v = h?.[k]; return typeof v === 'function' ? v.bind(h) : v; } });
+export const localforage = new Proxy({}, { get: (_, k) => { const lf = L().localforage; const v = lf?.[k]; return typeof v === 'function' ? v.bind(lf) : v; } });
+export const Handlebars = new Proxy({}, { get: (_, k) => { const hb = L().Handlebars; const v = hb?.[k]; return typeof v === 'function' ? v.bind(hb) : v; } });
+export const Bowser = new Proxy({}, { get: (_, k) => { const b = L().Bowser; const v = b?.[k]; return typeof v === 'function' ? v.bind(b) : v; } });
+export const DiffMatchPatch = new Proxy(function () {}, { construct: (_, a) => new (L().DiffMatchPatch)(...a), get: (_, k) => L().DiffMatchPatch?.[k] });
+export const showdown = new Proxy({}, { get: (_, k) => L().showdown?.[k] });
+export const moment = new Proxy(function (...a) { return L().moment?.(...a); }, { get: (_, k) => L().moment?.[k] });
+export const seedrandom = (...a) => L().seedrandom?.(...a);
+export const Popper = new Proxy({}, { get: (_, k) => L().Popper?.[k] });
+export const morphdom = (...a) => L().morphdom?.(...a);
+export const slideToggle = (...a) => L().slideToggle?.(...a);
+export const yaml = new Proxy({}, { get: (_, k) => { const y = L().yaml; const v = y?.[k]; return typeof v === 'function' ? v.bind(y) : v; } });
+export const gzipSync = (...a) => L().gzipSync?.(...a);
+export const gzip = (...a) => L().gzip?.(...a);
+export const sha256 = new Proxy(function (...a) { return L().sha256?.(...a); }, { get: (_, k) => L().sha256?.[k] });
+export const css = { parse: () => ({ stylesheet: { rules: [] } }), stringify: () => '' };
+export const isProbablyReaderable = () => false;
+export class Readability { constructor(doc) { this.doc = doc; } parse() { return null; } }
+export const SVGInject = async () => {};
+export const droll = { roll: () => ({ total: 1, rolls: [1], modifier: 0 }) };
+export const chalk = new Proxy((s) => String(s ?? ''), { get: () => (s) => String(s ?? '') });
+export const chevrotain = {};
+export default { lodash, Fuse, DOMPurify, hljs, localforage, Handlebars, css, Bowser, DiffMatchPatch, Readability, isProbablyReaderable, SVGInject, showdown, moment, seedrandom, Popper, droll, morphdom, slideToggle, chalk, yaml, chevrotain, gzipSync, gzip, sha256 };
+"#,
+        ),
+        "f-localStorage" => Some(
+            r#"export const LoadLocal = (key) => { try { return window.localStorage.getItem(String(key)); } catch { return null; } };
+export const SaveLocal = (key, val) => { try { window.localStorage.setItem(String(key), String(val)); } catch {} };
+export const LoadLocalBool = (key) => LoadLocal(key) === 'true';
+export const LoadLocalInt = (key) => { const n = parseInt(LoadLocal(key) ?? '', 10); return Number.isNaN(n) ? 0 : n; };
+export const LoadLocalFloat = (key) => { const n = parseFloat(LoadLocal(key) ?? ''); return Number.isNaN(n) ? 0 : n; };
+export const DeleteLocal = (key) => { try { window.localStorage.removeItem(String(key)); } catch {} };
+export default { LoadLocal, SaveLocal, LoadLocalBool, LoadLocalInt, LoadLocalFloat, DeleteLocal };
+"#,
+        ),
+        "group-chats" => Some(
+            r#"const S = () => window.__RST_ST_SHIM__ || {};
+export let selected_group = null;
+export const groups = new Proxy([], {
+  get: (_, k) => { const g = S().groups ?? []; const v = g[k]; return typeof v === 'function' ? v.bind(g) : v; },
+});
+export const is_group_generating = false;
+export const saveGroupChat = async (...a) => S().saveChat?.(...a);
+export const getGroupPastChats = async () => [];
+export const getGroupMembers = () => [];
+export const openGroupById = async () => {};
+export default { selected_group, groups, is_group_generating, saveGroupChat, getGroupPastChats, getGroupMembers, openGroupById };
 "#,
         ),
         "regex-engine" => Some(
@@ -999,5 +1085,21 @@ import { helper } from './local-helper.js';
         )
         .expect("generic shim");
         assert!(synth.contains("export const someBrandNewFutureHelper ="));
+    }
+
+    #[test]
+    fn rewrites_root_lib_group_chats_and_local_storage_imports() {
+        let src = r#"
+import { DOMPurify, Bowser, slideToggle } from '/lib.js';
+import { saveGroupChat, selected_group } from '/scripts/group-chats.js';
+import { LoadLocal, SaveLocal, LoadLocalBool } from '/scripts/f-localStorage.js';
+import { generateRaw, saveChat, getSlideToggleOptions } from '/script.js';
+"#;
+        let out = rewrite_legacy_st_imports_for_file(src, "services/appFuncManager.js");
+        assert!(out.contains("from '/compat/st-shim/lib.js'"));
+        assert!(out.contains("from '/compat/st-shim/group-chats.js'"));
+        assert!(out.contains("from '/compat/st-shim/f-localStorage.js'"));
+        assert!(out.contains("from '/compat/st-shim/script.js'"));
+        assert!(!out.contains("?need="));
     }
 }

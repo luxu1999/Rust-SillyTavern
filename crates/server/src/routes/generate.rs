@@ -891,6 +891,81 @@ pub async fn stream_generate(
     Ok(Sse::new(ReceiverStream::new(sse_rx)).keep_alive(KeepAlive::default()))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct GenerateRawPayload {
+    pub llm: LlmConnectionInput,
+    #[serde(default)]
+    pub system_prompt: Option<String>,
+    pub prompt: String,
+    #[serde(default)]
+    pub prefill: Option<String>,
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
+}
+
+/// Non-streaming raw LLM completion for SillyTavern extensions (`generateRaw` / `generateQuietPrompt`).
+/// Uses the user's configured Rust LLM gateway & isolated `secrets.json` without exposing API keys to JS.
+pub async fn generate_raw_completion(
+    State(state): State<AppState>,
+    Json(payload): Json<GenerateRawPayload>,
+) -> ApiResult<Json<Value>> {
+    let mut preset = ChatCompletionPreset::default();
+    if let Some(max_tok) = payload.max_tokens {
+        preset.openai_max_tokens = Some(max_tok);
+    }
+    let cfg = resolve_llm_config(&state, &payload.llm, &preset);
+
+    let mut messages = Vec::new();
+    if let Some(sys) = payload
+        .system_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        messages.push(PromptMessage {
+            role: PromptRole::System,
+            content: sys.to_string(),
+            name: None,
+            images: Vec::new(),
+        });
+    }
+    messages.push(PromptMessage {
+        role: PromptRole::User,
+        content: payload.prompt,
+        name: None,
+        images: Vec::new(),
+    });
+    if let Some(pre) = payload.prefill.as_deref().filter(|s| !s.is_empty()) {
+        messages.push(PromptMessage {
+            role: PromptRole::Assistant,
+            content: pre.to_string(),
+            name: None,
+            images: Vec::new(),
+        });
+    }
+
+    let mut llm_rx = stream_chat_completion(cfg, messages)
+        .await
+        .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    let mut text = String::new();
+    let mut reasoning = String::new();
+
+    while let Some(item) = llm_rx.recv().await {
+        match item {
+            Ok(LlmChunk::TextDelta(d)) => text.push_str(&d),
+            Ok(LlmChunk::ReasoningDelta(d)) => reasoning.push_str(&d),
+            Ok(LlmChunk::Done { .. }) => break,
+            Ok(_) => {}
+            Err(err) => return Err(api_err(StatusCode::BAD_GATEWAY, err.to_string())),
+        }
+    }
+
+    Ok(Json(json!({
+        "text": text,
+        "reasoning": reasoning,
+    })))
+}
+
 fn cleanup_active(active: &crate::ActiveGenerations, chat_id: &str) {
     if let Ok(mut map) = active.lock() {
         map.remove(chat_id);

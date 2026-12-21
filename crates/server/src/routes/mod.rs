@@ -258,6 +258,7 @@ pub fn api_router() -> Router<AppState> {
         .route("/prompt/preview", post(generate::preview_prompt))
         .route("/llm/models", post(generate::list_models))
         .route("/llm/test", post(generate::test_connection))
+        .route("/llm/generate-raw", post(generate::generate_raw_completion))
         .route("/chat/generate", post(generate::stream_generate))
         .route("/chat/abort", post(generate::abort_generation))
         // Allow large PNG cards / 50 MB chat JSONL uploads cleanly

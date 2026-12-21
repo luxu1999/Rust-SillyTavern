@@ -14,8 +14,8 @@ use rst_storage::{ChatSummaryData, StoredChatDetail, StoredChatSummary, StoredGr
 use crate::AppState;
 use crate::extensions::{
     InstalledExtension, github_zip_candidates, install_extension_from_zip,
-    list_installed_extensions, rewrite_legacy_st_imports_for_file, safe_ext_dir,
-    serve_st_shim_module_with_needs, set_extension_enabled, uninstall_extension,
+    list_installed_extensions, map_direct_st_script_path, rewrite_legacy_st_imports_for_file,
+    safe_ext_dir, serve_st_shim_module_with_needs, set_extension_enabled, uninstall_extension,
 };
 use crate::routes::generate::{LlmConnectionInput, resolve_llm_config_public};
 use crate::routes::{ApiResult, api_err, internal_err};
@@ -50,6 +50,22 @@ pub async fn serve_compat_module(
         HeaderValue::from_static("application/javascript; charset=utf-8"),
     );
     Ok(resp)
+}
+
+pub async fn serve_root_lib_js(Query(query): Query<CompatShimQuery>) -> ApiResult<Response> {
+    serve_compat_module(Path("lib.js".to_string()), Query(query)).await
+}
+
+pub async fn serve_root_script_js(Query(query): Query<CompatShimQuery>) -> ApiResult<Response> {
+    serve_compat_module(Path("script.js".to_string()), Query(query)).await
+}
+
+pub async fn serve_direct_st_script(
+    Path(module_path): Path<String>,
+    Query(query): Query<CompatShimQuery>,
+) -> ApiResult<Response> {
+    let slug = map_direct_st_script_path(&module_path);
+    serve_compat_module(Path(format!("{slug}.js")), Query(query)).await
 }
 
 pub async fn serve_third_party_extension_file(
