@@ -452,8 +452,15 @@ export class SlashCommandEnumValue {
   }
 }
 export const enumTypes = { command: 'command', enum: 'enum', name: 'name', number: 'number', macro: 'macro', variable: 'variable' };
-export const enumIcons = {};
-export const commonEnumProviders = new Proxy({}, { get: (_, _k) => () => [] });
+export const enumIcons = new Proxy({ file: 'fa-file', preset: 'fa-sliders', world: 'fa-book', character: 'fa-user' }, { get: (t, k) => (k in t ? t[k] : '') });
+export const commonEnumProviders = new Proxy({
+  boolean: () => () => [
+    new SlashCommandEnumValue('true', '', 'enum'),
+    new SlashCommandEnumValue('false', '', 'enum'),
+  ],
+}, {
+  get: (t, k) => (k in t ? t[k] : () => []),
+});
 export const ARGUMENT_TYPE = { STRING: 'string', NUMBER: 'number', BOOLEAN: 'boolean', LIST: 'list', DICTIONARY: 'dictionary', SUBCOMMAND: 'subcommand', RANGE: 'range' };
 export default { registerSlashCommand, executeSlashCommands, executeSlashCommandsWithOptions, SlashCommandParser, SlashCommand, SlashCommandArgument, SlashCommandNamedArgument, SlashCommandEnumValue, commonEnumProviders, enumTypes, enumIcons, ARGUMENT_TYPE };
 "#,
@@ -596,11 +603,15 @@ export default { regex_placement, getRegexedString };
             r#"const S = () => window.__RST_ST_SHIM__ || {};
 export const getPresetManager = (apiId = 'openai') => S().getPresetManager?.(apiId) ?? {
   getPresetList: () => ({ presets: [], preset_names: {} }),
+  getAllPresets: () => [],
   getSelectedPresetName: () => '',
+  getSelectedPreset: () => ({ extensions: {}, prompts: [], prompt_order: [] }),
+  findPreset: () => undefined,
   getPresetExtension: () => '.json',
   savePreset: async () => {},
   deletePreset: async () => {},
   selectPreset: async () => {},
+  select: async () => {},
 };
 export default { getPresetManager };
 "#,

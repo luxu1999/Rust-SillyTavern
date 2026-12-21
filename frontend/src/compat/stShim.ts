@@ -32,13 +32,17 @@ export const ST_EVENT_TYPES = {
 type EventHandler = (...args: unknown[]) => void | Promise<void>;
 
 class StEventEmitter {
-  private listeners = new Map<string, EventHandler[]>();
+  private listenersMap = new Map<string, EventHandler[]>();
 
   on(event: string, fn: EventHandler) {
-    const arr = this.listeners.get(event) ?? [];
+    const arr = this.listenersMap.get(event) ?? [];
     arr.push(fn);
-    this.listeners.set(event, arr);
+    this.listenersMap.set(event, arr);
     return this;
+  }
+
+  addListener(event: string, fn: EventHandler) {
+    return this.on(event, fn);
   }
 
   once(event: string, fn: EventHandler) {
@@ -49,22 +53,47 @@ class StEventEmitter {
     return this.on(event, wrapper);
   }
 
+  makeFirst(event: string, fn: EventHandler) {
+    const arr = this.listenersMap.get(event) ?? [];
+    this.listenersMap.set(event, [fn, ...arr.filter((item) => item !== fn)]);
+    return this;
+  }
+
   makeLast(event: string, fn: EventHandler) {
-    return this.on(event, fn);
+    const arr = this.listenersMap.get(event) ?? [];
+    this.listenersMap.set(event, [...arr.filter((item) => item !== fn), fn]);
+    return this;
   }
 
   off(event: string, fn: EventHandler) {
-    const arr = this.listeners.get(event);
+    const arr = this.listenersMap.get(event);
     if (!arr) return this;
-    this.listeners.set(
+    this.listenersMap.set(
       event,
       arr.filter((item) => item !== fn),
     );
     return this;
   }
 
+  removeListener(event: string, fn: EventHandler) {
+    return this.off(event, fn);
+  }
+
+  removeAllListeners(event?: string) {
+    if (event === undefined) {
+      this.listenersMap.clear();
+    } else {
+      this.listenersMap.delete(event);
+    }
+    return this;
+  }
+
+  listeners(event: string): EventHandler[] {
+    return [...(this.listenersMap.get(event) ?? [])];
+  }
+
   async emit(event: string, ...args: unknown[]) {
-    const arr = [...(this.listeners.get(event) ?? [])];
+    const arr = [...(this.listenersMap.get(event) ?? [])];
     for (const fn of arr) {
       try {
         await fn(...args);
@@ -72,6 +101,10 @@ class StEventEmitter {
         console.warn(`[ST-Compat] listener error on "${event}":`, err);
       }
     }
+  }
+
+  async emitAndWait(event: string, ...args: unknown[]) {
+    return this.emit(event, ...args);
   }
 }
 
@@ -209,6 +242,8 @@ declare global {
     $?: unknown;
     jQuery?: unknown;
     _?: unknown;
+    Popper?: unknown;
+    showdown?: unknown;
     toastr?: {
       success: (msg: string, title?: string) => void;
       info: (msg: string, title?: string) => void;
@@ -220,6 +255,10 @@ declare global {
     };
     hljs?: {
       highlightElement: (el: HTMLElement) => void;
+      highlight: (code: string, opts?: unknown) => { value: string };
+      highlightAuto: (code: string) => { value: string };
+      getLanguage: (lang: string) => unknown;
+      registerLanguage: () => void;
     };
   }
 }
@@ -339,6 +378,10 @@ function installGlobalHelpers() {
   if (!window.hljs) {
     window.hljs = {
       highlightElement: () => {},
+      highlight: (code: string) => ({ value: String(code ?? '') }),
+      highlightAuto: (code: string) => ({ value: String(code ?? '') }),
+      getLanguage: () => undefined,
+      registerLanguage: () => {},
     };
   }
 }
@@ -353,15 +396,39 @@ export async function installStCompatRuntime(enableJquery: boolean) {
   await hydrateExtensionSettings();
 
   if (enableJquery) {
+    const loads: Promise<void>[] = [];
     if (!window.jQuery) {
-      const jqMod = await import('jquery');
-      const jq = jqMod.default ?? jqMod;
-      window.$ = jq;
-      window.jQuery = jq;
+      loads.push(
+        import('jquery').then((jqMod) => {
+          const jq = jqMod.default ?? jqMod;
+          window.$ = jq;
+          window.jQuery = jq;
+        }),
+      );
     }
     if (!window._) {
-      const lodashMod = await import('lodash');
-      window._ = lodashMod.default ?? lodashMod;
+      loads.push(
+        import('lodash').then((lodashMod) => {
+          window._ = lodashMod.default ?? lodashMod;
+        }),
+      );
+    }
+    if (!window.Popper) {
+      loads.push(
+        import('@popperjs/core').then((popperMod) => {
+          window.Popper = popperMod;
+        }),
+      );
+    }
+    if (!window.showdown) {
+      loads.push(
+        import('showdown').then((showdownMod) => {
+          window.showdown = showdownMod.default ?? showdownMod;
+        }),
+      );
+    }
+    if (loads.length > 0) {
+      await Promise.all(loads);
     }
   }
 
@@ -414,19 +481,39 @@ export async function installStCompatRuntime(enableJquery: boolean) {
       getPresetList: () => {
         const list = useAppStore.getState().presets;
         const preset_names: Record<string, number> = {};
-        list.forEach((p, idx) => {
+        const presets = list.map((p, idx) => {
           preset_names[p.name] = idx;
+          return { name: p.name, id: p.id, extensions: {}, prompts: [], prompt_order: [] };
         });
-        return { presets: list, preset_names };
+        return { presets, preset_names };
       },
+      getAllPresets: () => useAppStore.getState().presets.map((p) => p.name),
       getSelectedPresetName: () => {
         const s = useAppStore.getState();
         return s.presets.find((p) => p.id === s.activePresetId)?.name ?? '';
+      },
+      getSelectedPreset: () => {
+        const s = useAppStore.getState();
+        const found = s.presets.find((p) => p.id === s.activePresetId);
+        return {
+          name: found?.name ?? '',
+          id: found?.id ?? '',
+          extensions: {},
+          prompts: [],
+          prompt_order: [],
+        };
+      },
+      findPreset: (name: string) => {
+        const found = useAppStore.getState().presets.find((p) => p.name === name);
+        return found
+          ? { name: found.name, id: found.id, extensions: {}, prompts: [], prompt_order: [] }
+          : undefined;
       },
       getPresetExtension: () => '.json',
       savePreset: async () => {},
       deletePreset: async () => {},
       selectPreset: async () => {},
+      select: async () => {},
     }),
     registerMacro: (key: string, value: unknown) => {
       registeredMacros.set(key, value);
