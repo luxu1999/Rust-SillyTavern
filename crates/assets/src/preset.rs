@@ -63,6 +63,8 @@ pub struct ChatCompletionPreset {
     #[serde(default)]
     pub top_k: Option<i64>,
     #[serde(default)]
+    pub top_a: Option<f64>,
+    #[serde(default)]
     pub min_p: Option<f64>,
     #[serde(default)]
     pub frequency_penalty: Option<f64>,
@@ -71,6 +73,8 @@ pub struct ChatCompletionPreset {
     #[serde(default)]
     pub repetition_penalty: Option<f64>,
     #[serde(default)]
+    pub seed: Option<i64>,
+    #[serde(default)]
     pub openai_max_context: Option<u32>,
     #[serde(default)]
     pub openai_max_tokens: Option<u32>,
@@ -78,6 +82,18 @@ pub struct ChatCompletionPreset {
     pub stream_openai: Option<bool>,
     #[serde(default)]
     pub squash_system_messages: Option<bool>,
+    #[serde(default)]
+    pub use_sysprompt: Option<bool>,
+    #[serde(default)]
+    pub names_behavior: Option<i32>,
+    #[serde(default)]
+    pub continue_prefill: Option<bool>,
+    #[serde(default)]
+    pub media_inlining: Option<bool>,
+    #[serde(default)]
+    pub function_calling: Option<bool>,
+    #[serde(default)]
+    pub enable_web_search: Option<bool>,
     #[serde(default)]
     pub show_thoughts: Option<bool>,
     #[serde(default)]

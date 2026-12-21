@@ -406,9 +406,16 @@ export const chat_metadata = new Proxy({}, {
 });
 export const chat = new Proxy([], {
   get: (_, k) => { const c = S().getContext?.()?.chat ?? []; const v = c[k]; return typeof v === 'function' ? v.bind(c) : v; },
+  set: (_, k, v) => { const c = S().getContext?.()?.chat; if (c) c[k] = v; return true; },
+  has: (_, k) => k in (S().getContext?.()?.chat ?? []),
+  ownKeys: () => Reflect.ownKeys(S().getContext?.()?.chat ?? []),
+  getOwnPropertyDescriptor: (_, k) => Object.getOwnPropertyDescriptor(S().getContext?.()?.chat ?? [], k),
 });
 export const characters = new Proxy([], {
   get: (_, k) => { const c = S().getContext?.()?.characters ?? []; const v = c[k]; return typeof v === 'function' ? v.bind(c) : v; },
+  has: (_, k) => k in (S().getContext?.()?.characters ?? []),
+  ownKeys: () => Reflect.ownKeys(S().getContext?.()?.characters ?? []),
+  getOwnPropertyDescriptor: (_, k) => Object.getOwnPropertyDescriptor(S().getContext?.()?.characters ?? [], k),
 });
 export const MAX_INJECTION_DEPTH = 9999;
 export const this_chid = 0;
@@ -440,12 +447,12 @@ export const getOneCharacter = async (id) => (S().getContext?.()?.characters ?? 
 export const getPastCharacterChats = async () => [];
 export const getThumbnailUrl = (_type, file) => (file ? `/api/avatars/${encodeURIComponent(file)}` : '');
 export const isOdd = (n) => Math.abs(Number(n)) % 2 === 1;
-export const messageFormatting = (mes) => String(mes ?? '');
+export const messageFormatting = (...a) => S().messageFormatting?.(...a) ?? String(a[0] ?? '');
 export const parseMesExamples = (s) => (s ? String(s).split('<START>').filter(Boolean) : []);
 export const printCharacters = async () => {};
-export const printMessages = async () => {};
-export const reloadMarkdownProcessor = () => ({ makeHtml: (s) => String(s ?? '') });
-export const scrollChatToBottom = () => {};
+export const printMessages = async (...a) => S().printMessages?.(...a);
+export const reloadMarkdownProcessor = (...a) => S().reloadMarkdownProcessor?.(...a) ?? { makeHtml: (s) => String(s ?? '') };
+export const scrollChatToBottom = (...a) => S().scrollChatToBottom?.(...a);
 export const selectCharacterById = async () => {};
 export const setGenerationProgress = () => {};
 export const setUserName = () => {};
@@ -770,6 +777,9 @@ export default { LoadLocal, SaveLocal, LoadLocalBool, LoadLocalInt, LoadLocalFlo
 export let selected_group = null;
 export const groups = new Proxy([], {
   get: (_, k) => { const g = S().groups ?? []; const v = g[k]; return typeof v === 'function' ? v.bind(g) : v; },
+  has: (_, k) => k in (S().groups ?? []),
+  ownKeys: () => Reflect.ownKeys(S().groups ?? []),
+  getOwnPropertyDescriptor: (_, k) => Object.getOwnPropertyDescriptor(S().groups ?? [], k),
 });
 export const is_group_generating = false;
 export const saveGroupChat = async (...a) => S().saveChat?.(...a);
@@ -780,8 +790,9 @@ export default { selected_group, groups, is_group_generating, saveGroupChat, get
 "#,
         ),
         "regex-engine" => Some(
-            r#"export const regex_placement = { MD_DISPLAY: 0, USER_INPUT: 1, AI_OUTPUT: 2, SLASH_COMMAND: 3, WORLD_INFO: 5, REASONING: 6 };
-export const getRegexedString = (raw) => String(raw ?? '');
+            r#"const S = () => window.__RST_ST_SHIM__ || {};
+export const regex_placement = { MD_DISPLAY: 0, USER_INPUT: 1, AI_OUTPUT: 2, SLASH_COMMAND: 3, WORLD_INFO: 5, REASONING: 6 };
+export const getRegexedString = (...a) => S().getRegexedString?.(...a) ?? String(a[0] ?? '');
 export default { regex_placement, getRegexedString };
 "#,
         ),

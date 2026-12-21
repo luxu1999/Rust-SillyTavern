@@ -28,7 +28,11 @@ pub async fn stream_gemini(
     }
     let base = normalize_gemini_base(&config.base_url);
     let model_id = config.model.trim().trim_start_matches("models/");
-    let url = format!("{base}/models/{model_id}:streamGenerateContent?alt=sse");
+    let url = if config.stream {
+        format!("{base}/models/{model_id}:streamGenerateContent?alt=sse")
+    } else {
+        format!("{base}/models/{model_id}:generateContent")
+    };
 
     let mut system_parts = Vec::new();
     let mut contents: Vec<Value> = Vec::new();
@@ -74,6 +78,30 @@ pub async fn stream_gemini(
     if !config.stop_sequences.is_empty() {
         gen_cfg.insert("stopSequences".into(), json!(config.stop_sequences));
     }
+    if let Some(ref eff) = config.reasoning_effort {
+        let trimmed = eff.trim().to_ascii_lowercase();
+        let budget = match trimmed.as_str() {
+            "min" => Some(0u32),
+            "low" => Some(1024u32),
+            "medium" => Some(4096u32),
+            "high" => Some(16384u32),
+            "max" => Some(24576u32),
+            _ => None,
+        };
+        if let Some(b) = budget {
+            gen_cfg.insert(
+                "thinkingConfig".into(),
+                json!({
+                    "includeThoughts": config.show_thoughts && b > 0,
+                    "thinkingBudget": b,
+                }),
+            );
+        } else if !config.show_thoughts {
+            gen_cfg.insert("thinkingConfig".into(), json!({ "includeThoughts": false }));
+        }
+    } else if !config.show_thoughts {
+        gen_cfg.insert("thinkingConfig".into(), json!({ "includeThoughts": false }));
+    }
 
     let mut body = json!({
         "contents": contents,
@@ -104,6 +132,49 @@ pub async fn stream_gemini(
         });
     }
 
+    if !config.stream {
+        let val: Value = resp.json().await?;
+        let usage = val.get("usageMetadata").map(|meta| TokenUsage {
+            prompt_tokens: meta["promptTokenCount"].as_u64().map(|v| v as u32),
+            completion_tokens: meta["candidatesTokenCount"].as_u64().map(|v| v as u32),
+            total_tokens: meta["totalTokenCount"].as_u64().map(|v| v as u32),
+        });
+        let cand = &val["candidates"][0];
+        let finish_reason = cand["finishReason"].as_str().map(ToString::to_string);
+        if let Some(parts) = cand["content"]["parts"].as_array() {
+            for part in parts {
+                if let Some(text) = part["text"].as_str()
+                    && !text.is_empty()
+                {
+                    let is_thought = part["thought"].as_bool().unwrap_or(false);
+                    if is_thought {
+                        if config.show_thoughts
+                            && tx
+                                .send(Ok(LlmChunk::ReasoningDelta(text.to_string())))
+                                .await
+                                .is_err()
+                        {
+                            return Ok(());
+                        }
+                    } else if tx
+                        .send(Ok(LlmChunk::TextDelta(text.to_string())))
+                        .await
+                        .is_err()
+                    {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        let _ = tx
+            .send(Ok(LlmChunk::Done {
+                finish_reason,
+                usage,
+            }))
+            .await;
+        return Ok(());
+    }
+
     let mut decoder = SseDecoder::default();
     let mut finish_reason: Option<String> = None;
     let mut usage: Option<TokenUsage> = None;
@@ -130,12 +201,20 @@ pub async fn stream_gemini(
                             && !text.is_empty()
                         {
                             let is_thought = part["thought"].as_bool().unwrap_or(false);
-                            let chunk = if is_thought {
-                                LlmChunk::ReasoningDelta(text.to_string())
-                            } else {
-                                LlmChunk::TextDelta(text.to_string())
-                            };
-                            if tx.send(Ok(chunk)).await.is_err() {
+                            if is_thought {
+                                if config.show_thoughts
+                                    && tx
+                                        .send(Ok(LlmChunk::ReasoningDelta(text.to_string())))
+                                        .await
+                                        .is_err()
+                                {
+                                    return Ok(());
+                                }
+                            } else if tx
+                                .send(Ok(LlmChunk::TextDelta(text.to_string())))
+                                .await
+                                .is_err()
+                            {
                                 return Ok(());
                             }
                         }

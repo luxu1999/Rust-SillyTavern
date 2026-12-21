@@ -129,6 +129,19 @@ function buildTavernHelperBridgeScript(frameId: string, mesIndex: number): strin
       if (!listeners.has(name)) listeners.set(name, new Set());
       listeners.get(name).add(fn);
     },
+    eventOnce: (name, fn) => {
+      const wrap = (payload) => {
+        const set = listeners.get(name);
+        if (set) set.delete(wrap);
+        fn(payload);
+      };
+      if (!listeners.has(name)) listeners.set(name, new Set());
+      listeners.get(name).add(wrap);
+    },
+    eventRemoveListener: (name, fn) => {
+      const set = listeners.get(name);
+      if (set) set.delete(fn);
+    },
     eventEmit: (name, payload) => {
       window.parent.postMessage({ __rst_event_emit: true, frameId: FRAME_ID, name, payload }, '*');
     },
@@ -142,19 +155,72 @@ function buildTavernHelperBridgeScript(frameId: string, mesIndex: number): strin
   window.getChatMessages = helper.getChatMessages;
   window.setChatMessages = helper.setChatMessages;
   window.eventOn = helper.eventOn;
+  window.eventOnce = helper.eventOnce;
+  window.eventRemoveListener = helper.eventRemoveListener;
   window.eventEmit = helper.eventEmit;
   window.getCurrentMessageId = helper.getCurrentMessageId;
 
+  // Forward standard SillyTavern globals from parent in zero-plugin fallback mode
+  try {
+    const pw = window.parent;
+    if (pw && pw !== window) {
+      if (!window.SillyTavern && pw.SillyTavern) window.SillyTavern = pw.SillyTavern;
+      if (!window._ && pw._) window._ = pw._;
+      if (!window.toastr && pw.toastr) window.toastr = pw.toastr;
+      if (!window.jQuery && pw.jQuery) {
+        const pJq = pw.jQuery;
+        const localJq = function (sel, ctx) {
+          if (typeof sel === 'function') {
+            if (document.readyState !== 'loading') sel(localJq);
+            else document.addEventListener('DOMContentLoaded', () => sel(localJq));
+            return localJq;
+          }
+          if (typeof sel === 'string' && !sel.trim().startsWith('<')) {
+            return pJq(sel, ctx || document);
+          }
+          return pJq(sel, ctx);
+        };
+        Object.setPrototypeOf(localJq, pJq);
+        Object.assign(localJq, pJq);
+        window.$ = window.jQuery = localJq;
+      }
+    }
+  } catch (_) {}
+
   function reportHeight() {
-    const h = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0, 24);
+    const docEl = document.documentElement;
+    const body = document.body;
+    const h = Math.max(
+      docEl ? docEl.scrollHeight : 0,
+      body ? body.scrollHeight : 0,
+      body ? body.offsetHeight : 0,
+      24,
+    );
     window.parent.postMessage({ __rst_resize: true, frameId: FRAME_ID, height: h }, '*');
   }
   window.addEventListener('load', reportHeight);
   if (typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver(reportHeight);
     ro.observe(document.documentElement);
+    if (document.body) ro.observe(document.body);
+  }
+  if (typeof MutationObserver !== 'undefined') {
+    let rafPending = false;
+    const mo = new MutationObserver(() => {
+      if (rafPending) return;
+      rafPending = true;
+      requestAnimationFrame(() => {
+        rafPending = false;
+        reportHeight();
+      });
+    });
+    if (document.documentElement) {
+      mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+    }
   }
   setTimeout(reportHeight, 60);
+  setTimeout(reportHeight, 350);
+  setTimeout(reportHeight, 1000);
 })();
 </script>`;
 }
@@ -198,7 +264,7 @@ export function StatusBarFrame({ html, mesIndex, allowScripts, zh }: StatusBarFr
       if (!data || typeof data !== 'object' || data.frameId !== frameId) return;
 
       if (data.__rst_resize && typeof data.height === 'number') {
-        setHeight(Math.max(32, Math.min(2400, Math.ceil(data.height) + 4)));
+        setHeight(Math.max(32, Math.min(30000, Math.ceil(data.height) + 8)));
         return;
       }
 
@@ -307,7 +373,14 @@ export function StatusBarFrame({ html, mesIndex, allowScripts, zh }: StatusBarFr
     const themeCss = `<style>${readThemeVarsCss()}</style>`;
     const bridge = allowScripts ? buildTavernHelperBridgeScript(frameId, mesIndex) : '';
     if (/<html[\s>]/i.test(html)) {
-      return html.replace(/<head([^>]*)>/i, `<head$1>${themeCss}${bridge}`);
+      if (/<head[\s>]/i.test(html)) {
+        return html.replace(/<head([^>]*)>/i, `<head$1>${themeCss}${bridge}`);
+      }
+      return html.replace(/<html([^>]*)>/i, `<html$1><head><meta charset="utf-8">${themeCss}${bridge}</head>`);
+    }
+    if (/<head[\s>]/i.test(html)) {
+      const injected = html.replace(/<head([^>]*)>/i, `<head$1><meta charset="utf-8">${themeCss}${bridge}`);
+      return `<!doctype html><html>${injected}</html>`;
     }
     return `<!doctype html><html><head><meta charset="utf-8">${themeCss}${bridge}</head><body>${html}</body></html>`;
   }, [html, allowScripts, frameId, mesIndex]);
@@ -338,8 +411,9 @@ export function StatusBarFrame({ html, mesIndex, allowScripts, zh }: StatusBarFr
       {isVisible ? (
         <iframe
           ref={iframeRef}
+          data-rst-fallback="true"
           title={`status-bar-${mesIndex}`}
-          sandbox={allowScripts ? 'allow-scripts allow-forms' : ''}
+          sandbox={allowScripts ? 'allow-scripts allow-same-origin allow-forms allow-popups' : ''}
           srcDoc={srcDoc}
           style={{ width: '100%', height: `${height}px`, border: 'none', display: 'block' }}
         />

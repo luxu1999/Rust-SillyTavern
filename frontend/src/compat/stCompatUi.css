@@ -596,3 +596,55 @@ dialog.popup .popup-button-close {
 .interactable { border-radius: 5px; }
 .no-border { border: none !important; }
 .no-shadow { box-shadow: none !important; }
+
+/* Third-party frontend renderer compatibility (JS-Slash-Runner `.TH-render` & Tailwind v4 `hidden!`) */
+.hidden\! {
+  display: none !important;
+}
+
+.TH-render {
+  width: 100%;
+  margin: 6px 0;
+}
+
+.TH-render > iframe {
+  width: 100%;
+  border: 0;
+  display: block;
+}
+
+.TH-collapse-code-block-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: var(--rst-bar-bg);
+  color: var(--rst-muted);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.TH-collapse-code-block-button:hover {
+  border-color: var(--rst-accent);
+  color: var(--SmartThemeBodyColor);
+}
+
+.extraMesButtons .mes_button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--rst-muted);
+  cursor: pointer;
+}
+
+.extraMesButtons .mes_button:hover {
+  background: var(--rst-accent-soft);
+  color: var(--SmartThemeBodyColor);
+}

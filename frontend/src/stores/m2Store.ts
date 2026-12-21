@@ -33,6 +33,9 @@ interface M2State {
   userCustomCss: string;
   activeBackgroundUrl: string | null;
   allowIframeScripts: boolean;
+  reasoningAutoExpand: boolean;
+  hideReasoningBlock: boolean;
+  autoParseThinkTags: boolean;
   branchModalOpen: boolean;
   toast: string | null;
   toastNotice: ToastNotice | null;
@@ -51,6 +54,9 @@ interface M2State {
   setUserCustomCss: (css: string) => Promise<void>;
   setActiveBackgroundUrl: (url: string | null) => Promise<void>;
   setAllowIframeScripts: (allow: boolean) => Promise<void>;
+  setReasoningAutoExpand: (expand: boolean) => Promise<void>;
+  setHideReasoningBlock: (hide: boolean) => Promise<void>;
+  setAutoParseThinkTags: (parse: boolean) => Promise<void>;
   setBranchModalOpen: (open: boolean) => void;
   showToast: (msg: string | null, kind?: ToastKind) => void;
 }
@@ -72,6 +78,9 @@ export const useM2Store = create<M2State>((set, get) => ({
   userCustomCss: '',
   activeBackgroundUrl: null,
   allowIframeScripts: true,
+  reasoningAutoExpand: false,
+  hideReasoningBlock: false,
+  autoParseThinkTags: false,
   branchModalOpen: false,
   toast: null,
   toastNotice: null,
@@ -97,6 +106,12 @@ export const useM2Store = create<M2State>((set, get) => ({
         typeof settings.active_background_url === 'string' ? settings.active_background_url : null;
       const allowIframeScripts =
         typeof settings.allow_iframe_scripts === 'boolean' ? settings.allow_iframe_scripts : true;
+      const reasoningAutoExpand =
+        typeof settings.reasoning_auto_expand === 'boolean' ? settings.reasoning_auto_expand : false;
+      const hideReasoningBlock =
+        typeof settings.hide_reasoning_block === 'boolean' ? settings.hide_reasoning_block : false;
+      const autoParseThinkTags =
+        typeof settings.auto_parse_think_tags === 'boolean' ? settings.auto_parse_think_tags : false;
 
       const selectedTheme = themes.find((t) => t.id === activeThemeId)?.theme ?? null;
       applyThemePreset(selectedTheme);
@@ -113,6 +128,9 @@ export const useM2Store = create<M2State>((set, get) => ({
         userCustomCss,
         activeBackgroundUrl,
         allowIframeScripts,
+        reasoningAutoExpand,
+        hideReasoningBlock,
+        autoParseThinkTags,
       });
 
       const activePresetId =
@@ -181,6 +199,21 @@ export const useM2Store = create<M2State>((set, get) => ({
   setAllowIframeScripts: async (allow) => {
     set({ allowIframeScripts: allow });
     await api.putSettings({ allow_iframe_scripts: allow });
+  },
+
+  setReasoningAutoExpand: async (expand) => {
+    set({ reasoningAutoExpand: expand });
+    await api.putSettings({ reasoning_auto_expand: expand });
+  },
+
+  setHideReasoningBlock: async (hide) => {
+    set({ hideReasoningBlock: hide });
+    await api.putSettings({ hide_reasoning_block: hide });
+  },
+
+  setAutoParseThinkTags: async (parse) => {
+    set({ autoParseThinkTags: parse });
+    await api.putSettings({ auto_parse_think_tags: parse });
   },
 
   setBranchModalOpen: (branchModalOpen) => set({ branchModalOpen }),

@@ -1,6 +1,5 @@
-import { useMemo, useState } from 'react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
   ChevronRight,
@@ -16,39 +15,78 @@ import {
 } from 'lucide-react';
 import type { StoredMessage } from '@/api/client';
 import type { RegexScript } from '@/api/m2Client';
+import { stEventSource, ST_EVENT_TYPES } from '@/compat/stShim';
 import { applyDisplayRegexScripts, REGEX_PLACEMENT } from '@/features/regex/displayRegex';
-import { splitMessageSegments, StatusBarFrame } from '@/features/chat/StatusBarFrame';
+import {
+  formatSillyTavernMessageHtml,
+  looksLikeFrontendHtmlDoc,
+} from '@/features/chat/messageFormatting';
+import { StatusBarFrame } from '@/features/chat/StatusBarFrame';
+
+interface FallbackFrameMount {
+  id: string;
+  html: string;
+  host: HTMLDivElement;
+  pre: HTMLPreElement;
+}
 
 interface ChatMessageItemProps {
   message: StoredMessage;
+  /** 0-based index in `activeChat.messages` — official SillyTavern `mesid` contract. */
+  messageIndex: number;
   depthFromNewest: number;
   avatarUrl?: string;
   charName: string;
   userName: string;
   displayRegexScripts: RegexScript[];
   allowIframeScripts: boolean;
+  reasoningAutoExpand: boolean;
+  hideReasoningBlock: boolean;
   bulkMode: boolean;
   selected: boolean;
   zh: boolean;
+  measureRef?: (node: Element | null) => void;
+  virtualStyle?: CSSProperties;
   onToggleSelect: (id: number) => void;
-  onEdit: (id: number, content: string) => Promise<void>;
+  onEdit: (id: number, content: string, mesIndex: number) => Promise<void>;
   onToggleHidden: (id: number, hidden: boolean) => Promise<void>;
-  onDelete: (id: number) => Promise<void>;
-  onSwipe: (id: number, nextSwipeId: number) => Promise<void>;
+  onDelete: (id: number, mesIndex: number) => Promise<void>;
+  onSwipe: (id: number, nextSwipeId: number, mesIndex: number) => Promise<void>;
   onBranchHere: (mesIndex: number) => Promise<void>;
+}
+
+function isPreClaimedByPlugin(pre: HTMLPreElement, mesTextEl: HTMLElement): boolean {
+  if (!pre.isConnected) return true;
+  if (pre.closest('.TH-render')) return true;
+  if (pre.classList.contains('hidden!') || pre.classList.contains('hidden')) return true;
+  if (pre.style.display === 'none') return true;
+  const parent = pre.parentElement;
+  if (parent && parent.querySelector('iframe:not([data-rst-fallback])')) return true;
+  if (mesTextEl.querySelector('iframe:not([data-rst-fallback])')) return true;
+  try {
+    if (window.getComputedStyle(pre).display === 'none') return true;
+  } catch {
+    // ignore detached style check
+  }
+  return false;
 }
 
 export function ChatMessageItem({
   message,
+  messageIndex,
   depthFromNewest,
   avatarUrl,
   charName,
   userName,
   displayRegexScripts,
   allowIframeScripts,
+  reasoningAutoExpand,
+  hideReasoningBlock,
   bulkMode,
   selected,
   zh,
+  measureRef,
+  virtualStyle,
   onToggleSelect,
   onEdit,
   onToggleHidden,
@@ -58,13 +96,19 @@ export function ChatMessageItem({
 }: ChatMessageItemProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
-  const [reasoningOpen, setReasoningOpen] = useState(false);
+  const [reasoningOpen, setReasoningOpen] = useState(reasoningAutoExpand);
+  const [fallbackFrames, setFallbackFrames] = useState<FallbackFrameMount[]>([]);
+  const mesTextRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setReasoningOpen(reasoningAutoExpand);
+  }, [reasoningAutoExpand]);
 
   const isUser = message.role === 'user';
   const swipeCount = Math.max(1, message.swipes.length);
 
-  // Display-channel Regex (runs in browser RegExp without mutating stored source text)
-  const displaySegments = useMemo(() => {
+  // Official SillyTavern display pipeline: Display Regex -> Showdown + DOMPurify + scoped <style>
+  const formattedHtml = useMemo(() => {
     const placement = isUser ? REGEX_PLACEMENT.USER_INPUT : REGEX_PLACEMENT.AI_OUTPUT;
     const transformed =
       displayRegexScripts.length > 0
@@ -76,13 +120,125 @@ export function ChatMessageItem({
             { charName, userName },
           )
         : message.content;
-    return splitMessageSegments(transformed);
-  }, [message.content, isUser, displayRegexScripts, depthFromNewest, charName, userName]);
+    return formatSillyTavernMessageHtml(transformed, {
+      isSystem: message.role === 'system',
+      charName,
+      isUser,
+    });
+  }, [
+    message.content,
+    message.role,
+    isUser,
+    displayRegexScripts,
+    depthFromNewest,
+    charName,
+    userName,
+  ]);
+
+  // DOM-isolated `.mes_text` commit + official lifecycle event emission + zero-plugin fallback
+  useLayoutEffect(() => {
+    const el = mesTextRef.current;
+    if (editing || !el) {
+      setFallbackFrames([]);
+      return undefined;
+    }
+
+    let cancelled = false;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    let pluginObserver: MutationObserver | null = null;
+    const mountedHosts: FallbackFrameMount[] = [];
+
+    // 1. Write sanitized official HTML directly into `.mes_text` (React never touches children again
+    //    unless message/regex inputs change, so plugin DOM nodes like `.TH-render` survive re-renders)
+    setFallbackFrames([]);
+    el.innerHTML = formattedHtml;
+
+    // 2. Emit official SillyTavern rendered lifecycle event on the next animation frame AFTER
+    //    `#chat > .mes` is committed & initial scroll jump has settled, so transient off-screen
+    //    items never waste plugin render cycles and visible items are processed natively.
+    const emitRafId = window.requestAnimationFrame(() => {
+      if (cancelled || !el.isConnected) return;
+      void stEventSource.emit(
+        isUser ? ST_EVENT_TYPES.USER_MESSAGE_RENDERED : ST_EVENT_TYPES.CHARACTER_MESSAGE_RENDERED,
+        messageIndex,
+      );
+    });
+
+    // 3. Non-invasive fallback: ONLY if a `<pre>` contains a full HTML frontend document AND no
+    //    third-party plugin claimed/rendered it after a short grace window, mount our fallback frame.
+    const candidatePres = Array.from(el.querySelectorAll('pre')).filter((pre) =>
+      looksLikeFrontendHtmlDoc(pre.textContent ?? ''),
+    );
+
+    if (candidatePres.length > 0) {
+      fallbackTimer = setTimeout(() => {
+        if (cancelled || !el.isConnected) return;
+
+        const unclaimed: FallbackFrameMount[] = [];
+        for (let idx = 0; idx < candidatePres.length; idx += 1) {
+          const pre = candidatePres[idx];
+          if (isPreClaimedByPlugin(pre, el)) continue;
+          const html = pre.textContent ?? '';
+          const host = document.createElement('div');
+          host.className = 'rst-fallback-host w-full';
+          pre.setAttribute('data-rst-fallback-hidden', 'true');
+          pre.style.display = 'none';
+          pre.after(host);
+          const mount: FallbackFrameMount = {
+            id: `${message.id}-${messageIndex}-${idx}`,
+            html,
+            host,
+            pre,
+          };
+          mountedHosts.push(mount);
+          unclaimed.push(mount);
+        }
+
+        if (unclaimed.length > 0) {
+          setFallbackFrames(unclaimed);
+
+          // If a slow-loading third-party plugin claims `.mes_text` later, yield immediately
+          pluginObserver = new MutationObserver(() => {
+            const pluginTookOver =
+              Boolean(el.querySelector('.TH-render, iframe:not([data-rst-fallback])')) ||
+              unclaimed.some((m) => m.pre.closest('.TH-render') !== null);
+            if (pluginTookOver) {
+              pluginObserver?.disconnect();
+              pluginObserver = null;
+              for (const m of mountedHosts) {
+                if (m.pre.getAttribute('data-rst-fallback-hidden') === 'true') {
+                  m.pre.removeAttribute('data-rst-fallback-hidden');
+                  m.pre.style.display = '';
+                }
+                m.host.remove();
+              }
+              mountedHosts.length = 0;
+              setFallbackFrames([]);
+            }
+          });
+          pluginObserver.observe(el, { childList: true, subtree: true });
+        }
+      }, 320);
+    }
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(emitRafId);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      if (pluginObserver) pluginObserver.disconnect();
+      for (const m of mountedHosts) {
+        m.host.remove();
+      }
+    };
+  }, [formattedHtml, editing, isUser, messageIndex, message.id]);
 
   return (
     <article
+      ref={measureRef}
+      data-index={messageIndex}
+      style={virtualStyle}
       className={[
-        'mes group block w-full rounded-xl border p-3.5 transition',
+        'mes rst-virtual-mes group block w-full rounded-xl border p-3.5 transition-colors',
         selected ? 'ring-2 ring-[var(--rst-accent)]' : '',
         message.is_hidden
           ? 'border-dashed border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] opacity-55'
@@ -90,10 +246,14 @@ export function ChatMessageItem({
             ? 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)]'
             : 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)]',
       ].join(' ')}
-      data-mesid={String(message.mes_index)}
-      {...{ mesid: String(message.mes_index), is_user: String(isUser) }}
+      data-mesid={String(messageIndex)}
+      {...{
+        mesid: String(messageIndex),
+        is_user: String(isUser),
+        is_system: String(Boolean(message.is_hidden || message.role === 'system')),
+      }}
     >
-      {/* Unified full-width header row: Checkbox + Avatar + Speaker Name + Actions */}
+      {/* Unified full-width header row: Checkbox + Avatar + Speaker Name + Extra Plugin Buttons + Actions */}
       <div className="ch_name flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
           {bulkMode && (
@@ -128,7 +288,7 @@ export function ChatMessageItem({
             {message.name || (isUser ? 'User' : 'Assistant')}
           </span>
           <span className="mesIDDisplay font-mono text-[11px] text-[var(--rst-muted)]">
-            #{message.mes_index}
+            #{messageIndex}
           </span>
           {message.is_hidden && (
             <span className="rounded bg-[var(--rst-bar-bg)] px-1.5 py-0.5 text-[10px] text-[var(--rst-muted)]">
@@ -137,144 +297,149 @@ export function ChatMessageItem({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 opacity-80 transition group-hover:opacity-100">
-            {!isUser && swipeCount > 1 && (
-              <div className="mr-1 flex items-center gap-0.5 text-[11px] text-[var(--rst-muted)]">
-                <button
-                  type="button"
-                  disabled={message.swipe_id <= 0}
-                  onClick={() => void onSwipe(message.id, message.swipe_id - 1)}
-                  className="rounded p-1 hover:bg-white/10 disabled:opacity-30"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                </button>
-                <span className="font-mono">
-                  {message.swipe_id + 1}/{swipeCount}
-                </span>
-                <button
-                  type="button"
-                  disabled={message.swipe_id >= swipeCount - 1}
-                  onClick={() => void onSwipe(message.id, message.swipe_id + 1)}
-                  className="rounded p-1 hover:bg-white/10 disabled:opacity-30"
-                >
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
+        <div className="mes_buttons flex shrink-0 items-center gap-1 opacity-80 transition group-hover:opacity-100">
+          {/* Official SillyTavern `.extraMesButtons` anchor for third-party plugins (e.g. memory table) */}
+          <div className="extraMesButtons flex items-center gap-1" />
 
+          {!isUser && swipeCount > 1 && (
+            <div className="mr-1 flex items-center gap-0.5 text-[11px] text-[var(--rst-muted)]">
+              <button
+                type="button"
+                disabled={message.swipe_id <= 0}
+                onClick={() => void onSwipe(message.id, message.swipe_id - 1, messageIndex)}
+                className="rounded p-1 hover:bg-white/10 disabled:opacity-30"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <span className="font-mono">
+                {message.swipe_id + 1}/{swipeCount}
+              </span>
+              <button
+                type="button"
+                disabled={message.swipe_id >= swipeCount - 1}
+                onClick={() => void onSwipe(message.id, message.swipe_id + 1, messageIndex)}
+                className="rounded p-1 hover:bg-white/10 disabled:opacity-30"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            title={zh ? '从此楼层创建分支' : 'Branch from here'}
+            onClick={() => void onBranchHere(message.mes_index)}
+            className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--rst-accent)]"
+          >
+            <GitBranch className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            title={zh ? '编辑' : 'Edit'}
+            onClick={() => {
+              setDraft(message.content);
+              setEditing(true);
+            }}
+            className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]"
+          >
+            <Edit3 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            title={message.is_hidden ? (zh ? '取消隐藏' : 'Unhide') : zh ? '隐藏楼层' : 'Hide'}
+            onClick={() => void onToggleHidden(message.id, !message.is_hidden)}
+            className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]"
+          >
+            {message.is_hidden ? (
+              <Eye className="h-3.5 w-3.5" />
+            ) : (
+              <EyeOff className="h-3.5 w-3.5" />
+            )}
+          </button>
+          <button
+            type="button"
+            title={zh ? '删除' : 'Delete'}
+            onClick={() => void onDelete(message.id, messageIndex)}
+            className="rounded p-1 text-[var(--rst-muted)] hover:bg-red-500/20 hover:text-red-300"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Collapsible Reasoning block (official `.mes_reasoning_details` / `.mes_reasoning` classes) */}
+      {!hideReasoningBlock && message.reasoning && message.reasoning.trim().length > 0 && (
+        <div className="mes_reasoning_details mt-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)]">
+          <button
+            type="button"
+            onClick={() => setReasoningOpen((v) => !v)}
+            className="mes_reasoning_header flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-[var(--rst-muted)] hover:text-[var(--SmartThemeBodyColor)]"
+          >
+            <span>{zh ? '思考过程 (Reasoning)' : 'Reasoning'}</span>
+            {reasoningOpen ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
+          {reasoningOpen && (
+            <div className="mes_reasoning whitespace-pre-wrap break-words border-t border-[var(--SmartThemeBorderColor)] px-3 py-2 text-xs italic leading-relaxed text-[var(--SmartThemeEmColor)]">
+              {message.reasoning}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Content / Inline Editor (`.mes_text` is DOM-isolated from React re-renders) */}
+      {editing ? (
+        <div className="mt-2 space-y-2">
+          <textarea
+            id="curEditTextarea"
+            rows={Math.min(14, Math.max(3, draft.split('\n').length + 1))}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            className="w-full rounded-lg border border-[var(--rst-accent)] bg-[var(--rst-input-bg)] p-2.5 text-sm leading-relaxed text-[var(--SmartThemeBodyColor)] focus:outline-none"
+          />
+          <div className="flex justify-end gap-1.5 text-xs">
             <button
               type="button"
-              title={zh ? '从此楼层创建分支' : 'Branch from here'}
-              onClick={() => void onBranchHere(message.mes_index)}
-              className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--rst-accent)]"
+              onClick={() => setEditing(false)}
+              className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] px-2.5 py-1"
             >
-              <GitBranch className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" /> {zh ? '取消' : 'Cancel'}
             </button>
             <button
               type="button"
-              title={zh ? '编辑' : 'Edit'}
-              onClick={() => {
-                setDraft(message.content);
-                setEditing(true);
+              onClick={async () => {
+                await onEdit(message.id, draft, messageIndex);
+                setEditing(false);
               }}
-              className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]"
+              className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1 font-medium text-slate-950"
             >
-              <Edit3 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              title={message.is_hidden ? (zh ? '取消隐藏' : 'Unhide') : zh ? '隐藏楼层' : 'Hide'}
-              onClick={() => void onToggleHidden(message.id, !message.is_hidden)}
-              className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]"
-            >
-              {message.is_hidden ? (
-                <Eye className="h-3.5 w-3.5" />
-              ) : (
-                <EyeOff className="h-3.5 w-3.5" />
-              )}
-            </button>
-            <button
-              type="button"
-              title={zh ? '删除' : 'Delete'}
-              onClick={() => void onDelete(message.id)}
-              className="rounded p-1 text-[var(--rst-muted)] hover:bg-red-500/20 hover:text-red-300"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
+              <Check className="h-3.5 w-3.5" /> {zh ? '保存' : 'Save'}
             </button>
           </div>
         </div>
+      ) : (
+        <div
+          ref={mesTextRef}
+          className="mes_text mt-2 w-full max-w-none break-words text-sm leading-relaxed text-[var(--SmartThemeBodyColor)] [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--rst-accent)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--SmartThemeQuoteColor)] [&_code]:rounded [&_code]:bg-[var(--rst-bar-bg)] [&_code]:px-1 [&_code]:py-0.5 [&_em]:text-[var(--SmartThemeEmColor)] [&_p]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[var(--rst-bar-bg)] [&_pre]:p-3 [&_q]:text-[var(--SmartThemeQuoteColor)]"
+        />
+      )}
 
-        {/* Collapsible Reasoning block (.mes_reasoning) */}
-        {message.reasoning && message.reasoning.trim().length > 0 && (
-          <div className="mes_reasoning mt-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)]">
-            <button
-              type="button"
-              onClick={() => setReasoningOpen((v) => !v)}
-              className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-[var(--rst-muted)] hover:text-[var(--SmartThemeBodyColor)]"
-            >
-              <span>{zh ? '思考过程 (Reasoning)' : 'Reasoning'}</span>
-              {reasoningOpen ? (
-                <ChevronUp className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" />
-              )}
-            </button>
-            {reasoningOpen && (
-              <div className="whitespace-pre-wrap break-words border-t border-[var(--SmartThemeBorderColor)] px-3 py-2 text-xs italic leading-relaxed text-[var(--SmartThemeEmColor)]">
-                {message.reasoning}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Content / Inline Editor (.mes_text) */}
-        {editing ? (
-          <div className="mt-2 space-y-2">
-            <textarea
-              rows={Math.min(14, Math.max(3, draft.split('\n').length + 1))}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              className="w-full rounded-lg border border-[var(--rst-accent)] bg-[var(--rst-input-bg)] p-2.5 text-sm leading-relaxed text-[var(--SmartThemeBodyColor)] focus:outline-none"
-            />
-            <div className="flex justify-end gap-1.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setEditing(false)}
-                className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] px-2.5 py-1"
-              >
-                <X className="h-3.5 w-3.5" /> {zh ? '取消' : 'Cancel'}
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  await onEdit(message.id, draft);
-                  setEditing(false);
-                }}
-                className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1 font-medium text-slate-950"
-              >
-                <Check className="h-3.5 w-3.5" /> {zh ? '保存' : 'Save'}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="mes_text mt-2 w-full max-w-none break-words text-sm leading-relaxed text-[var(--SmartThemeBodyColor)] [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--rst-accent)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--SmartThemeQuoteColor)] [&_code]:rounded [&_code]:bg-[var(--rst-bar-bg)] [&_code]:px-1 [&_code]:py-0.5 [&_em]:text-[var(--SmartThemeEmColor)] [&_p]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[var(--rst-bar-bg)] [&_pre]:p-3">
-            {displaySegments.map((seg, idx) =>
-              seg.kind === 'html' ? (
-                <StatusBarFrame
-                  key={`html-${idx}`}
-                  html={seg.content}
-                  mesIndex={message.mes_index}
-                  allowScripts={allowIframeScripts}
-                  zh={zh}
-                />
-              ) : (
-                <Markdown key={`md-${idx}`} remarkPlugins={[remarkGfm]}>
-                  {seg.content}
-                </Markdown>
-              ),
-            )}
-          </div>
-        )}
+      {/* Zero-plugin fallback frames portaled strictly into unclaimed `<pre>` slots */}
+      {fallbackFrames.map((frame) =>
+        createPortal(
+          <StatusBarFrame
+            html={frame.html}
+            mesIndex={messageIndex}
+            allowScripts={allowIframeScripts}
+            zh={zh}
+          />,
+          frame.host,
+          frame.id,
+        ),
+      )}
     </article>
   );
 }

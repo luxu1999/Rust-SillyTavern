@@ -147,15 +147,24 @@ export interface ChatCompletionPreset {
   temperature?: number | null;
   top_p?: number | null;
   top_k?: number | null;
+  top_a?: number | null;
   min_p?: number | null;
   frequency_penalty?: number | null;
   presence_penalty?: number | null;
   repetition_penalty?: number | null;
+  seed?: number | null;
   openai_max_context?: number | null;
   openai_max_tokens?: number | null;
   stream_openai?: boolean | null;
   squash_system_messages?: boolean | null;
+  use_sysprompt?: boolean | null;
+  names_behavior?: number | null;
+  continue_prefill?: boolean | null;
+  media_inlining?: boolean | null;
+  function_calling?: boolean | null;
+  enable_web_search?: boolean | null;
   show_thoughts?: boolean | null;
+  reasoning_effort?: string | null;
   prompts: PromptItem[];
   prompt_order: PromptOrderGroup[];
   [key: string]: unknown;
@@ -315,6 +324,10 @@ export interface LlmConnectionPayload {
   tools?: unknown[];
   prompt_caching?: boolean;
   stop_sequences?: string[];
+  stream?: boolean;
+  show_thoughts?: boolean;
+  reasoning_effort?: string | null;
+  auto_parse_think_tags?: boolean;
 }
 
 export interface PromptRequestPayload {

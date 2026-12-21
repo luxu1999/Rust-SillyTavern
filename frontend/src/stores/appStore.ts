@@ -24,6 +24,7 @@ import {
   stEventSource,
   ST_EVENT_TYPES,
 } from '@/compat/stShim';
+import { useM2Store } from '@/stores/m2Store';
 import { useM3Store } from '@/stores/m3Store';
 import { useM4Store } from '@/stores/m4Store';
 
@@ -413,7 +414,8 @@ export const useAppStore = create<AppDataState>((set, get) => ({
         : null,
       lastError: null,
     }));
-    void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_SENT, appended.mes_index);
+    const nextLen = (get().activeChat?.messages.length ?? 1) - 1;
+    void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_SENT, Math.max(0, nextLen));
 
     await get().runGenerate('normal');
   },
@@ -484,6 +486,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
       tools: parsedTools,
       prompt_caching: sAdv.prompt_caching,
       stop_sequences: stopSequences.length > 0 ? stopSequences : undefined,
+      auto_parse_think_tags: useM2Store.getState().autoParseThinkTags,
     };
 
     await streamGenerateChat(
@@ -550,8 +553,12 @@ export const useAppStore = create<AppDataState>((set, get) => ({
             if (m4After.ttsConfig.autoSpeak && savedMsg.content) {
               void m4After.speakText(savedMsg.content);
             }
-            void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_RECEIVED, savedMsg.mes_index);
-            void stEventSource.emit(ST_EVENT_TYPES.GENERATION_ENDED, savedMsg.mes_index);
+            const savedArrayIndex = Math.max(
+              0,
+              (get().activeChat?.messages.findIndex((m) => m.id === savedMsg.id) ?? 0),
+            );
+            void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_RECEIVED, savedArrayIndex);
+            void stEventSource.emit(ST_EVENT_TYPES.GENERATION_ENDED, savedArrayIndex);
           } else {
             set({
               isGenerating: false,

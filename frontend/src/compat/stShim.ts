@@ -1,5 +1,11 @@
 import { api } from '@/api/client';
 import type { ExtensionPromptInjection, InstalledExtension } from '@/api/m3Client';
+import type { RegexScript } from '@/api/m2Client';
+import {
+  createSillyTavernMarkdownConverter,
+  formatSillyTavernMessageHtml,
+} from '@/features/chat/messageFormatting';
+import { applyDisplayRegexScripts, REGEX_PLACEMENT } from '@/features/regex/displayRegex';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
 import { useM3Store } from '@/stores/m3Store';
@@ -1204,6 +1210,98 @@ export async function installStCompatRuntime(enableJquery: boolean) {
     reloadCurrentChat: async () => {
       const id = useAppStore.getState().activeChat?.id;
       if (id) await useAppStore.getState().openChat(id);
+    },
+    getRegexedString: (
+      raw: string,
+      placement: number = REGEX_PLACEMENT.AI_OUTPUT,
+      opts?: { characterOverride?: string; depth?: number; isMarkdown?: boolean },
+    ) => {
+      const appState = useAppStore.getState();
+      const m2State = useM2Store.getState();
+      const cardExt = appState.activeCharacter?.card.data.extensions as
+        | { regex_scripts?: RegexScript[] }
+        | undefined;
+      const cardList = Array.isArray(cardExt?.regex_scripts) ? cardExt.regex_scripts : [];
+      const scripts: RegexScript[] = [
+        ...m2State.regexScripts.map((r) => r.script),
+        ...m2State.presetRegexScripts,
+        ...cardList,
+      ];
+      const charName =
+        opts?.characterOverride ||
+        appState.activeCharacter?.name ||
+        appState.activeChat?.header.character_name ||
+        'Assistant';
+      const userName =
+        appState.personas.find((p) => p.id === appState.activePersonaId)?.name ||
+        appState.activeChat?.header.user_name ||
+        'User';
+      return applyDisplayRegexScripts(
+        String(raw ?? ''),
+        scripts,
+        Number(placement) || REGEX_PLACEMENT.AI_OUTPUT,
+        typeof opts?.depth === 'number' ? opts.depth : 0,
+        { charName, userName },
+      );
+    },
+    messageFormatting: (
+      mes: string,
+      chName = '',
+      isSystem = false,
+      isUser = false,
+      messageId = -1,
+      _sanitizerOverrides?: unknown,
+      isReasoning = false,
+    ) => {
+      const raw = String(mes ?? '');
+      if (!raw) return '';
+      let processed = raw;
+      if (!isSystem) {
+        const appState = useAppStore.getState();
+        const msgs = appState.activeChat?.messages ?? [];
+        const depth =
+          typeof messageId === 'number' && messageId >= 0 && msgs.length > 0
+            ? Math.max(0, msgs.length - 1 - messageId)
+            : 0;
+        const placement = isReasoning
+          ? REGEX_PLACEMENT.REASONING
+          : isUser
+            ? REGEX_PLACEMENT.USER_INPUT
+            : REGEX_PLACEMENT.AI_OUTPUT;
+        const regexFn = shim.getRegexedString as
+          | ((r: string, p: number, o?: { characterOverride?: string; depth?: number }) => string)
+          | undefined;
+        if (regexFn) {
+          processed = regexFn(processed, placement, { characterOverride: chName, depth });
+        }
+      }
+      return formatSillyTavernMessageHtml(processed, {
+        isSystem: Boolean(isSystem),
+        charName: chName,
+        isUser: Boolean(isUser),
+      });
+    },
+    reloadMarkdownProcessor: () => createSillyTavernMarkdownConverter(),
+    printMessages: async () => {
+      const chatEl = document.getElementById('chat');
+      if (!chatEl) return;
+      const nodes = chatEl.querySelectorAll<HTMLElement>(':scope > .mes');
+      for (const el of nodes) {
+        const mesId = Number(el.getAttribute('mesid'));
+        if (Number.isNaN(mesId)) continue;
+        const isUserAttr = el.getAttribute('is_user') === 'true';
+        await stEventSource.emit(
+          isUserAttr ? ST_EVENT_TYPES.USER_MESSAGE_RENDERED : ST_EVENT_TYPES.CHARACTER_MESSAGE_RENDERED,
+          mesId,
+        );
+      }
+      await stEventSource.emit(ST_EVENT_TYPES.CHAT_LOADED);
+    },
+    scrollChatToBottom: () => {
+      const chatEl = document.getElementById('chat');
+      if (chatEl) {
+        chatEl.scrollTop = chatEl.scrollHeight;
+      }
     },
     get groups() {
       return useM3Store.getState().groups;

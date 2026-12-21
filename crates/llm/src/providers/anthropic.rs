@@ -74,7 +74,7 @@ pub async fn stream_anthropic(
         "model": config.model,
         "max_tokens": config.max_tokens.unwrap_or(1024),
         "messages": wire_msgs,
-        "stream": true,
+        "stream": config.stream,
     });
     if let Some(obj) = body.as_object_mut() {
         if !system_parts.is_empty() {
@@ -131,6 +131,44 @@ pub async fn stream_anthropic(
         });
     }
 
+    if !config.stream {
+        let val: Value = resp.json().await?;
+        if let Some(blocks) = val["content"].as_array() {
+            for b in blocks {
+                match b["type"].as_str() {
+                    Some("thinking") => {
+                        if config.show_thoughts
+                            && let Some(th) = b["thinking"].as_str()
+                            && !th.is_empty()
+                        {
+                            let _ = tx.send(Ok(LlmChunk::ReasoningDelta(th.to_string()))).await;
+                        }
+                    }
+                    Some("text") => {
+                        if let Some(t) = b["text"].as_str()
+                            && !t.is_empty()
+                        {
+                            let _ = tx.send(Ok(LlmChunk::TextDelta(t.to_string()))).await;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let usage = TokenUsage {
+            prompt_tokens: val["usage"]["input_tokens"].as_u64().map(|v| v as u32),
+            completion_tokens: val["usage"]["output_tokens"].as_u64().map(|v| v as u32),
+            total_tokens: None,
+        };
+        let _ = tx
+            .send(Ok(LlmChunk::Done {
+                finish_reason: val["stop_reason"].as_str().map(ToString::to_string),
+                usage: Some(usage),
+            }))
+            .await;
+        return Ok(());
+    }
+
     let mut decoder = SseDecoder::default();
     let mut finish_reason: Option<String> = None;
     let mut usage = TokenUsage::default();
@@ -151,7 +189,8 @@ pub async fn stream_anthropic(
                         {
                             return Ok(());
                         }
-                        if let Some(th) = delta["thinking"].as_str()
+                        if config.show_thoughts
+                            && let Some(th) = delta["thinking"].as_str()
                             && tx
                                 .send(Ok(LlmChunk::ReasoningDelta(th.to_string())))
                                 .await

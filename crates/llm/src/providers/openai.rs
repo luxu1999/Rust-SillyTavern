@@ -77,6 +77,11 @@ pub async fn stream_openai(
         {
             obj.insert("top_k".into(), json!(tk));
         }
+        if let Some(ta) = config.top_a
+            && ta > 0.0
+        {
+            obj.insert("top_a".into(), json!(ta));
+        }
         if let Some(mp) = config.min_p
             && mp > 0.0
         {
@@ -119,6 +124,16 @@ pub async fn stream_openai(
         if !config.stop_sequences.is_empty() {
             obj.insert("stop".into(), json!(config.stop_sequences));
         }
+        if let Some(ref eff) = config.reasoning_effort {
+            let trimmed = eff.trim().to_ascii_lowercase();
+            if !trimmed.is_empty() && trimmed != "auto" {
+                let mapped = match trimmed.as_str() {
+                    "min" => "minimal",
+                    other => other,
+                };
+                obj.insert("reasoning_effort".into(), json!(mapped));
+            }
+        }
     }
 
     let mut req = client.post(&url).json(&body);
@@ -144,24 +159,41 @@ pub async fn stream_openai(
     if !config.stream {
         let payload: Value = resp.json().await?;
         let msg = &payload["choices"][0]["message"];
-        if let Some(r) = msg
-            .get("reasoning_content")
-            .or_else(|| msg.get("reasoning"))
-            .and_then(Value::as_str)
+        if config.show_thoughts
+            && let Some(r) = msg
+                .get("reasoning_content")
+                .or_else(|| msg.get("reasoning"))
+                .and_then(Value::as_str)
             && !r.is_empty()
         {
             let _ = tx.send(Ok(LlmChunk::ReasoningDelta(r.to_string()))).await;
         }
         if let Some(c) = msg.get("content").and_then(Value::as_str) {
-            let mut splitter = ThinkTagSplitter::default();
-            for ev in splitter.push(c).into_iter().chain(splitter.finish()) {
-                let chunk = match ev {
-                    SplitEvent::Text(s) => LlmChunk::TextDelta(s),
-                    SplitEvent::Reasoning(r) => LlmChunk::ReasoningDelta(r),
-                };
-                if tx.send(Ok(chunk)).await.is_err() {
-                    return Ok(());
+            if config.auto_parse_think_tags {
+                let mut splitter = ThinkTagSplitter::default();
+                for ev in splitter.push(c).into_iter().chain(splitter.finish()) {
+                    match ev {
+                        SplitEvent::Text(s) => {
+                            if tx.send(Ok(LlmChunk::TextDelta(s))).await.is_err() {
+                                return Ok(());
+                            }
+                        }
+                        SplitEvent::Reasoning(r) => {
+                            if config.show_thoughts
+                                && tx.send(Ok(LlmChunk::ReasoningDelta(r))).await.is_err()
+                            {
+                                return Ok(());
+                            }
+                        }
+                    }
                 }
+            } else if !c.is_empty()
+                && tx
+                    .send(Ok(LlmChunk::TextDelta(c.to_string())))
+                    .await
+                    .is_err()
+            {
+                return Ok(());
             }
         }
         if let Some(calls) = msg.get("tool_calls").and_then(Value::as_array) {
@@ -243,10 +275,11 @@ pub async fn stream_openai(
                         }
                     }
                 }
-                if let Some(reasoning) = delta
-                    .get("reasoning_content")
-                    .or_else(|| delta.get("reasoning"))
-                    .and_then(Value::as_str)
+                if config.show_thoughts
+                    && let Some(reasoning) = delta
+                        .get("reasoning_content")
+                        .or_else(|| delta.get("reasoning"))
+                        .and_then(Value::as_str)
                     && !reasoning.is_empty()
                     && tx
                         .send(Ok(LlmChunk::ReasoningDelta(reasoning.to_string())))
@@ -258,26 +291,48 @@ pub async fn stream_openai(
                 if let Some(content) = delta.get("content").and_then(Value::as_str)
                     && !content.is_empty()
                 {
-                    for split_ev in splitter.push(content) {
-                        let out = match split_ev {
-                            SplitEvent::Text(s) => LlmChunk::TextDelta(s),
-                            SplitEvent::Reasoning(r) => LlmChunk::ReasoningDelta(r),
-                        };
-                        if tx.send(Ok(out)).await.is_err() {
-                            return Ok(());
+                    if config.auto_parse_think_tags {
+                        for split_ev in splitter.push(content) {
+                            match split_ev {
+                                SplitEvent::Text(s) => {
+                                    if tx.send(Ok(LlmChunk::TextDelta(s))).await.is_err() {
+                                        return Ok(());
+                                    }
+                                }
+                                SplitEvent::Reasoning(r) => {
+                                    if config.show_thoughts
+                                        && tx.send(Ok(LlmChunk::ReasoningDelta(r))).await.is_err()
+                                    {
+                                        return Ok(());
+                                    }
+                                }
+                            }
                         }
+                    } else if tx
+                        .send(Ok(LlmChunk::TextDelta(content.to_string())))
+                        .await
+                        .is_err()
+                    {
+                        return Ok(());
                     }
                 }
             }
         }
     }
 
-    for tail in splitter.finish() {
-        let out = match tail {
-            SplitEvent::Text(s) => LlmChunk::TextDelta(s),
-            SplitEvent::Reasoning(r) => LlmChunk::ReasoningDelta(r),
-        };
-        let _ = tx.send(Ok(out)).await;
+    if config.auto_parse_think_tags {
+        for tail in splitter.finish() {
+            match tail {
+                SplitEvent::Text(s) => {
+                    let _ = tx.send(Ok(LlmChunk::TextDelta(s))).await;
+                }
+                SplitEvent::Reasoning(r) => {
+                    if config.show_thoughts {
+                        let _ = tx.send(Ok(LlmChunk::ReasoningDelta(r))).await;
+                    }
+                }
+            }
+        }
     }
 
     for (_idx, (id, name, arguments)) in tool_acc {

@@ -36,6 +36,12 @@ export function AiConfigPanel() {
   const setAuthorNote = useAppStore((s) => s.setAuthorNote);
   const refreshPresets = useAppStore((s) => s.refreshPresets);
   const showToast = useM2Store((s) => s.showToast);
+  const reasoningAutoExpand = useM2Store((s) => s.reasoningAutoExpand);
+  const hideReasoningBlock = useM2Store((s) => s.hideReasoningBlock);
+  const autoParseThinkTags = useM2Store((s) => s.autoParseThinkTags);
+  const setReasoningAutoExpand = useM2Store((s) => s.setReasoningAutoExpand);
+  const setHideReasoningBlock = useM2Store((s) => s.setHideReasoningBlock);
+  const setAutoParseThinkTags = useM2Store((s) => s.setAutoParseThinkTags);
   const advancedSamplers = useM4Store((s) => s.advancedSamplers);
   const setAdvancedSamplers = useM4Store((s) => s.setAdvancedSamplers);
 
@@ -317,73 +323,319 @@ export function AiConfigPanel() {
         <StatusBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
         {loaded && (
-          <div className="grid grid-cols-2 gap-2 pt-1">
-            <label className="space-y-0.5">
-              <span className="text-[11px] text-[var(--rst-muted)]">Temperature</span>
-              <input
-                type="number"
-                step={0.05}
-                value={loaded.preset.temperature ?? 0.9}
-                onChange={(e) => {
-                  setLoaded({
-                    ...loaded,
-                    preset: { ...loaded.preset, temperature: Number(e.target.value) },
-                  });
-                  setDirty(true);
-                }}
-                className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
-              />
-            </label>
-            <label className="space-y-0.5">
-              <span className="text-[11px] text-[var(--rst-muted)]">Top-P</span>
-              <input
-                type="number"
-                step={0.05}
-                value={loaded.preset.top_p ?? 1}
-                onChange={(e) => {
-                  setLoaded({
-                    ...loaded,
-                    preset: { ...loaded.preset, top_p: Number(e.target.value) },
-                  });
-                  setDirty(true);
-                }}
-                className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
-              />
-            </label>
-            <label className="space-y-0.5">
-              <span className="text-[11px] text-[var(--rst-muted)]">Max Context</span>
-              <input
-                type="number"
-                step={1024}
-                value={loaded.preset.openai_max_context ?? 16384}
-                onChange={(e) => {
-                  setLoaded({
-                    ...loaded,
-                    preset: { ...loaded.preset, openai_max_context: Number(e.target.value) },
-                  });
-                  setDirty(true);
-                }}
-                className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
-              />
-            </label>
-            <label className="space-y-0.5">
-              <span className="text-[11px] text-[var(--rst-muted)]">Max Tokens</span>
-              <input
-                type="number"
-                step={128}
-                value={loaded.preset.openai_max_tokens ?? 1024}
-                onChange={(e) => {
-                  setLoaded({
-                    ...loaded,
-                    preset: { ...loaded.preset, openai_max_tokens: Number(e.target.value) },
-                  });
-                  setDirty(true);
-                }}
-                className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
-              />
-            </label>
+          <div className="space-y-3 pt-1">
+            {/* Core Samplers */}
+            <div className="grid grid-cols-2 gap-2">
+              <label className="space-y-0.5">
+                <span className="text-[11px] text-[var(--rst-muted)]">Temperature</span>
+                <input
+                  type="number"
+                  step={0.05}
+                  value={loaded.preset.temperature ?? 0.9}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, temperature: Number(e.target.value) },
+                    });
+                    setDirty(true);
+                  }}
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[11px] text-[var(--rst-muted)]">Top-P</span>
+                <input
+                  type="number"
+                  step={0.05}
+                  value={loaded.preset.top_p ?? 1}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, top_p: Number(e.target.value) },
+                    });
+                    setDirty(true);
+                  }}
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[11px] text-[var(--rst-muted)]">Max Context</span>
+                <input
+                  type="number"
+                  step={1024}
+                  value={loaded.preset.openai_max_context ?? 16384}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, openai_max_context: Number(e.target.value) },
+                    });
+                    setDirty(true);
+                  }}
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[11px] text-[var(--rst-muted)]">Max Tokens</span>
+                <input
+                  type="number"
+                  step={128}
+                  value={loaded.preset.openai_max_tokens ?? 1024}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, openai_max_tokens: Number(e.target.value) },
+                    });
+                    setDirty(true);
+                  }}
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[11px] text-[var(--rst-muted)]">Frequency Penalty</span>
+                <input
+                  type="number"
+                  step={0.05}
+                  value={loaded.preset.frequency_penalty ?? 0}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, frequency_penalty: Number(e.target.value) },
+                    });
+                    setDirty(true);
+                  }}
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[11px] text-[var(--rst-muted)]">Presence Penalty</span>
+                <input
+                  type="number"
+                  step={0.05}
+                  value={loaded.preset.presence_penalty ?? 0}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, presence_penalty: Number(e.target.value) },
+                    });
+                    setDirty(true);
+                  }}
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[11px] text-[var(--rst-muted)]">Top-A</span>
+                <input
+                  type="number"
+                  step={0.05}
+                  value={loaded.preset.top_a ?? 0}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, top_a: Number(e.target.value) },
+                    });
+                    setDirty(true);
+                  }}
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+                />
+              </label>
+              <label className="space-y-0.5">
+                <span className="text-[11px] text-[var(--rst-muted)]">
+                  {zh ? '思考深度 (Reasoning Effort)' : 'Reasoning Effort'}
+                </span>
+                <select
+                  value={loaded.preset.reasoning_effort ?? 'auto'}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, reasoning_effort: e.target.value },
+                    });
+                    setDirty(true);
+                  }}
+                  className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 px-2 py-1"
+                >
+                  <option value="auto">{zh ? '自动 (auto)' : 'Auto'}</option>
+                  <option value="min">{zh ? '最低 / 关闭 (min)' : 'Minimal / Off'}</option>
+                  <option value="low">{zh ? '低 (low)' : 'Low'}</option>
+                  <option value="medium">{zh ? '中 (medium)' : 'Medium'}</option>
+                  <option value="high">{zh ? '高 (high)' : 'High'}</option>
+                  <option value="max">{zh ? '最高 (max)' : 'Max'}</option>
+                </select>
+              </label>
+            </div>
+
+            {/* Official SillyTavern Chat Completion Toggles */}
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-[var(--SmartThemeBorderColor)] pt-2.5 text-[11px]">
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  id="stream_toggle"
+                  type="checkbox"
+                  checked={loaded.preset.stream_openai ?? true}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, stream_openai: e.target.checked },
+                    });
+                    setDirty(true);
+                  }}
+                />
+                <span className="font-medium text-[var(--SmartThemeBodyColor)]">
+                  {zh ? '流式输出 (Streaming)' : 'Streaming'}
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  id="openai_show_thoughts"
+                  type="checkbox"
+                  checked={loaded.preset.show_thoughts ?? true}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, show_thoughts: e.target.checked },
+                    });
+                    setDirty(true);
+                  }}
+                />
+                <span className="font-medium text-[var(--SmartThemeBodyColor)]">
+                  {zh ? '请求并显示思考过程' : 'Request Model Reasoning'}
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  id="squash_system_messages"
+                  type="checkbox"
+                  checked={loaded.preset.squash_system_messages ?? false}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, squash_system_messages: e.target.checked },
+                    });
+                    setDirty(true);
+                  }}
+                />
+                <span>{zh ? '合并连续 System 消息' : 'Squash System Messages'}</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  id="use_sysprompt"
+                  type="checkbox"
+                  checked={loaded.preset.use_sysprompt ?? true}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, use_sysprompt: e.target.checked },
+                    });
+                    setDirty(true);
+                  }}
+                />
+                <span>{zh ? '启用 System Prompt' : 'Use System Prompt'}</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  id="continue_prefill"
+                  type="checkbox"
+                  checked={loaded.preset.continue_prefill ?? false}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, continue_prefill: e.target.checked },
+                    });
+                    setDirty(true);
+                  }}
+                />
+                <span>{zh ? '续写预填 (Continue Prefill)' : 'Continue Prefill'}</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  id="openai_media_inlining"
+                  type="checkbox"
+                  checked={loaded.preset.media_inlining ?? true}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, media_inlining: e.target.checked },
+                    });
+                    setDirty(true);
+                  }}
+                />
+                <span>{zh ? '允许内联图片' : 'Image Inlining'}</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  id="openai_function_calling"
+                  type="checkbox"
+                  checked={loaded.preset.function_calling ?? false}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, function_calling: e.target.checked },
+                    });
+                    setDirty(true);
+                  }}
+                />
+                <span>{zh ? '启用函数调用 (Tool Call)' : 'Function Calling'}</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  id="openai_enable_web_search"
+                  type="checkbox"
+                  checked={loaded.preset.enable_web_search ?? false}
+                  onChange={(e) => {
+                    setLoaded({
+                      ...loaded,
+                      preset: { ...loaded.preset, enable_web_search: e.target.checked },
+                    });
+                    setDirty(true);
+                  }}
+                />
+                <span>{zh ? '启用模型联网搜索' : 'Enable Web Search'}</span>
+              </label>
+            </div>
           </div>
         )}
+      </div>
+
+      {/* Global Reasoning Display Preferences (matches SillyTavern reasoning.js) */}
+      <div className="space-y-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
+        <div className="font-semibold text-[var(--SmartThemeBodyColor)]">
+          {zh ? '思考过程展示偏好（原生思考绝不回传污染正文）' : 'Reasoning Display Preferences'}
+        </div>
+        <div className="space-y-1.5 text-[11px]">
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              id="reasoning_auto_expand"
+              type="checkbox"
+              checked={reasoningAutoExpand}
+              onChange={(e) => void setReasoningAutoExpand(e.target.checked)}
+            />
+            <span>{zh ? '默认自动展开原生思考折叠栏（关闭时默认收起）' : 'Auto-expand reasoning blocks'}</span>
+          </label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              id="reasoning_hide_block"
+              type="checkbox"
+              checked={hideReasoningBlock}
+              onChange={(e) => void setHideReasoningBlock(e.target.checked)}
+            />
+            <span>
+              {zh
+                ? '界面隐藏原生思考过程（仅隐藏不删除，数据仍保留且不发给 AI）'
+                : 'Hide reasoning blocks in chat UI (keep stored, never sent to AI)'}
+            </span>
+          </label>
+          <label className="flex cursor-pointer items-center gap-2">
+            <input
+              id="reasoning_auto_parse"
+              type="checkbox"
+              checked={autoParseThinkTags}
+              onChange={(e) => void setAutoParseThinkTags(e.target.checked)}
+            />
+            <span>
+              {zh
+                ? '自动将正文 <think> 块拆入思考栏（使用含思维链美化正则的预设建议关闭）'
+                : 'Auto-parse inline <think> tags into reasoning block'}
+            </span>
+          </label>
+        </div>
       </div>
 
       {/* Advanced Samplers / CFG / Logit Bias / Logprobs / Tool Calling (M4-4) */}

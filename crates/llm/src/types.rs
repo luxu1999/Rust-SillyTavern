@@ -26,6 +26,8 @@ pub struct LlmRequestConfig {
     #[serde(default)]
     pub top_k: Option<i64>,
     #[serde(default)]
+    pub top_a: Option<f64>,
+    #[serde(default)]
     pub min_p: Option<f64>,
     #[serde(default)]
     pub repetition_penalty: Option<f64>,
@@ -52,6 +54,12 @@ pub struct LlmRequestConfig {
     pub stop_sequences: Vec<String>,
     #[serde(default = "default_true")]
     pub stream: bool,
+    #[serde(default = "default_true")]
+    pub show_thoughts: bool,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default = "default_true")]
+    pub auto_parse_think_tags: bool,
 }
 
 impl Default for LlmRequestConfig {
@@ -64,6 +72,7 @@ impl Default for LlmRequestConfig {
             temperature: None,
             top_p: None,
             top_k: None,
+            top_a: None,
             min_p: None,
             repetition_penalty: None,
             max_tokens: Some(1024),
@@ -79,6 +88,9 @@ impl Default for LlmRequestConfig {
             prompt_caching: false,
             stop_sequences: Vec::new(),
             stream: true,
+            show_thoughts: true,
+            reasoning_effort: None,
+            auto_parse_think_tags: true,
         }
     }
 }

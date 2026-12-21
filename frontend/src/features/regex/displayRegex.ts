@@ -81,14 +81,28 @@ export function applyDisplayRegexScripts(
         if (trim) cleaned = cleaned.split(trim).join('');
       }
       // Capture groups precede `(offset, string, groups)` in JS String.replace callback
-      const groupsCount =
-        typeof args[args.length - 1] === 'object' ? args.length - 3 : args.length - 2;
-      let res = replaceTpl.replace(/\{\{match\}\}/g, cleaned).replace(/\$&/g, cleaned);
-      for (let i = groupsCount; i >= 1; i--) {
-        const val = typeof args[i - 1] === 'string' ? args[i - 1] : '';
-        res = res.split(`$${i}`).join(val);
-      }
-      return res;
+      const hasNamedGroups =
+        args.length >= 3 && typeof args[args.length - 1] === 'object' && args[args.length - 1] !== null;
+      const groupsCount = hasNamedGroups ? args.length - 3 : args.length - 2;
+      const trimmedGroup = (val: string) => {
+        let s = val;
+        for (const trim of script.trimStrings ?? []) {
+          if (trim) s = s.split(trim).join('');
+        }
+        return s;
+      };
+      // Single-pass token substitution matches native JS `String.prototype.replace` semantics
+      // (`$$`, `$&`, `$1..$99`, `{{match}}`) without ever re-scanning substituted story content.
+      return replaceTpl.replace(/\$\$|\$&|\$(\d{1,2})|\{\{match\}\}/g, (token, groupNum) => {
+        if (token === '$$') return '$';
+        if (token === '$&' || token === '{{match}}') return cleaned;
+        const idx = Number(groupNum);
+        if (idx >= 1 && idx <= groupsCount) {
+          const val = typeof args[idx - 1] === 'string' ? args[idx - 1] : '';
+          return trimmedGroup(val);
+        }
+        return token;
+      });
     });
   }
   return out;

@@ -154,6 +154,18 @@ pub struct LlmConnectionInput {
     pub prompt_caching: bool,
     #[serde(default)]
     pub stop_sequences: Vec<String>,
+    #[serde(default)]
+    pub stream: Option<bool>,
+    #[serde(default)]
+    pub show_thoughts: Option<bool>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default = "default_true")]
+    pub auto_parse_think_tags: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -195,12 +207,13 @@ fn resolve_llm_config(
         temperature: input.temperature.or(preset.temperature),
         top_p: input.top_p.or(preset.top_p),
         top_k: input.top_k.or(preset.top_k),
+        top_a: preset.top_a,
         min_p: input.min_p.or(preset.min_p),
         repetition_penalty: input.repetition_penalty.or(preset.repetition_penalty),
         max_tokens: input.max_tokens.or(preset.openai_max_tokens).or(Some(1024)),
         presence_penalty: input.presence_penalty.or(preset.presence_penalty),
         frequency_penalty: input.frequency_penalty.or(preset.frequency_penalty),
-        seed: input.seed,
+        seed: input.seed.or(preset.seed.filter(|s| *s >= 0)),
         cfg_scale: input.cfg_scale,
         logit_bias: input.logit_bias.clone(),
         logprobs: input.logprobs,
@@ -209,7 +222,13 @@ fn resolve_llm_config(
         custom_headers: input.custom_headers.clone(),
         prompt_caching: input.prompt_caching,
         stop_sequences: input.stop_sequences.clone(),
-        stream: preset.stream_openai.unwrap_or(true),
+        stream: input.stream.or(preset.stream_openai).unwrap_or(true),
+        show_thoughts: input.show_thoughts.or(preset.show_thoughts).unwrap_or(true),
+        reasoning_effort: input
+            .reasoning_effort
+            .clone()
+            .or_else(|| preset.reasoning_effort.clone()),
+        auto_parse_think_tags: input.auto_parse_think_tags,
     }
 }
 

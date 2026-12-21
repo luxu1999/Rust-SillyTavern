@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -48,7 +48,12 @@ import { useUiStore } from '@/stores/uiStore';
 import { ChatMessageItem } from '@/features/chat/ChatMessageItem';
 import { ChatScrollControls } from '@/features/chat/ChatScrollControls';
 import { executeStScript, SLASH_COMMANDS_CATALOG } from '@/features/stscript/engine';
-import { attachExtensionsMenu, detachExtensionsMenu } from '@/compat/stShim';
+import {
+  attachExtensionsMenu,
+  detachExtensionsMenu,
+  stEventSource,
+  ST_EVENT_TYPES,
+} from '@/compat/stShim';
 
 export function ChatStage() {
   const locale = useUiStore((s) => s.locale);
@@ -84,10 +89,13 @@ export function ChatStage() {
   const presetRegex = useM2Store((s) => s.presetRegexScripts);
   const quickReplySets = useM2Store((s) => s.quickReplySets);
   const allowIframeScripts = useM2Store((s) => s.allowIframeScripts);
+  const reasoningAutoExpand = useM2Store((s) => s.reasoningAutoExpand);
+  const hideReasoningBlock = useM2Store((s) => s.hideReasoningBlock);
   const setBranchModalOpen = useM2Store((s) => s.setBranchModalOpen);
   const showToast = useM2Store((s) => s.showToast);
 
   const groups = useM3Store((s) => s.groups);
+  const extensionLoadStatus = useM3Store((s) => s.extensionLoadStatus);
   const activeGroupId = useM3Store((s) => s.activeGroupId);
   const pendingImages = useM3Store((s) => s.pendingImages);
   const pendingDocs = useM3Store((s) => s.pendingDocs);
@@ -203,11 +211,48 @@ export function ChatStage() {
     }
   };
 
+  const loadedExtKey = useMemo(
+    () =>
+      Object.entries(extensionLoadStatus)
+        .filter(([, v]) => v.status === 'loaded')
+        .map(([k]) => k)
+        .sort()
+        .join(','),
+    [extensionLoadStatus],
+  );
+
+  // Emit official SillyTavern `chatLoaded` (and re-notify mounted `#chat > .mes` if extensions
+  // finish booting after a chat is already open) AFTER React commits the DOM.
+  useEffect(() => {
+    if (!activeChat?.id) return undefined;
+    const raf1 = window.requestAnimationFrame(() => {
+      const chatEl = scrollParentRef.current;
+      if (chatEl && loadedExtKey) {
+        chatEl.querySelectorAll<HTMLElement>(':scope > .mes').forEach((node) => {
+          const mesId = Number(node.getAttribute('mesid'));
+          if (Number.isNaN(mesId)) return;
+          const isUserAttr = node.getAttribute('is_user') === 'true';
+          void stEventSource.emit(
+            isUserAttr
+              ? ST_EVENT_TYPES.USER_MESSAGE_RENDERED
+              : ST_EVENT_TYPES.CHARACTER_MESSAGE_RENDERED,
+            mesId,
+          );
+        });
+      }
+      void stEventSource.emit(ST_EVENT_TYPES.CHAT_LOADED);
+    });
+    return () => window.cancelAnimationFrame(raf1);
+  }, [activeChat?.id, loadedExtKey]);
+
   const rowVirtualizer = useVirtualizer({
     count: messages.length,
     getScrollElement: () => scrollParentRef.current,
     estimateSize: () => 220,
     overscan: 6,
+    gap: 12,
+    paddingStart: 12,
+    paddingEnd: 24,
   });
 
   type ScrollTarget =
@@ -264,21 +309,27 @@ export function ChatStage() {
         const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
         el.scrollTop = Math.min(maxScroll, vItem.start);
       }
+      // Guarantee `@tanstack/react-virtual` and scroll controls synchronize immediately
+      // even when `scrollTop` is updated programmatically right after mount/navigation.
+      el.dispatchEvent(new Event('scroll'));
     } else if (target.mode === 'bottom') {
       if (messages.length > 0) {
         rowVirtualizer.scrollToIndex(messages.length - 1, { align: 'end', behavior: 'auto' });
       }
       el.scrollTop = el.scrollHeight;
+      el.dispatchEvent(new Event('scroll'));
     }
   };
 
-  // Trigger "land at TOP of latest message" every time a chat is entered or switched
-  useEffect(() => {
+  // Trigger "land at TOP of latest message" synchronously in useLayoutEffect BEFORE paint
+  // so 200+ message chats jump straight to the latest message without transiently triggering
+  // plugin iframe rendering on message #0..#10.
+  useLayoutEffect(() => {
     const chatId = activeChat?.id ?? null;
     if (!chatId || messages.length === 0) {
       lastOpenedChatIdRef.current = chatId;
       scrollTargetRef.current = null;
-      return;
+      return undefined;
     }
     if (lastOpenedChatIdRef.current !== chatId) {
       lastOpenedChatIdRef.current = chatId;
@@ -286,12 +337,13 @@ export function ChatStage() {
         mode: 'latest-top',
         chatId,
         index: messages.length - 1,
-        expiresAt: performance.now() + 1400,
+        expiresAt: performance.now() + 2600,
       };
       scrollTargetRef.current = target;
+      applyScrollTarget(target);
 
-      // Multi-frame stabilization: as virtualized messages above the last message measure their
-      // real Markdown/HTML heights, re-pin precisely to the TOP of the latest message until settled.
+      // Multi-frame stabilization: as virtualized messages near the end measure their
+      // real Markdown/HTML/iframe heights, keep pinning precisely to the TOP of the latest message.
       let rafId = 0;
       let frameCount = 0;
       const stabilize = () => {
@@ -299,7 +351,7 @@ export function ChatStage() {
         if (!cur || cur.mode !== 'latest-top' || cur.chatId !== chatId) return;
         applyScrollTarget(cur);
         frameCount += 1;
-        if (performance.now() < cur.expiresAt && frameCount < 24) {
+        if (performance.now() < cur.expiresAt && frameCount < 40) {
           rafId = window.requestAnimationFrame(stabilize);
         }
       };
@@ -521,9 +573,10 @@ export function ChatStage() {
     }
   };
 
-  const handleEditMessage = async (id: number, content: string) => {
+  const handleEditMessage = async (id: number, content: string, mesIndex: number) => {
     await api.patchMessage(id, { content });
     if (activeChat) await openChat(activeChat.id);
+    void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_EDITED, mesIndex);
   };
 
   const handleToggleHidden = async (id: number, is_hidden: boolean) => {
@@ -531,14 +584,16 @@ export function ChatStage() {
     if (activeChat) await openChat(activeChat.id);
   };
 
-  const handleDeleteMessage = async (id: number) => {
+  const handleDeleteMessage = async (id: number, mesIndex: number) => {
     await api.deleteMessage(id);
     if (activeChat) await openChat(activeChat.id);
+    void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_DELETED, mesIndex);
   };
 
-  const handleSwipe = async (id: number, swipe_id: number) => {
+  const handleSwipe = async (id: number, swipe_id: number, mesIndex: number) => {
     await api.patchMessage(id, { swipe_id });
     if (activeChat) await openChat(activeChat.id);
+    void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_SWIPED, mesIndex);
   };
 
   const handleBranchHere = async (mesIndex: number) => {
@@ -1078,7 +1133,10 @@ export function ChatStage() {
           <div
             id="chat"
             ref={scrollParentRef}
-            className="rst-chat-scroll-area min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5"
+            className={[
+              'rst-chat-scroll-area relative min-h-0 flex-1 overflow-y-auto',
+              activeChat ? 'p-0' : 'px-3 py-4 sm:px-5',
+            ].join(' ')}
           >
           {!activeChat ? (
             <div className="space-y-5">
@@ -1183,68 +1241,78 @@ export function ChatStage() {
               )}
             </div>
           ) : (
-            <div>
+            <>
+              {/* Total scroll-height spacer so every `<article class="mes">` stays a DIRECT child of `#chat` */}
               <div
+                className="rst-chat-spacer pointer-events-none w-full"
                 style={{
-                  height: `${rowVirtualizer.getTotalSize()}px`,
-                  width: '100%',
-                  position: 'relative',
+                  height: `${rowVirtualizer.getTotalSize() + (isGenerating ? 220 : 0)}px`,
                 }}
-              >
-                {rowVirtualizer.getVirtualItems().map((vRow) => {
-                  const msg = messages[vRow.index];
-                  const depthFromNewest = Math.max(0, messages.length - 1 - vRow.index);
-                  const speakerAvatar = activeGroup
-                    ? (() => {
-                        const found = characters.find((c) => c.name === msg.name);
-                        return found?.avatar_file
-                          ? `/api/thumbnails/${encodeURIComponent(found.avatar_file)}`
-                          : undefined;
-                      })()
-                    : avatarUrl;
-                  return (
-                    <div
-                      key={msg.id}
-                      data-index={vRow.index}
-                      ref={rowVirtualizer.measureElement}
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        width: '100%',
-                        transform: `translateY(${vRow.start}px)`,
-                      }}
-                      className="pb-3"
-                    >
-                      <ChatMessageItem
-                        message={msg}
-                        depthFromNewest={depthFromNewest}
-                        avatarUrl={speakerAvatar}
-                        charName={activeGroup ? msg.name : charName}
-                        userName={userName}
-                        displayRegexScripts={displayRegexScripts}
-                        allowIframeScripts={allowIframeScripts}
-                        bulkMode={bulkMode}
-                        selected={selectedIds.includes(msg.id)}
-                        zh={zh}
-                        onToggleSelect={(id) =>
-                          setSelectedIds((prev) =>
-                            prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-                          )
-                        }
-                        onEdit={handleEditMessage}
-                        onToggleHidden={handleToggleHidden}
-                        onDelete={handleDeleteMessage}
-                        onSwipe={handleSwipe}
-                        onBranchHere={handleBranchHere}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
+                aria-hidden="true"
+              />
+              {virtualItems.map((vRow) => {
+                const msg = messages[vRow.index];
+                if (!msg) return null;
+                const depthFromNewest = Math.max(0, messages.length - 1 - vRow.index);
+                const speakerAvatar = activeGroup
+                  ? (() => {
+                      const found = characters.find((c) => c.name === msg.name);
+                      return found?.avatar_file
+                        ? `/api/thumbnails/${encodeURIComponent(found.avatar_file)}`
+                        : undefined;
+                    })()
+                  : avatarUrl;
+                return (
+                  <ChatMessageItem
+                    key={msg.id}
+                    message={msg}
+                    messageIndex={vRow.index}
+                    depthFromNewest={depthFromNewest}
+                    avatarUrl={speakerAvatar}
+                    charName={activeGroup ? msg.name : charName}
+                    userName={userName}
+                    displayRegexScripts={displayRegexScripts}
+                    allowIframeScripts={allowIframeScripts}
+                    reasoningAutoExpand={reasoningAutoExpand}
+                    hideReasoningBlock={hideReasoningBlock}
+                    bulkMode={bulkMode}
+                    selected={selectedIds.includes(msg.id)}
+                    zh={zh}
+                    measureRef={rowVirtualizer.measureElement}
+                    virtualStyle={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 12,
+                      right: 12,
+                      width: 'calc(100% - 24px)',
+                      transform: `translateY(${vRow.start}px)`,
+                    }}
+                    onToggleSelect={(id) =>
+                      setSelectedIds((prev) =>
+                        prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+                      )
+                    }
+                    onEdit={handleEditMessage}
+                    onToggleHidden={handleToggleHidden}
+                    onDelete={handleDeleteMessage}
+                    onSwipe={handleSwipe}
+                    onBranchHere={handleBranchHere}
+                  />
+                );
+              })}
 
               {isGenerating && (
-                <article className="mes mt-2 flex gap-3 rounded-xl border border-[var(--rst-accent)]/50 bg-black/30 p-3.5">
+                <article
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 12,
+                    right: 12,
+                    width: 'calc(100% - 24px)',
+                    transform: `translateY(${rowVirtualizer.getTotalSize()}px)`,
+                  }}
+                  className="mes rst-virtual-mes rst-streaming-mes flex gap-3 rounded-xl border border-[var(--rst-accent)]/50 bg-black/30 p-3.5"
+                >
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--rst-accent)]/50 bg-sky-500/20 text-xs font-bold text-sky-200">
                     <Loader2 className="h-4 w-4 animate-spin" />
                   </div>
@@ -1255,7 +1323,7 @@ export function ChatStage() {
                         {zh ? '生成中…' : 'Streaming…'}
                       </span>
                     </div>
-                    {streamingReasoning && (
+                    {!hideReasoningBlock && streamingReasoning && (
                       <div className="mes_reasoning mt-2 whitespace-pre-wrap rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/30 p-2.5 text-xs italic text-[var(--SmartThemeEmColor)]">
                         {streamingReasoning}
                       </div>
@@ -1266,7 +1334,7 @@ export function ChatStage() {
                   </div>
                 </article>
               )}
-            </div>
+            </>
           )}
           </div>
           <ChatScrollControls
