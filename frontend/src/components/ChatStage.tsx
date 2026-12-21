@@ -50,6 +50,7 @@ import { ChatScrollControls } from '@/features/chat/ChatScrollControls';
 import { executeStScript, SLASH_COMMANDS_CATALOG } from '@/features/stscript/engine';
 import {
   attachExtensionsMenu,
+  closeOpenPluginDrawers,
   detachExtensionsMenu,
   stEventSource,
   ST_EVENT_TYPES,
@@ -58,6 +59,7 @@ import {
 export function ChatStage() {
   const locale = useUiStore((s) => s.locale);
   const health = useUiStore((s) => s.health);
+  const activeDrawer = useUiStore((s) => s.activeDrawer);
   const refreshHealth = useUiStore((s) => s.refreshHealth);
   const toggleDrawer = useUiStore((s) => s.toggleDrawer);
 
@@ -114,8 +116,13 @@ export function ChatStage() {
   const speakText = useM4Store((s) => s.speakText);
 
   const [listeningStt, setListeningStt] = useState(false);
-  const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
-  const [extMenuOpen, setExtMenuOpen] = useState(false);
+  const [activeBottomMenu, setActiveBottomMenu] = useState<'none' | 'options' | 'extensions'>('none');
+  const optionsMenuOpen = activeBottomMenu === 'options';
+  const extMenuOpen = activeBottomMenu === 'extensions';
+  const optionsMenuRef = useRef<HTMLDivElement>(null);
+  const extMenuRef = useRef<HTMLDivElement>(null);
+  const optionsBtnRef = useRef<HTMLButtonElement>(null);
+  const extBtnRef = useRef<HTMLButtonElement>(null);
   const extMenuSlotRef = useRef<HTMLDivElement>(null);
 
   const [draft, setDraft] = useState('');
@@ -187,9 +194,53 @@ export function ChatStage() {
   useEffect(() => {
     setBulkMode(false);
     setSelectedIds([]);
-    setOptionsMenuOpen(false);
-    setExtMenuOpen(false);
+    setActiveBottomMenu('none');
   }, [activeChat?.id]);
+
+  useEffect(() => {
+    if (activeDrawer) {
+      setActiveBottomMenu('none');
+    }
+  }, [activeDrawer]);
+
+  useEffect(() => {
+    if (activeBottomMenu === 'none') return undefined;
+
+    const handleOutsidePointerDown = (ev: PointerEvent) => {
+      const target = ev.target as Node | null;
+      if (!target) return;
+      if (
+        optionsMenuRef.current?.contains(target) ||
+        extMenuRef.current?.contains(target) ||
+        optionsBtnRef.current?.contains(target) ||
+        extBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setActiveBottomMenu('none');
+    };
+
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && !document.querySelector('dialog.popup[open]')) {
+        setActiveBottomMenu('none');
+      }
+    };
+
+    const handleWindowBlur = () => {
+      if (document.activeElement?.tagName === 'IFRAME') {
+        setActiveBottomMenu('none');
+      }
+    };
+
+    document.addEventListener('pointerdown', handleOutsidePointerDown, true);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, [activeBottomMenu]);
 
   useEffect(() => {
     if (extMenuOpen && extMenuSlotRef.current) {
@@ -1379,16 +1430,26 @@ export function ChatStage() {
         <div id="send_form" className="relative">
           {/* Classic SillyTavern Chat Options Menu Popup */}
           {optionsMenuOpen && (
-            <div className="rst-glass absolute bottom-full left-3 z-30 mb-2 w-60 rounded-xl border border-[var(--SmartThemeBorderColor)] p-1.5 text-xs shadow-2xl">
-              <div className="border-b border-[var(--SmartThemeBorderColor)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--rst-muted)]">
-                {zh ? '聊天选项菜单' : 'Chat Options'}
+            <div
+              ref={optionsMenuRef}
+              className="rst-glass absolute bottom-full left-3 z-30 mb-2 w-60 rounded-xl border border-[var(--SmartThemeBorderColor)] p-1.5 text-xs shadow-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-[var(--SmartThemeBorderColor)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--rst-muted)]">
+                <span>{zh ? '聊天选项菜单' : 'Chat Options'}</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveBottomMenu('none')}
+                  className="rounded p-0.5 text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)] hover:text-[var(--SmartThemeBodyColor)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               </div>
               {activeChat ? (
                 <div className="mt-1 space-y-0.5">
                   <button
                     type="button"
                     onClick={() => {
-                      setOptionsMenuOpen(false);
+                      setActiveBottomMenu('none');
                       closeChatToWelcome();
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
@@ -1399,7 +1460,7 @@ export function ChatStage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setOptionsMenuOpen(false);
+                      setActiveBottomMenu('none');
                       openNewChatCreator();
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
@@ -1410,7 +1471,7 @@ export function ChatStage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setOptionsMenuOpen(false);
+                      setActiveBottomMenu('none');
                       setBranchModalOpen(true);
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
@@ -1421,7 +1482,7 @@ export function ChatStage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setOptionsMenuOpen(false);
+                      setActiveBottomMenu('none');
                       void handleSaveBackupSnapshot();
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
@@ -1432,7 +1493,7 @@ export function ChatStage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setOptionsMenuOpen(false);
+                      setActiveBottomMenu('none');
                       setBulkMode((v) => !v);
                       setSelectedIds([]);
                     }}
@@ -1444,7 +1505,7 @@ export function ChatStage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setOptionsMenuOpen(false);
+                      setActiveBottomMenu('none');
                       void runGenerate('regenerate');
                     }}
                     disabled={isGenerating}
@@ -1456,7 +1517,7 @@ export function ChatStage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setOptionsMenuOpen(false);
+                      setActiveBottomMenu('none');
                       void runGenerate('continue');
                     }}
                     disabled={isGenerating}
@@ -1468,7 +1529,7 @@ export function ChatStage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setOptionsMenuOpen(false);
+                      setActiveBottomMenu('none');
                       toggleDrawer('ai-config');
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
@@ -1478,7 +1539,7 @@ export function ChatStage() {
                   </button>
                   <a
                     href={`/api/chats/${encodeURIComponent(activeChat.id)}/export`}
-                    onClick={() => setOptionsMenuOpen(false)}
+                    onClick={() => setActiveBottomMenu('none')}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
                   >
                     <Download className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
@@ -1487,7 +1548,7 @@ export function ChatStage() {
                   <button
                     type="button"
                     onClick={async () => {
-                      setOptionsMenuOpen(false);
+                      setActiveBottomMenu('none');
                       if (window.confirm(zh ? '确定删除当前聊天记录吗？' : 'Delete this chat?')) {
                         const delId = activeChat.id;
                         closeChatToWelcome();
@@ -1507,7 +1568,7 @@ export function ChatStage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setOptionsMenuOpen(false);
+                      setActiveBottomMenu('none');
                       openNewChatCreator();
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
@@ -1518,7 +1579,7 @@ export function ChatStage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setOptionsMenuOpen(false);
+                      setActiveBottomMenu('none');
                       jsonlInputRef.current?.click();
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
@@ -1529,7 +1590,7 @@ export function ChatStage() {
                   <button
                     type="button"
                     onClick={() => {
-                      setOptionsMenuOpen(false);
+                      setActiveBottomMenu('none');
                       toggleDrawer('user-settings');
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
@@ -1544,25 +1605,38 @@ export function ChatStage() {
 
           {/* Extensions Magic-Wand Popover hosting persistent `#extensionsMenu` for third-party plugins */}
           {extMenuOpen && (
-            <div className="rst-glass absolute bottom-full left-12 z-30 mb-1.5 w-64 rounded-xl border p-2 text-xs shadow-2xl">
+            <div
+              ref={extMenuRef}
+              className="rst-glass absolute bottom-full left-12 z-30 mb-1.5 w-64 rounded-xl border p-2 text-xs shadow-2xl"
+            >
               <div className="flex items-center justify-between border-b border-[var(--SmartThemeBorderColor)] px-2 pb-1.5">
                 <span className="font-semibold text-[var(--SmartThemeBodyColor)]">
                   {zh ? '扩展快捷菜单' : 'Extensions Menu'}
                 </span>
                 <button
                   type="button"
-                  onClick={() => setExtMenuOpen(false)}
-                  className="rounded p-0.5 text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)]"
+                  onClick={() => setActiveBottomMenu('none')}
+                  className="rounded p-0.5 text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)] hover:text-[var(--SmartThemeBodyColor)]"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <div ref={extMenuSlotRef} className="mt-1.5 max-h-64 overflow-y-auto" />
+              <div
+                ref={extMenuSlotRef}
+                onClickCapture={(e) => {
+                  const target = e.target as HTMLElement | null;
+                  if (!target || target.closest('input, select, textarea, label')) return;
+                  if (target.closest('.list-group-item, button, a, [role="menuitem"]')) {
+                    window.setTimeout(() => setActiveBottomMenu('none'), 0);
+                  }
+                }}
+                className="mt-1.5 max-h-64 overflow-y-auto"
+              />
               <div className="mt-1.5 border-t border-[var(--SmartThemeBorderColor)] pt-1.5">
                 <button
                   type="button"
                   onClick={() => {
-                    setExtMenuOpen(false);
+                    setActiveBottomMenu('none');
                     toggleDrawer('extensions');
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
@@ -1711,10 +1785,15 @@ export function ChatStage() {
           className="flex items-end gap-1.5 border-t border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-3 py-2.5"
         >
           <button
+            ref={optionsBtnRef}
             id="options_button"
             type="button"
+            aria-expanded={optionsMenuOpen}
             title={zh ? '聊天选项菜单（关闭聊天/备份/分支/删除）' : t.optionsMenu}
-            onClick={() => setOptionsMenuOpen((v) => !v)}
+            onClick={() => {
+              closeOpenPluginDrawers();
+              setActiveBottomMenu((cur) => (cur === 'options' ? 'none' : 'options'));
+            }}
             className={[
               'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition',
               optionsMenuOpen
@@ -1726,18 +1805,20 @@ export function ChatStage() {
           </button>
 
           <button
+            ref={extBtnRef}
             id="extensionsMenuButton"
             type="button"
+            aria-expanded={extMenuOpen}
             title={t.extensionsMenu}
             onClick={() => {
-              setOptionsMenuOpen(false);
-              setExtMenuOpen((v) => !v);
+              closeOpenPluginDrawers();
+              setActiveBottomMenu((cur) => (cur === 'extensions' ? 'none' : 'extensions'));
             }}
             className={[
               'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition',
               extMenuOpen
                 ? 'bg-[var(--rst-accent-soft)] text-[var(--rst-accent)]'
-                : 'text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]',
+                : 'text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)] hover:text-[var(--SmartThemeBodyColor)]',
             ].join(' ')}
           >
             <Wand2 className="h-4 w-4" />
