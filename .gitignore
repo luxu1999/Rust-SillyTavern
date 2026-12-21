@@ -35,6 +35,7 @@ data/
 user-data/
 /测试/
 /purge/
+src-tauri/gen/android/app/src/main/assets/preload.zip
 secrets.json
 *.db
 *.db-wal

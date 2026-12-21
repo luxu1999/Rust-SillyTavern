@@ -1,4 +1,20 @@
-# Builds a signed, directly installable aarch64 Android APK into dist-android\Rust-SillyTavern-arm64.apk
+<#
+.SYNOPSIS
+  Builds signed, directly installable aarch64 Android APKs into dist-android\:
+    - Clean edition:     dist-android\Rust-SillyTavern-arm64.apk
+    - Preloaded edition: dist-android\Rust-SillyTavern-arm64-preloaded.apk (optional, via -PreloadFrom or -BuildBoth)
+
+.NOTES
+  When building the preloaded edition, `secrets.json`, `backups/`, `logs/`, and any `.git` folders are
+  strictly excluded, and the SQLite database is WAL-checkpointed on a temporary copy so the source
+  Windows AppData directory is never modified.
+#>
+param(
+    [string]$PreloadFrom = '',
+    [switch]$BuildBoth,
+    [switch]$SkipFrontendBuild
+)
+
 $ErrorActionPreference = 'Stop'
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
@@ -6,27 +22,152 @@ Set-Location $ProjectRoot
 
 . (Join-Path $PSScriptRoot 'use-android.ps1')
 
-Write-Host "1/3 Building frontend production bundle..." -ForegroundColor Cyan
-pnpm --dir frontend build
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$AssetsDir = Join-Path $ProjectRoot 'src-tauri\gen\android\app\src\main\assets'
+$PreloadZipPath = Join-Path $AssetsDir 'preload.zip'
+$ApkSourceDir = Join-Path $ProjectRoot 'src-tauri\gen\android\app\build\outputs\apk'
+$DistDir = Join-Path $ProjectRoot 'dist-android'
+New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 
-Write-Host "2/3 Compiling Android aarch64 Release APK (CARGO_BUILD_JOBS=$env:CARGO_BUILD_JOBS)..." -ForegroundColor Cyan
-& (Join-Path $ProjectRoot 'frontend\node_modules\.bin\tauri.cmd') android build --apk --target aarch64
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+function Build-PreloadZip([string]$SourceDataDir, [string]$OutZip) {
+    if (-not (Test-Path $SourceDataDir)) {
+        throw "Preload source directory not found: $SourceDataDir"
+    }
+    Write-Host "Packing sanitized preload bundle from $SourceDataDir (excluding secrets.json / backups / logs)..." -ForegroundColor Yellow
 
-$apkSourceDir = Join-Path $ProjectRoot 'src-tauri\gen\android\app\build\outputs\apk'
-$apk = Get-ChildItem -Path $apkSourceDir -Recurse -Filter '*.apk' |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1
+    $pyScript = @'
+import os, sys, shutil, sqlite3, tempfile, zipfile, json
 
-if (-not $apk) {
-    throw "No .apk artifact found under $apkSourceDir"
+src_dir = sys.argv[1]
+out_zip = sys.argv[2]
+
+os.makedirs(os.path.dirname(out_zip), exist_ok=True)
+if os.path.exists(out_zip):
+    os.remove(out_zip)
+
+tmp_dir = tempfile.mkdtemp(prefix="rst_preload_stage_")
+try:
+    # 1. Copy & checkpoint SQLite DB cleanly into a single self-contained file (no WAL/SHM needed)
+    src_db = os.path.join(src_dir, "rust-sillytavern.db")
+    staged_db = os.path.join(tmp_dir, "rust-sillytavern.db")
+    if os.path.isfile(src_db):
+        shutil.copy2(src_db, staged_db)
+        for suf in ("-wal", "-shm"):
+            p = src_db + suf
+            if os.path.isfile(p):
+                shutil.copy2(p, staged_db + suf)
+        conn = sqlite3.connect(staged_db)
+        try:
+            # Strip any accidental api_key settings keys as defense-in-depth
+            conn.execute("DELETE FROM settings WHERE LOWER(key) LIKE '%api_key%' OR LOWER(key) LIKE '%secret%'")
+            conn.commit()
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            conn.execute("PRAGMA journal_mode=DELETE")
+            conn.execute("VACUUM")
+            conn.commit()
+        finally:
+            conn.close()
+        for suf in ("-wal", "-shm"):
+            p = staged_db + suf
+            if os.path.exists(p):
+                os.remove(p)
+
+    # 2. Build preload.zip with DB + third-party extensions + visual assets
+    include_dirs = [
+        os.path.join("extensions", "third-party"),
+        "avatars",
+        "thumbnails",
+        "backgrounds",
+        "sprites",
+        "gallery",
+    ]
+    exclude_names = {"secrets.json", ".git", "node_modules", ".DS_Store", "Thumbs.db"}
+
+    file_count = 0
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        if os.path.isfile(staged_db):
+            zf.write(staged_db, "rust-sillytavern.db")
+            file_count += 1
+
+        for rel_root in include_dirs:
+            abs_root = os.path.join(src_dir, rel_root)
+            if not os.path.isdir(abs_root):
+                continue
+            for dirpath, dirnames, filenames in os.walk(abs_root):
+                dirnames[:] = [d for d in dirnames if d not in exclude_names]
+                for fname in filenames:
+                    if fname.lower() in {n.lower() for n in exclude_names}:
+                        continue
+                    if fname.lower().endswith((".db-wal", ".db-shm")):
+                        continue
+                    full_path = os.path.join(dirpath, fname)
+                    arc_name = os.path.relpath(full_path, src_dir).replace("\\", "/")
+                    zf.write(full_path, arc_name)
+                    file_count += 1
+
+    size_mb = os.path.getsize(out_zip) / (1024 * 1024)
+    print(f"PRELOAD_ZIP_READY files={file_count} size_mb={size_mb:.2f}")
+finally:
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+'@
+    $pyScript | python - $SourceDataDir $OutZip
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to generate preload.zip"
+    }
 }
 
-$distDir = Join-Path $ProjectRoot 'dist-android'
-New-Item -ItemType Directory -Force -Path $distDir | Out-Null
-$targetApk = Join-Path $distDir 'Rust-SillyTavern-arm64.apk'
-Copy-Item -LiteralPath $apk.FullName -Destination $targetApk -Force
+function Find-LatestBuiltApk() {
+    $apk = Get-ChildItem -Path $ApkSourceDir -Recurse -Filter '*.apk' |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+    if (-not $apk) {
+        throw "No .apk artifact found under $ApkSourceDir"
+    }
+    return $apk
+}
 
-Write-Host "3/3 Exported installable Android APK:" -ForegroundColor Green
-Get-Item $targetApk | Select-Object FullName, @{N='MB';E={[math]::Round($_.Length/1MB,2)}}, LastWriteTime
+try {
+    if (-not $SkipFrontendBuild) {
+        Write-Host "1/4 Building frontend production bundle..." -ForegroundColor Cyan
+        pnpm --dir frontend build
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+
+    $doClean = $BuildBoth -or [string]::IsNullOrWhiteSpace($PreloadFrom)
+    $doPreloaded = $BuildBoth -or (-not [string]::IsNullOrWhiteSpace($PreloadFrom))
+
+    if ($BuildBoth -and [string]::IsNullOrWhiteSpace($PreloadFrom)) {
+        $PreloadFrom = Join-Path $env:APPDATA 'com.rustsillytavern.app'
+    }
+
+    if ($doClean) {
+        if (Test-Path $PreloadZipPath) { Remove-Item $PreloadZipPath -Force }
+        Write-Host "2/4 Compiling CLEAN Android aarch64 Release APK (CARGO_BUILD_JOBS=$env:CARGO_BUILD_JOBS)..." -ForegroundColor Cyan
+        & (Join-Path $ProjectRoot 'frontend\node_modules\.bin\tauri.cmd') android build --apk --target aarch64
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        $cleanApk = Find-LatestBuiltApk
+        $targetClean = Join-Path $DistDir 'Rust-SillyTavern-arm64.apk'
+        Copy-Item -LiteralPath $cleanApk.FullName -Destination $targetClean -Force
+        Write-Host "Exported CLEAN Android APK: $targetClean" -ForegroundColor Green
+    }
+
+    if ($doPreloaded) {
+        Build-PreloadZip -SourceDataDir $PreloadFrom -OutZip $PreloadZipPath
+        Write-Host "3/4 Packaging PRELOADED Android aarch64 Release APK..." -ForegroundColor Cyan
+        & (Join-Path $ProjectRoot 'frontend\node_modules\.bin\tauri.cmd') android build --apk --target aarch64
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        $preloadedApk = Find-LatestBuiltApk
+        $targetPreloaded = Join-Path $DistDir 'Rust-SillyTavern-arm64-preloaded.apk'
+        Copy-Item -LiteralPath $preloadedApk.FullName -Destination $targetPreloaded -Force
+        Write-Host "Exported PRELOADED Android APK: $targetPreloaded" -ForegroundColor Green
+    }
+
+    Write-Host "4/4 Final Android APK artifacts:" -ForegroundColor Green
+    Get-ChildItem $DistDir -Filter '*.apk' | Select-Object FullName, @{N='MB';E={[math]::Round($_.Length/1MB,2)}}, LastWriteTime | Format-Table -AutoSize
+} finally {
+    # Always delete transient preload.zip from Android assets so user data never lingers in repo
+    if (Test-Path $PreloadZipPath) {
+        Remove-Item $PreloadZipPath -Force -ErrorAction SilentlyContinue
+    }
+}
