@@ -347,6 +347,9 @@ export const useAppStore = create<AppDataState>((set, get) => ({
   setActivePresetId: async (id) => {
     set({ activePresetId: id });
     await api.putSettings({ active_preset_id: id });
+    const name = get().presets.find((p) => p.id === id)?.name ?? '';
+    void stEventSource.emit(ST_EVENT_TYPES.OAI_PRESET_CHANGED_AFTER, name);
+    void stEventSource.emit(ST_EVENT_TYPES.PRESET_CHANGED, { apiId: 'openai', name });
   },
 
   setActivePersonaId: async (id) => {
@@ -598,6 +601,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
     activeAbortController = null;
     notifyAndroidKeepAlive(false);
     set({ isGenerating: false, streamingMode: null });
+    void stEventSource.emit(ST_EVENT_TYPES.GENERATION_STOPPED);
   },
 
   clearImpersonateDraft: () => set({ impersonateDraft: null }),

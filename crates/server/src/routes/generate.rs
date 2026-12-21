@@ -33,6 +33,10 @@ use crate::routes::{ApiResult, api_err, internal_err};
 pub struct ExtensionPromptInjection {
     pub key: String,
     pub value: String,
+    /// Official SillyTavern `extension_prompt_types`:
+    /// `-1` = NONE, `0` = IN_PROMPT (after initial system prompts), `1` = IN_CHAT (at depth), `2` = BEFORE_PROMPT (top).
+    #[serde(default)]
+    pub position: Option<i32>,
     #[serde(default)]
     pub depth: u32,
     #[serde(default)]
@@ -542,9 +546,9 @@ fn build_prompt_bundle(
         );
     }
 
-    // Inject ST-Compat `setExtensionPrompt` entries (M3-3)
+    // Inject ST-Compat `setExtensionPrompt` entries (honors official `position`: BEFORE_PROMPT / IN_PROMPT / IN_CHAT)
     for ext_p in &params.extension_prompts {
-        if ext_p.value.trim().is_empty() {
+        if ext_p.value.trim().is_empty() || ext_p.position == Some(-1) {
             continue;
         }
         let role = match ext_p.role {
@@ -552,19 +556,35 @@ fn build_prompt_bundle(
             Some(2) => PromptRole::Assistant,
             _ => PromptRole::System,
         };
-        let idx = assembled
-            .messages
-            .len()
-            .saturating_sub(ext_p.depth as usize);
-        assembled.messages.insert(
-            idx,
-            PromptMessage {
-                role,
-                content: ext_p.value.clone(),
-                name: None,
-                images: Vec::new(),
-            },
-        );
+        let msg = PromptMessage {
+            role,
+            content: ext_p.value.clone(),
+            name: None,
+            images: Vec::new(),
+        };
+        match ext_p.position {
+            // BEFORE_PROMPT (2): prepend at the very top before the main system prompt
+            Some(2) => {
+                assembled.messages.insert(0, msg);
+            }
+            // IN_PROMPT (0): place right after the leading system-prompt preamble (before chat history)
+            Some(0) => {
+                let insert_idx = assembled
+                    .messages
+                    .iter()
+                    .position(|m| m.role != PromptRole::System)
+                    .unwrap_or(assembled.messages.len());
+                assembled.messages.insert(insert_idx, msg);
+            }
+            // IN_CHAT (1, default): insert at `depth` turns from the end of chat history
+            _ => {
+                let idx = assembled
+                    .messages
+                    .len()
+                    .saturating_sub(ext_p.depth as usize);
+                assembled.messages.insert(idx, msg);
+            }
+        }
     }
 
     // Inject Data Bank / Text file attachments (M3-5)

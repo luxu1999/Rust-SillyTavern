@@ -34,6 +34,7 @@ src-tauri/gen/android/local.properties
 data/
 user-data/
 /测试/
+/purge/
 secrets.json
 *.db
 *.db-wal

@@ -377,11 +377,22 @@ export function buildStContext() {
     name1: personaName,
     name2: appState.activeCharacter?.name || appState.activeChat?.header.character_name || 'Assistant',
     extensionSettings: extensionSettingsBag,
+    extensionPrompts: extensionPromptsBag,
     saveSettingsDebounced,
     saveChat: saveCompatChatChanges,
     saveMetadata: async () => {},
     generateRaw: runGenerateRawViaRust,
     generateQuietPrompt: (opts: unknown) => runGenerateRawViaRust(opts),
+    Generate: async (mode: string) => {
+      const m =
+        mode === 'regenerate' || mode === 'continue' || mode === 'impersonate' ? mode : 'normal';
+      await useAppStore.getState().runGenerate(m);
+    },
+    stopGeneration: () => {
+      void useAppStore.getState().abortActiveGeneration();
+    },
+    getPresetManager: () => buildPresetManagerCompat(),
+    getMaxContextSize: () => 32768,
     macros: {
       registry: {
         registerMacro: (name: string, def: unknown) => {
@@ -405,20 +416,35 @@ export function buildStContext() {
     setExtensionPrompt: (
       key: string,
       value: string,
-      _position = 1,
+      position = 1,
       depth = 0,
-      _scan = false,
+      scan = false,
       role = 0,
     ) => {
-      if (!value || !String(value).trim()) {
+      const posNum = Number(position);
+      const safePos = Number.isNaN(posNum) ? 1 : posNum;
+      const safeDepth = Math.max(0, Number(depth) || 0);
+      const safeRole = Number(role) || 0;
+      if (!value || !String(value).trim() || safePos === -1) {
         activeExtensionPrompts.delete(key);
+        delete extensionPromptsBag[key];
       } else {
-        activeExtensionPrompts.set(key, {
+        const entry = {
           key,
           value: String(value),
-          depth: Number(depth) || 0,
-          role: Number(role) || 0,
-        });
+          position: safePos,
+          depth: safeDepth,
+          role: safeRole,
+        };
+        activeExtensionPrompts.set(key, entry);
+        extensionPromptsBag[key] = {
+          identifier: key,
+          value: entry.value,
+          position: safePos,
+          depth: safeDepth,
+          scan: Boolean(scan),
+          role: safeRole,
+        };
       }
     },
     registerSlashCommand: (name: string, callback: CustomSlashHandler) => {
@@ -504,6 +530,47 @@ declare global {
       registerLanguage: () => void;
     };
   }
+}
+
+function buildPresetManagerCompat() {
+  return {
+    getPresetList: () => {
+      const list = useAppStore.getState().presets;
+      const preset_names: Record<string, number> = {};
+      const presets = list.map((p, idx) => {
+        preset_names[p.name] = idx;
+        return { name: p.name, id: p.id, extensions: {}, prompts: [], prompt_order: [] };
+      });
+      return { presets, preset_names };
+    },
+    getAllPresets: () => useAppStore.getState().presets.map((p) => p.name),
+    getSelectedPresetName: () => {
+      const s = useAppStore.getState();
+      return s.presets.find((p) => p.id === s.activePresetId)?.name ?? '';
+    },
+    getSelectedPreset: () => {
+      const s = useAppStore.getState();
+      const found = s.presets.find((p) => p.id === s.activePresetId);
+      return {
+        name: found?.name ?? '',
+        id: found?.id ?? '',
+        extensions: {},
+        prompts: [],
+        prompt_order: [],
+      };
+    },
+    findPreset: (name: string) => {
+      const found = useAppStore.getState().presets.find((p) => p.name === name);
+      return found
+        ? { name: found.name, id: found.id, extensions: {}, prompts: [], prompt_order: [] }
+        : undefined;
+    },
+    getPresetExtension: () => '.json',
+    savePreset: async () => {},
+    deletePreset: async () => {},
+    selectPreset: async () => {},
+    select: async () => {},
+  };
 }
 
 let shimInstalled = false;
@@ -1312,44 +1379,7 @@ export async function installStCompatRuntime(enableJquery: boolean) {
     get world_names() {
       return useAppStore.getState().worldbooks.map((w) => w.name);
     },
-    getPresetManager: () => ({
-      getPresetList: () => {
-        const list = useAppStore.getState().presets;
-        const preset_names: Record<string, number> = {};
-        const presets = list.map((p, idx) => {
-          preset_names[p.name] = idx;
-          return { name: p.name, id: p.id, extensions: {}, prompts: [], prompt_order: [] };
-        });
-        return { presets, preset_names };
-      },
-      getAllPresets: () => useAppStore.getState().presets.map((p) => p.name),
-      getSelectedPresetName: () => {
-        const s = useAppStore.getState();
-        return s.presets.find((p) => p.id === s.activePresetId)?.name ?? '';
-      },
-      getSelectedPreset: () => {
-        const s = useAppStore.getState();
-        const found = s.presets.find((p) => p.id === s.activePresetId);
-        return {
-          name: found?.name ?? '',
-          id: found?.id ?? '',
-          extensions: {},
-          prompts: [],
-          prompt_order: [],
-        };
-      },
-      findPreset: (name: string) => {
-        const found = useAppStore.getState().presets.find((p) => p.name === name);
-        return found
-          ? { name: found.name, id: found.id, extensions: {}, prompts: [], prompt_order: [] }
-          : undefined;
-      },
-      getPresetExtension: () => '.json',
-      savePreset: async () => {},
-      deletePreset: async () => {},
-      selectPreset: async () => {},
-      select: async () => {},
-    }),
+    getPresetManager: () => buildPresetManagerCompat(),
     registerMacro: (key: string, value: unknown) => {
       registeredMacros.set(key, value);
     },

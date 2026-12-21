@@ -85,6 +85,7 @@ export interface TextAttachmentInput {
 export interface ExtensionPromptInjection {
   key: string;
   value: string;
+  position?: number;
   depth: number;
   role?: number;
 }
