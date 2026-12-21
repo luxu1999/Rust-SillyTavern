@@ -148,6 +148,7 @@ export function ChatStage() {
   const [newChatCharId, setNewChatCharId] = useState<string>('');
   const [creatingChat, setCreatingChat] = useState(false);
   const scrollParentRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const jsonlInputRef = useRef<HTMLInputElement>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
 
@@ -195,6 +196,14 @@ export function ChatStage() {
       clearImpersonateDraft();
     }
   }, [impersonateDraft, clearImpersonateDraft]);
+
+  // Smooth single-line auto-grow textarea (starts sleek on mobile and grows up to 128px)
+  useEffect(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.min(128, ta.scrollHeight)}px`;
+  }, [draft]);
 
   useEffect(() => {
     setBulkMode(false);
@@ -1539,7 +1548,7 @@ export function ChatStage() {
           {optionsMenuOpen && (
             <div
               ref={optionsMenuRef}
-              className="rst-glass absolute bottom-full left-3 z-30 mb-2 w-60 rounded-xl border border-[var(--SmartThemeBorderColor)] p-1.5 text-xs shadow-2xl"
+              className="rst-glass absolute bottom-full left-1.5 z-30 mb-1.5 w-60 max-w-[calc(100vw-16px)] rounded-xl border border-[var(--SmartThemeBorderColor)] p-1.5 text-xs shadow-2xl sm:left-3 sm:mb-2"
             >
               <div className="flex items-center justify-between border-b border-[var(--SmartThemeBorderColor)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--rst-muted)]">
                 <span>{zh ? '聊天选项菜单' : 'Chat Options'}</span>
@@ -1714,7 +1723,7 @@ export function ChatStage() {
           {extMenuOpen && (
             <div
               ref={extMenuRef}
-              className="rst-glass absolute bottom-full left-12 z-30 mb-1.5 w-64 rounded-xl border p-2 text-xs shadow-2xl"
+              className="rst-glass absolute bottom-full left-1.5 z-30 mb-1.5 w-64 max-w-[calc(100vw-16px)] rounded-xl border p-2 text-xs shadow-2xl sm:left-12"
             >
               <div className="flex items-center justify-between border-b border-[var(--SmartThemeBorderColor)] px-2 pb-1.5">
                 <span className="font-semibold text-[var(--SmartThemeBodyColor)]">
@@ -1758,7 +1767,7 @@ export function ChatStage() {
         {/* Action & Quick Reply Bar (#qr--bar) */}
         <div
           id="qr--bar"
-          className="flex flex-wrap items-center gap-1.5 border-t border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-3 py-1.5 text-xs"
+          className="rst-no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto border-t border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-2 py-1 text-[11px] sm:flex-wrap sm:gap-1.5 sm:px-3 sm:py-1.5 sm:text-xs"
         >
           <button
             type="button"
@@ -1774,7 +1783,7 @@ export function ChatStage() {
                 }
               }
             }}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-1 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-0.5 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35 sm:py-1"
           >
             <Volume2 className="h-3 w-3" /> {zh ? '朗读' : 'TTS'}
           </button>
@@ -1782,7 +1791,7 @@ export function ChatStage() {
             type="button"
             disabled={!activeChat || isGenerating}
             onClick={() => void runGenerate('regenerate')}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-1 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-0.5 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35 sm:py-1"
           >
             <RotateCcw className="h-3 w-3" /> {zh ? '重新生成' : 'Regen'}
           </button>
@@ -1790,7 +1799,7 @@ export function ChatStage() {
             type="button"
             disabled={!activeChat || isGenerating}
             onClick={() => void runGenerate('continue')}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-1 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-0.5 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35 sm:py-1"
           >
             <FastForward className="h-3 w-3" /> {zh ? '继续' : 'Continue'}
           </button>
@@ -1798,7 +1807,7 @@ export function ChatStage() {
             type="button"
             disabled={!activeChat || isGenerating}
             onClick={() => void runGenerate('impersonate')}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-1 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-0.5 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35 sm:py-1"
           >
             <UserPen className="h-3 w-3" /> {zh ? '代写' : 'Impersonate'}
           </button>
@@ -1808,7 +1817,7 @@ export function ChatStage() {
               type="button"
               title={qr.message}
               onClick={() => void handleRunQr(qr.message)}
-              className="rounded-md border border-[var(--rst-accent)]/40 bg-[var(--rst-accent-soft)] px-2.5 py-1 text-[var(--SmartThemeBodyColor)] hover:brightness-110"
+              className="shrink-0 whitespace-nowrap rounded-md border border-[var(--rst-accent)]/40 bg-[var(--rst-accent-soft)] px-2 py-0.5 text-[var(--SmartThemeBodyColor)] hover:brightness-110 sm:px-2.5 sm:py-1"
             >
               {qr.label}
             </button>
@@ -1889,7 +1898,7 @@ export function ChatStage() {
             e.preventDefault();
             void handleSend();
           }}
-          className="flex items-end gap-1.5 border-t border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-3 py-2.5"
+          className="flex items-end gap-1 border-t border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-1.5 py-1.5 sm:gap-1.5 sm:px-3 sm:py-2"
         >
           <button
             ref={optionsBtnRef}
@@ -1902,7 +1911,7 @@ export function ChatStage() {
               setActiveBottomMenu((cur) => (cur === 'options' ? 'none' : 'options'));
             }}
             className={[
-              'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition',
+              'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition sm:h-10 sm:w-10',
               optionsMenuOpen
                 ? 'bg-[var(--rst-accent-soft)] text-[var(--rst-accent)]'
                 : 'text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)] hover:text-[var(--SmartThemeBodyColor)]',
@@ -1922,7 +1931,7 @@ export function ChatStage() {
               setActiveBottomMenu((cur) => (cur === 'extensions' ? 'none' : 'extensions'));
             }}
             className={[
-              'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition',
+              'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition sm:h-10 sm:w-10',
               extMenuOpen
                 ? 'bg-[var(--rst-accent-soft)] text-[var(--rst-accent)]'
                 : 'text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)] hover:text-[var(--SmartThemeBodyColor)]',
@@ -1935,7 +1944,7 @@ export function ChatStage() {
             type="button"
             title={zh ? '附加图片 (Vision) 或文本文档 (.txt/.md/.json)' : 'Attach image or document'}
             onClick={() => attachInputRef.current?.click()}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)] hover:text-[var(--SmartThemeBodyColor)] sm:h-10 sm:w-10"
           >
             <Paperclip className="h-4 w-4" />
           </button>
@@ -1960,13 +1969,14 @@ export function ChatStage() {
               'hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg sm:flex',
               listeningStt
                 ? 'bg-red-500/30 text-red-300 animate-pulse'
-                : 'text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]',
+                : 'text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)] hover:text-[var(--SmartThemeBodyColor)]',
             ].join(' ')}
           >
             <Mic className="h-4 w-4" />
           </button>
 
           <textarea
+            ref={textareaRef}
             id="send_textarea"
             rows={1}
             value={draft}
@@ -1978,11 +1988,9 @@ export function ChatStage() {
               }
             }}
             placeholder={
-              zh
-                ? '输入消息或 /斜杠命令（Enter 发送，Shift+Enter 换行）…'
-                : 'Type a message or /slash command (Enter to send)…'
+              zh ? '输入消息或 /命令…' : 'Message or /command…'
             }
-            className="max-h-36 min-h-[40px] flex-1 resize-none rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-3 py-2 text-sm text-[var(--SmartThemeBodyColor)] placeholder:text-[var(--rst-muted)] focus:border-[var(--rst-accent)] focus:outline-none"
+            className="max-h-32 min-h-[34px] min-w-0 flex-1 resize-none overflow-y-auto rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2.5 py-1.5 text-sm leading-snug text-[var(--SmartThemeBodyColor)] placeholder:text-[var(--rst-muted)] focus:border-[var(--rst-accent)] focus:outline-none sm:min-h-[40px] sm:px-3 sm:py-2"
           />
 
           {isGenerating ? (
@@ -1991,18 +1999,18 @@ export function ChatStage() {
               type="button"
               title={t.stop}
               onClick={() => void abortActiveGeneration()}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-red-500/85 text-white transition hover:bg-red-500"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-red-500/85 text-white transition hover:bg-red-500 sm:h-10 sm:w-10"
             >
-              <Square className="h-4 w-4 fill-current" />
+              <Square className="h-3.5 w-3.5 fill-current sm:h-4 sm:w-4" />
             </button>
           ) : (
             <button
               id="send_but"
               type="submit"
               title={t.send}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--rst-accent)] text-slate-950 transition hover:brightness-110"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--rst-accent)] text-white transition hover:brightness-110 sm:h-10 sm:w-10"
             >
-              <Send className="h-4 w-4" />
+              <Send className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             </button>
           )}
         </form>

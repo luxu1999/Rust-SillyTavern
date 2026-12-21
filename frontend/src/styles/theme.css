@@ -140,3 +140,56 @@ body,
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.45);
 }
+
+/* Smooth touch-scrollable top navigation bar: auto-centers when icons fit,
+   cleanly left-aligns & scrolls horizontally with zero edge clipping when overflowing (Android/plugins). */
+#top-settings-holder.rst-topbar-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  scroll-behavior: smooth;
+}
+#top-settings-holder.rst-topbar-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+#top-settings-holder.rst-topbar-scroll > :first-child {
+  margin-left: auto;
+}
+#top-settings-holder.rst-topbar-scroll > :last-child {
+  margin-right: auto;
+}
+
+/* Hide scrollbars on single-row touch-scrollable utility bars (e.g. mobile #qr--bar) */
+.rst-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+.rst-no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Mobile compact composer guard: higher specificity (#sheld ...) ensures heavy desktop theme
+   margins/padding/min-height on #send_form never squish the textarea on narrow Android screens. */
+@media (max-width: 639px) {
+  #sheld #send_form {
+    margin: 0 !important;
+    padding: 4px 6px !important;
+    min-height: 0 !important;
+    outline-offset: -2px !important;
+    border-radius: 0 !important;
+  }
+  #sheld #form_sheld {
+    padding: 2px 2px !important;
+    border-top: none !important;
+  }
+  #sheld #send_textarea {
+    font-size: 13.5px !important;
+    line-height: 1.35 !important;
+  }
+}
