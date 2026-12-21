@@ -35,6 +35,10 @@ import {
   Volume2,
   Wrench,
   BookMarked,
+  Globe,
+  SlidersHorizontal,
+  Star,
+  UserRound,
 } from 'lucide-react';
 import { api, type SearchHit } from '@/api/client';
 import { m2Api, type RegexScript } from '@/api/m2Client';
@@ -62,6 +66,7 @@ export function ChatStage() {
   const activeDrawer = useUiStore((s) => s.activeDrawer);
   const refreshHealth = useUiStore((s) => s.refreshHealth);
   const toggleDrawer = useUiStore((s) => s.toggleDrawer);
+  const openCharacterEditor = useUiStore((s) => s.openCharacterEditor);
 
   const activeChat = useAppStore((s) => s.activeChat);
   const activeCharacter = useAppStore((s) => s.activeCharacter);
@@ -773,6 +778,22 @@ export function ChatStage() {
                 <span className="shrink-0 rounded bg-[var(--rst-card-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--rst-muted)]">
                   {messages.length} {zh ? '楼' : 'msgs'}
                 </span>
+                {activeCharacter && (
+                  <button
+                    type="button"
+                    title={zh ? '查看/编辑当前角色卡详情、高级定义与世界书联动' : 'View / Edit Character Card & Lore Links'}
+                    onClick={() => openCharacterEditor(activeCharacter.id)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--SmartThemeBodyColor)] hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)]"
+                  >
+                    <UserRound className="h-3 w-3 text-[var(--rst-accent)]" />
+                    <span className="hidden sm:inline">{zh ? '角色详情' : 'Card'}</span>
+                    {(Boolean(activeCharacter.card.data.character_book) ||
+                      Boolean(activeCharacter.card.data.extensions?.world) ||
+                      Boolean(activeChat.header.chat_metadata?.world_info)) && (
+                      <Globe className="h-3 w-3 text-emerald-500" />
+                    )}
+                  </button>
+                )}
               </>
             ) : (
               <>
@@ -1266,27 +1287,113 @@ export function ChatStage() {
 
               {characters.length > 0 && (
                 <section className="space-y-2.5">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--rst-muted)]">
-                    {zh ? `角色卡 (${characters.length})` : `Characters (${characters.length})`}
-                  </h2>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {characters.slice(0, 8).map((ch) => (
-                      <button
-                        key={ch.id}
-                        type="button"
-                        onClick={() => void selectCharacterAndOpenChat(ch.id)}
-                        className="flex items-center gap-2 rounded-xl border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-2 text-left transition hover:border-[var(--rst-accent)]/60"
-                      >
-                        <img
-                          src={ch.avatar_file ? `/api/thumbnails/${encodeURIComponent(ch.avatar_file)}` : ''}
-                          alt={ch.name}
-                          className="h-9 w-9 shrink-0 rounded-lg border border-[var(--SmartThemeBorderColor)] object-cover"
-                        />
-                        <span className="truncate text-xs font-medium text-[var(--SmartThemeBodyColor)]">
-                          {ch.name}
-                        </span>
-                      </button>
-                    ))}
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--rst-muted)]">
+                      {zh ? `角色卡 (${characters.length})` : `Characters (${characters.length})`}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => toggleDrawer('characters')}
+                      className="inline-flex items-center gap-1 rounded-md border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-1 text-[11px] text-[var(--rst-muted)] hover:border-[var(--rst-accent)] hover:text-[var(--SmartThemeBodyColor)]"
+                    >
+                      <SlidersHorizontal className="h-3 w-3" />
+                      <span>{zh ? '管理全部角色卡' : 'Manage All'}</span>
+                    </button>
+                  </div>
+                  <div
+                    className={[
+                      'grid gap-2.5',
+                      characters.length === 1
+                        ? 'grid-cols-1'
+                        : characters.length === 2
+                          ? 'grid-cols-1 md:grid-cols-2'
+                          : 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-3',
+                    ].join(' ')}
+                  >
+                    {characters.slice(0, 12).map((ch) => {
+                      const hasLore = Boolean(ch.linked_world || ch.has_embedded_lorebook);
+                      return (
+                        <div
+                          key={ch.id}
+                          className="group flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3 transition hover:border-[var(--rst-accent)]/60"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void selectCharacterAndOpenChat(ch.id)}
+                            className="flex min-w-0 flex-1 items-start gap-3 text-left"
+                          >
+                            <img
+                              src={
+                                ch.avatar_file
+                                  ? `/api/thumbnails/${encodeURIComponent(ch.avatar_file)}`
+                                  : ''
+                              }
+                              alt={ch.name}
+                              className="h-14 w-14 shrink-0 rounded-xl border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] object-cover"
+                            />
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate text-sm font-semibold text-[var(--SmartThemeBodyColor)]">
+                                  {ch.name}
+                                </span>
+                                {ch.is_favorite && (
+                                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                                )}
+                                <span className="rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-1.5 py-0.2 font-mono text-[10px] uppercase text-[var(--rst-muted)]">
+                                  {ch.spec_version}
+                                </span>
+                                {hasLore && (
+                                  <span className="inline-flex items-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.2 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                                    <Globe className="h-2.5 w-2.5" />
+                                    {ch.has_embedded_lorebook
+                                      ? zh
+                                        ? `世界书 ${ch.embedded_lorebook_entries ?? 0} 条`
+                                        : `Lore ${ch.embedded_lorebook_entries ?? 0}`
+                                      : zh
+                                        ? '已绑世界书'
+                                        : 'Lore Linked'}
+                                  </span>
+                                )}
+                                {(ch.alternate_greetings_count ?? 0) > 0 && (
+                                  <span className="rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-1.5 py-0.2 text-[10px] text-[var(--rst-muted)]">
+                                    {zh
+                                      ? `${(ch.alternate_greetings_count ?? 0) + 1} 条开场白`
+                                      : `${(ch.alternate_greetings_count ?? 0) + 1} greetings`}
+                                  </span>
+                                )}
+                              </div>
+                              {ch.description_preview ? (
+                                <p className="line-clamp-2 text-xs leading-relaxed text-[var(--rst-muted)]">
+                                  {ch.description_preview}
+                                </p>
+                              ) : (
+                                <p className="text-xs text-[var(--rst-muted)]">
+                                  {zh ? '点击进入对话或查看完整设定…' : 'Click to chat or inspect card…'}
+                                </p>
+                              )}
+                            </div>
+                          </button>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openCharacterEditor(ch.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--SmartThemeBodyColor)] hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)]"
+                            >
+                              <SlidersHorizontal className="h-3.5 w-3.5" />
+                              <span>{zh ? '详情 / 世界书' : 'Details'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void selectCharacterAndOpenChat(ch.id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[var(--rst-accent)] px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110"
+                            >
+                              <span>{zh ? '开始聊天' : 'Chat'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </section>
               )}

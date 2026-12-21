@@ -175,8 +175,44 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
 
     let resolved = input.preset.resolve_prompts(None);
 
-    // Collect in-chat depth injections from preset (`injection_position == 1`), World Info `@D`, and Author's Note.
+    // Collect in-chat depth injections from preset (`injection_position == 1`), World Info `@D`,
+    // Character Depth Prompt (`extensions.depth_prompt`), and Author's Note.
     let mut depth_injections: Vec<DepthInjection> = wi_eval.at_depth.clone();
+
+    if let Some(card) = input.character
+        && let Some(dp) = card
+            .data
+            .extensions
+            .get("depth_prompt")
+            .and_then(|v| v.as_object())
+        && let Some(raw_dp) = dp.get("prompt").and_then(|v| v.as_str())
+        && !raw_dp.trim().is_empty()
+    {
+        let dp_depth = dp
+            .get("depth")
+            .and_then(|v| v.as_u64())
+            .map(|n| n.min(999) as u32)
+            .unwrap_or(4);
+        let dp_role = match dp.get("role") {
+            Some(v) if v.is_u64() => match v.as_u64() {
+                Some(1) => PromptRole::User,
+                Some(2) => PromptRole::Assistant,
+                _ => PromptRole::System,
+            },
+            Some(v) => PromptRole::from_opt_str(v.as_str()),
+            None => PromptRole::System,
+        };
+        let expanded = expand_macros(raw_dp, &mut macro_ctx);
+        if !expanded.trim().is_empty() {
+            depth_injections.push(DepthInjection {
+                depth: dp_depth,
+                order: 100,
+                role: dp_role,
+                content: expanded,
+                comment: "Character Depth Prompt".to_string(),
+            });
+        }
+    }
 
     if let Some(an) = input.author_note {
         let mut an_parts = Vec::new();
@@ -477,6 +513,27 @@ fn resolve_marker_or_content(
                 Some(parts.join("\n"))
             }
         }
+        "main" => {
+            let base = raw_content.unwrap_or_default();
+            let use_sys = preset.use_sysprompt.unwrap_or(true);
+            let chosen = if use_sys
+                && let Some(card) = character
+                && !card.data.system_prompt.trim().is_empty()
+            {
+                if card.data.system_prompt.contains("{{original}}") {
+                    card.data.system_prompt.replace("{{original}}", base)
+                } else {
+                    card.data.system_prompt.clone()
+                }
+            } else {
+                base.to_string()
+            };
+            if chosen.trim().is_empty() {
+                None
+            } else {
+                Some(expand_macros(&chosen, macro_ctx))
+            }
+        }
         _ => raw_content.map(|s| expand_macros(s, macro_ctx)),
     }
 }
@@ -609,5 +666,70 @@ mod tests {
         );
         assert_eq!(assembled.triggered_worldinfo.len(), 1);
         assert_eq!(assembled.trimmed_messages, 0);
+    }
+
+    #[test]
+    fn honors_character_system_prompt_override_and_depth_prompt() {
+        let preset = ChatCompletionPreset::from_json_str(
+            r#"{
+                "openai_max_context": 8192,
+                "openai_max_tokens": 1024,
+                "squash_system_messages": false,
+                "prompts": [
+                    { "identifier": "main", "name": "Main", "role": "system", "content": "Preset main." },
+                    { "identifier": "chatHistory", "name": "Chat History", "marker": true }
+                ]
+            }"#,
+        )
+        .expect("preset");
+
+        let mut card = CharacterCard::new_v2("Teyvat");
+        card.data.system_prompt = "{{original}}\nCard override for {{char}}.".into();
+        card.data.extensions.insert(
+            "depth_prompt".into(),
+            serde_json::json!({ "prompt": "[Keep {{char}} mysterious]", "depth": 1, "role": "system" }),
+        );
+
+        let history = vec![
+            ChatTurnInput {
+                role: PromptRole::Assistant,
+                name: "Teyvat".into(),
+                content: "Opening.".into(),
+                is_hidden: false,
+            },
+            ChatTurnInput {
+                role: PromptRole::User,
+                name: "User".into(),
+                content: "Hello".into(),
+                is_hidden: false,
+            },
+        ];
+
+        let assembled = assemble_chat_prompt(PromptAssemblyInput {
+            preset: &preset,
+            character: Some(&card),
+            persona: None,
+            worldbooks: vec![],
+            chat_history: &history,
+            author_note: None,
+            regex_scripts: &[],
+            tokenizer: TokenizerKind::Cl100kBase,
+            macro_ctx: MacroContext::default(),
+        });
+
+        let texts: Vec<&str> = assembled
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                "Preset main.\nCard override for Teyvat.",
+                "Opening.",
+                "[Keep Teyvat mysterious]",
+                "Hello",
+            ]
+        );
     }
 }

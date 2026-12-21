@@ -79,6 +79,8 @@ interface AppDataState {
 
   setActivePresetId: (id: string | null) => Promise<void>;
   setActivePersonaId: (id: string | null) => Promise<void>;
+  syncActiveCharacter: (updated: StoredCharacter) => void;
+  setChatLorebook: (chatId: string, worldName: string | null) => Promise<void>;
   toggleActiveWorldbook: (id: string) => Promise<void>;
   setAuthorNote: (note: AuthorNoteConfig) => Promise<void>;
   setConnection: (conn: ConnectionSettings) => Promise<void>;
@@ -247,6 +249,18 @@ export const useAppStore = create<AppDataState>((set, get) => ({
   selectCharacterAndOpenChat: async (characterId) => {
     useM3Store.getState().setActiveGroupId(null);
     const character = await api.getCharacter(characterId);
+    // Auto-switch to character's linked Persona if configured
+    const linkedPersonaId =
+      typeof character.card.data.extensions?.rst_linked_persona_id === 'string'
+        ? character.card.data.extensions.rst_linked_persona_id.trim()
+        : '';
+    if (
+      linkedPersonaId &&
+      linkedPersonaId !== get().activePersonaId &&
+      get().personas.some((p) => p.id === linkedPersonaId)
+    ) {
+      await get().setActivePersonaId(linkedPersonaId);
+    }
     const charChats = await api.listChats(characterId);
     if (charChats.length > 0) {
       const detail = await api.getChat(charChats[0].id);
@@ -289,6 +303,17 @@ export const useAppStore = create<AppDataState>((set, get) => ({
     if (detail.character_id) {
       try {
         character = await api.getCharacter(detail.character_id);
+        const linkedPersonaId =
+          typeof character.card.data.extensions?.rst_linked_persona_id === 'string'
+            ? character.card.data.extensions.rst_linked_persona_id.trim()
+            : '';
+        if (
+          linkedPersonaId &&
+          linkedPersonaId !== get().activePersonaId &&
+          get().personas.some((p) => p.id === linkedPersonaId)
+        ) {
+          await get().setActivePersonaId(linkedPersonaId);
+        }
       } catch {
         character = null;
       }
@@ -355,6 +380,22 @@ export const useAppStore = create<AppDataState>((set, get) => ({
   setActivePersonaId: async (id) => {
     set({ activePersonaId: id });
     await api.putSettings({ active_persona_id: id });
+  },
+
+  syncActiveCharacter: (updated) => {
+    set((s) =>
+      s.activeCharacter && s.activeCharacter.id === updated.id
+        ? { activeCharacter: updated }
+        : s,
+    );
+  },
+
+  setChatLorebook: async (chatId, worldName) => {
+    const clean = worldName?.trim() || null;
+    const updated = await api.patchChatMetadata(chatId, { world_info: clean });
+    set((s) =>
+      s.activeChat && s.activeChat.id === chatId ? { activeChat: updated } : s,
+    );
   },
 
   toggleActiveWorldbook: async (id) => {

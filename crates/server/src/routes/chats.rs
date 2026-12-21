@@ -133,6 +133,20 @@ pub async fn get_chat(
     Ok(Json(detail))
 }
 
+pub async fn patch_chat_metadata(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(patch): Json<serde_json::Map<String, serde_json::Value>>,
+) -> ApiResult<Json<StoredChatDetail>> {
+    let storage = state.storage.clone();
+    let detail = tokio::task::spawn_blocking(move || storage.update_chat_metadata(&id, patch))
+        .await
+        .map_err(internal_err)?
+        .map_err(internal_err)?
+        .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "chat not found"))?;
+    Ok(Json(detail))
+}
+
 pub async fn delete_chat(
     State(state): State<AppState>,
     Path(id): Path<String>,

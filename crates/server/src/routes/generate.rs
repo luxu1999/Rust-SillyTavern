@@ -364,27 +364,133 @@ fn build_prompt_bundle(
         .or_else(|| personas.iter().find(|p| p.is_default))
         .cloned();
 
+    // Resolve active worldbooks in official SillyTavern precedence with strict deduplication:
+    // 1. Global active worldbooks
+    // 2. Character primary bound worldbook (`extensions.world`) & auxiliary (`extensions.extra_worlds`)
+    // 3. Chat-specific bound worldbook (`chat_metadata.world_info`)
+    // 4. Persona bound worldbook (`persona.lorebook_id`)
+    // 5. Embedded `character_book` (skipped if disabled or already loaded by name from external library)
     let mut owned_wbs: Vec<(String, Worldbook)> = Vec::new();
-    for wb_id in &params.worldbook_ids {
+    let mut seen_wb_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen_wb_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    let push_stored_wb = |wb: rst_storage::StoredWorldbook,
+                          owned: &mut Vec<(String, Worldbook)>,
+                          ids: &mut std::collections::HashSet<String>,
+                          names: &mut std::collections::HashSet<String>| {
+        if ids.insert(wb.id.clone()) {
+            let norm = wb.name.trim().to_ascii_lowercase();
+            if !norm.is_empty() {
+                names.insert(norm);
+            }
+            let inner_norm = wb.worldbook.name.trim().to_ascii_lowercase();
+            if !inner_norm.is_empty() {
+                names.insert(inner_norm);
+            }
+            owned.push((wb.name, wb.worldbook));
+        }
+    };
+
+    let resolve_wb_ref = |wb_ref: &str,
+                          owned: &mut Vec<(String, Worldbook)>,
+                          ids: &mut std::collections::HashSet<String>,
+                          names: &mut std::collections::HashSet<String>|
+     -> Result<(), String> {
+        let trimmed = wb_ref.trim();
+        if trimmed.is_empty() {
+            return Ok(());
+        }
         if let Some(wb) = state
             .storage
-            .get_worldbook(wb_id)
+            .get_worldbook(trimmed)
             .map_err(|e| e.to_string())?
         {
-            owned_wbs.push((wb.name, wb.worldbook));
+            push_stored_wb(wb, owned, ids, names);
+            return Ok(());
+        }
+        if let Some(wb) = state
+            .storage
+            .get_worldbook_by_name(trimmed)
+            .map_err(|e| e.to_string())?
+        {
+            push_stored_wb(wb, owned, ids, names);
+        }
+        Ok(())
+    };
+
+    for wb_id in &params.worldbook_ids {
+        resolve_wb_ref(wb_id, &mut owned_wbs, &mut seen_wb_ids, &mut seen_wb_names)?;
+    }
+
+    if let Some(ref card) = character {
+        if let Some(primary) = card
+            .data
+            .extensions
+            .get("world")
+            .and_then(serde_json::Value::as_str)
+        {
+            resolve_wb_ref(
+                primary,
+                &mut owned_wbs,
+                &mut seen_wb_ids,
+                &mut seen_wb_names,
+            )?;
+        }
+        if let Some(extras) = card
+            .data
+            .extensions
+            .get("extra_worlds")
+            .and_then(serde_json::Value::as_array)
+        {
+            for item in extras {
+                if let Some(name) = item.as_str() {
+                    resolve_wb_ref(name, &mut owned_wbs, &mut seen_wb_ids, &mut seen_wb_names)?;
+                }
+            }
         }
     }
-    // Also attach embedded `character_book` from the character card automatically if present.
+
+    if let Some(chat_wb) = chat
+        .header
+        .chat_metadata
+        .get("world_info")
+        .and_then(serde_json::Value::as_str)
+    {
+        resolve_wb_ref(
+            chat_wb,
+            &mut owned_wbs,
+            &mut seen_wb_ids,
+            &mut seen_wb_names,
+        )?;
+    }
+
+    if let Some(ref p) = persona
+        && let Some(ref p_wb) = p.lorebook_id
+    {
+        resolve_wb_ref(p_wb, &mut owned_wbs, &mut seen_wb_ids, &mut seen_wb_names)?;
+    }
+
+    // Attach embedded `character_book` automatically unless explicitly suppressed or already loaded externally
     if let Some(ref card) = character
+        && card
+            .data
+            .extensions
+            .get("rst_disable_embedded_book")
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
         && let Some(ref raw_book) = card.data.character_book
         && let Ok(embedded_wb) = serde_json::from_value::<Worldbook>(raw_book.clone())
     {
-        let label = if embedded_wb.name.is_empty() {
+        let label = if embedded_wb.name.trim().is_empty() {
             format!("{} (Card Lorebook)", card.data.name)
         } else {
-            embedded_wb.name.clone()
+            embedded_wb.name.trim().to_string()
         };
-        owned_wbs.push((label, embedded_wb));
+        let norm_label = label.to_ascii_lowercase();
+        if !seen_wb_names.contains(&norm_label) {
+            seen_wb_names.insert(norm_label);
+            owned_wbs.push((label, embedded_wb));
+        }
     }
 
     let last_assistant = chat

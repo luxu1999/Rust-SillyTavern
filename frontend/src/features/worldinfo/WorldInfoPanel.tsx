@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Upload,
   Plus,
@@ -38,6 +38,8 @@ const POSITION_LABELS_ZH: Record<number, string> = {
 
 export function WorldInfoPanel() {
   const locale = useUiStore((s) => s.locale);
+  const focusedWorldbookId = useUiStore((s) => s.focusedWorldbookId);
+  const clearFocusedWorldbook = useUiStore((s) => s.clearFocusedWorldbook);
   const worldbooks = useAppStore((s) => s.worldbooks);
   const activeWorldbookIds = useAppStore((s) => s.activeWorldbookIds);
   const refreshWorldbooks = useAppStore((s) => s.refreshWorldbooks);
@@ -51,6 +53,28 @@ export function WorldInfoPanel() {
   const [feedback, setFeedback] = useState<InlineFeedback | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const zh = locale === 'zh-CN';
+
+  useEffect(() => {
+    if (!focusedWorldbookId) return;
+    let cancelled = false;
+    void api
+      .getWorldbook(focusedWorldbookId)
+      .then((wb) => {
+        if (!cancelled) {
+          setEditing(wb);
+          setEntrySearch('');
+        }
+      })
+      .catch(() => {
+        // ignore missing worldbook
+      })
+      .finally(() => {
+        clearFocusedWorldbook();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [focusedWorldbookId, clearFocusedWorldbook]);
 
   const handleSelectFile = async (file: File | undefined) => {
     if (!file) return;

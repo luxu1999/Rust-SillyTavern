@@ -61,6 +61,18 @@ pub fn api_router() -> Router<AppState> {
                 .put(characters::update_character)
                 .delete(characters::delete_character),
         )
+        .route(
+            "/characters/{id}/duplicate",
+            post(characters::duplicate_character),
+        )
+        .route(
+            "/characters/{id}/avatar",
+            post(characters::upload_character_avatar),
+        )
+        .route(
+            "/characters/{id}/import-lorebook",
+            post(characters::import_character_lorebook),
+        )
         .route("/characters/{id}/export", get(characters::export_character))
         .route("/avatars/{filename}", get(characters::serve_avatar))
         .route("/thumbnails/{filename}", get(characters::serve_thumbnail))
@@ -104,6 +116,7 @@ pub fn api_router() -> Router<AppState> {
             "/chats/{id}",
             get(chats::get_chat).delete(chats::delete_chat),
         )
+        .route("/chats/{id}/metadata", patch(chats::patch_chat_metadata))
         .route("/chats/{id}/export", get(chats::export_chat_jsonl))
         .route("/chats/{id}/messages", post(chats::append_message))
         .route("/chats/{id}/branch", post(m2_api::branch_chat))

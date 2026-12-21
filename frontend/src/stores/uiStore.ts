@@ -27,12 +27,18 @@ interface UiState {
   activeDrawer: DrawerId | null;
   pinnedLeft: DrawerId | null;
   pinnedRight: DrawerId | null;
+  focusedCharacterId: string | null;
+  focusedWorldbookId: string | null;
   chatMaxWidth: number;
   health: HealthState;
 
   setLocale: (locale: Locale) => void;
   toggleDrawer: (drawer: DrawerId) => void;
   closeDrawer: () => void;
+  openCharacterEditor: (characterId: string) => void;
+  openWorldbookEditor: (worldbookId: string) => void;
+  clearFocusedCharacter: () => void;
+  clearFocusedWorldbook: () => void;
   togglePinLeft: (drawer: DrawerId) => void;
   togglePinRight: (drawer: DrawerId) => void;
   setChatMaxWidth: (width: number) => void;
@@ -44,6 +50,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   activeDrawer: null,
   pinnedLeft: null,
   pinnedRight: null,
+  focusedCharacterId: null,
+  focusedWorldbookId: null,
   chatMaxWidth: 0, // 0 = 100% full width by default; > 0 = custom max px
   health: { kind: 'loading' },
 
@@ -58,6 +66,27 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
 
   closeDrawer: () => set({ activeDrawer: null }),
+
+  openCharacterEditor: (characterId) => {
+    const { pinnedLeft, pinnedRight } = get();
+    const isPinned = pinnedLeft === 'characters' || pinnedRight === 'characters';
+    set({
+      focusedCharacterId: characterId,
+      ...(isPinned ? {} : { activeDrawer: 'characters' as DrawerId }),
+    });
+  },
+
+  openWorldbookEditor: (worldbookId) => {
+    const { pinnedLeft, pinnedRight } = get();
+    const isPinned = pinnedLeft === 'world-info' || pinnedRight === 'world-info';
+    set({
+      focusedWorldbookId: worldbookId,
+      ...(isPinned ? {} : { activeDrawer: 'world-info' as DrawerId }),
+    });
+  },
+
+  clearFocusedCharacter: () => set({ focusedCharacterId: null }),
+  clearFocusedWorldbook: () => set({ focusedWorldbookId: null }),
 
   togglePinLeft: (drawer) => {
     const { pinnedLeft, activeDrawer } = get();

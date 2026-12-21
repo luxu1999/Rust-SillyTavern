@@ -56,6 +56,14 @@ export interface StoredCharacterSummary {
   is_favorite: boolean;
   tags: string[];
   creator: string;
+  description_preview?: string;
+  has_creator_notes?: boolean;
+  has_embedded_lorebook?: boolean;
+  embedded_lorebook_entries?: number;
+  linked_world?: string | null;
+  extra_worlds?: string[];
+  alternate_greetings_count?: number;
+  linked_persona_id?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -425,6 +433,26 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+  duplicateCharacter: (id: string) =>
+    requestJson<StoredCharacter>(`/api/characters/${encodeURIComponent(id)}/duplicate`, {
+      method: 'POST',
+    }),
+  uploadCharacterAvatar: (id: string, file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return requestJson<StoredCharacter>(`/api/characters/${encodeURIComponent(id)}/avatar`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+  importCharacterLorebook: (id: string) =>
+    requestJson<{
+      worldbook: StoredWorldbook;
+      character: StoredCharacter;
+      already_existed: boolean;
+    }>(`/api/characters/${encodeURIComponent(id)}/import-lorebook`, {
+      method: 'POST',
+    }),
   deleteCharacter: (id: string) =>
     requestJson<{ deleted: boolean }>(`/api/characters/${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -486,6 +514,11 @@ export const api = {
     return requestJson<StoredChatSummary[]>(`/api/chats${qs}`);
   },
   getChat: (id: string) => requestJson<StoredChatDetail>(`/api/chats/${encodeURIComponent(id)}`),
+  patchChatMetadata: (id: string, patch: Record<string, unknown>) =>
+    requestJson<StoredChatDetail>(`/api/chats/${encodeURIComponent(id)}/metadata`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
   createChat: (payload: { character_id?: string | null; title?: string; user_name?: string }) =>
     requestJson<StoredChatDetail>('/api/chats', {
       method: 'POST',

@@ -20,6 +20,22 @@ pub struct StoredCharacterSummary {
     pub is_favorite: bool,
     pub tags: Vec<String>,
     pub creator: String,
+    #[serde(default)]
+    pub description_preview: String,
+    #[serde(default)]
+    pub has_creator_notes: bool,
+    #[serde(default)]
+    pub has_embedded_lorebook: bool,
+    #[serde(default)]
+    pub embedded_lorebook_entries: usize,
+    #[serde(default)]
+    pub linked_world: Option<String>,
+    #[serde(default)]
+    pub extra_worlds: Vec<String>,
+    #[serde(default)]
+    pub alternate_greetings_count: usize,
+    #[serde(default)]
+    pub linked_persona_id: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -189,9 +205,111 @@ impl Storage {
                 let tags_raw: String = row.get(5)?;
                 let raw_json: String = row.get(6)?;
                 let tags: Vec<String> = serde_json::from_str(&tags_raw).unwrap_or_default();
-                let creator = serde_json::from_str::<CharacterCard>(&raw_json)
-                    .map(|c| c.data.creator)
-                    .unwrap_or_default();
+                let parsed_card = serde_json::from_str::<CharacterCard>(&raw_json).ok();
+                let (
+                    creator,
+                    description_preview,
+                    has_creator_notes,
+                    has_embedded_lorebook,
+                    embedded_lorebook_entries,
+                    linked_world,
+                    extra_worlds,
+                    alternate_greetings_count,
+                    linked_persona_id,
+                ) = if let Some(c) = parsed_card {
+                    let preview_src = if !c.data.description.trim().is_empty() {
+                        c.data.description.trim()
+                    } else if !c.data.creator_notes.trim().is_empty() {
+                        c.data.creator_notes.trim()
+                    } else {
+                        c.data.scenario.trim()
+                    };
+                    let description_preview: String = preview_src
+                        .replace(['\r', '\n'], " ")
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(140)
+                        .collect();
+                    let has_creator_notes = !c.data.creator_notes.trim().is_empty();
+                    let embedded_lorebook_entries = c
+                        .data
+                        .character_book
+                        .as_ref()
+                        .and_then(|b| b.get("entries"))
+                        .map(|e| {
+                            if let Some(arr) = e.as_array() {
+                                arr.len()
+                            } else if let Some(obj) = e.as_object() {
+                                obj.len()
+                            } else {
+                                0
+                            }
+                        })
+                        .unwrap_or(0);
+                    let has_embedded_lorebook =
+                        c.data.character_book.is_some() && embedded_lorebook_entries > 0;
+                    let linked_world = c
+                        .data
+                        .extensions
+                        .get("world")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string);
+                    let extra_worlds = c
+                        .data
+                        .extensions
+                        .get("extra_worlds")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    let alternate_greetings_count = c
+                        .data
+                        .alternate_greetings
+                        .iter()
+                        .filter(|g| !g.trim().is_empty())
+                        .count();
+                    let linked_persona_id = c
+                        .data
+                        .extensions
+                        .get("rst_linked_persona_id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string);
+                    (
+                        c.data.creator,
+                        description_preview,
+                        has_creator_notes,
+                        has_embedded_lorebook,
+                        embedded_lorebook_entries,
+                        linked_world,
+                        extra_worlds,
+                        alternate_greetings_count,
+                        linked_persona_id,
+                    )
+                } else {
+                    (
+                        String::new(),
+                        String::new(),
+                        false,
+                        false,
+                        0,
+                        None,
+                        Vec::new(),
+                        0,
+                        None,
+                    )
+                };
                 Ok(StoredCharacterSummary {
                     id: row.get(0)?,
                     name: row.get(1)?,
@@ -200,6 +318,14 @@ impl Storage {
                     is_favorite: row.get::<_, i64>(4)? != 0,
                     tags,
                     creator,
+                    description_preview,
+                    has_creator_notes,
+                    has_embedded_lorebook,
+                    embedded_lorebook_entries,
+                    linked_world,
+                    extra_worlds,
+                    alternate_greetings_count,
+                    linked_persona_id,
                     created_at: row.get(7)?,
                     updated_at: row.get(8)?,
                 })
@@ -461,6 +587,45 @@ impl Storage {
                 created_at,
                 updated_at: now,
             })
+        })
+    }
+
+    pub fn get_worldbook_by_name(&self, name: &str) -> StorageResult<Option<StoredWorldbook>> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Ok(None);
+        }
+        self.with_conn(|conn| {
+            let row = conn
+                .query_row(
+                    "SELECT id, name, raw_json, created_at, updated_at
+                     FROM worldbooks
+                     WHERE LOWER(TRIM(name)) = LOWER(?1)
+                     ORDER BY updated_at DESC LIMIT 1",
+                    params![trimmed],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, i64>(3)?,
+                            row.get::<_, i64>(4)?,
+                        ))
+                    },
+                )
+                .optional()?;
+
+            let Some((id, name, raw_json, created_at, updated_at)) = row else {
+                return Ok(None);
+            };
+            let worldbook: Worldbook = serde_json::from_str(&raw_json)?;
+            Ok(Some(StoredWorldbook {
+                id,
+                name,
+                worldbook,
+                created_at,
+                updated_at,
+            }))
         })
     }
 
@@ -910,6 +1075,44 @@ impl Storage {
 
             Ok(Some(ParsedChat { header, messages }))
         })
+    }
+
+    pub fn update_chat_metadata(
+        &self,
+        chat_id: &str,
+        patch: Map<String, Value>,
+    ) -> StorageResult<Option<StoredChatDetail>> {
+        let now = Utc::now().timestamp();
+        let found = self.with_conn(|conn| {
+            let raw: Option<String> = conn
+                .query_row(
+                    "SELECT metadata_json FROM chats WHERE id = ?1",
+                    params![chat_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(meta_raw) = raw else {
+                return Ok(false);
+            };
+            let mut header: ChatHeader = serde_json::from_str(&meta_raw).unwrap_or_default();
+            for (k, v) in patch {
+                if v.is_null() {
+                    header.chat_metadata.remove(&k);
+                } else {
+                    header.chat_metadata.insert(k, v);
+                }
+            }
+            let next_json = serde_json::to_string(&header)?;
+            conn.execute(
+                "UPDATE chats SET metadata_json = ?1, updated_at = ?2 WHERE id = ?3",
+                params![next_json, now, chat_id],
+            )?;
+            Ok(true)
+        })?;
+        if !found {
+            return Ok(None);
+        }
+        self.get_chat(chat_id)
     }
 
     pub fn get_chat(&self, chat_id: &str) -> StorageResult<Option<StoredChatDetail>> {

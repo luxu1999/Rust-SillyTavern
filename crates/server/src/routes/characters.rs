@@ -7,9 +7,10 @@ use serde::Deserialize;
 
 use rst_assets::png_chunks::{generate_placeholder_png, generate_thumbnail_png};
 use rst_assets::{
-    CharacterCard, CharxAssetFile, export_charx_bytes, is_zip_bytes, parse_charx_bytes,
+    CharacterCard, CharxAssetFile, Worldbook, export_charx_bytes, is_zip_bytes, parse_charx_bytes,
 };
-use rst_storage::{StoredCharacter, StoredCharacterSummary};
+use rst_storage::{StoredCharacter, StoredCharacterSummary, StoredWorldbook};
+use serde::Serialize;
 
 use crate::AppState;
 use crate::routes::{ApiResult, api_err, internal_err};
@@ -233,6 +234,198 @@ pub async fn update_character(
     Ok(Json(updated))
 }
 
+pub async fn duplicate_character(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<StoredCharacter>> {
+    let storage = state.storage.clone();
+    let paths = state.paths.clone();
+    let created =
+        tokio::task::spawn_blocking(move || -> Result<Option<StoredCharacter>, String> {
+            paths.ensure_dirs().map_err(|e| e.to_string())?;
+            let Some(existing) = storage.get_character(&id).map_err(|e| e.to_string())? else {
+                return Ok(None);
+            };
+            let mut card = existing.card.clone();
+            card.data.name = format!("{} (Copy)", card.data.name.trim());
+            let new_id = uuid::Uuid::new_v4().to_string();
+            let new_avatar = format!("{new_id}.png");
+
+            let old_avatar_path = paths.avatars_dir().join(&existing.avatar_file);
+            let base_png = if !existing.avatar_file.is_empty() && old_avatar_path.is_file() {
+                std::fs::read(&old_avatar_path).map_err(|e| e.to_string())?
+            } else {
+                generate_placeholder_png(256).map_err(|e| e.to_string())?
+            };
+            let embedded = card
+                .to_png_bytes(&base_png)
+                .unwrap_or_else(|_| base_png.clone());
+            std::fs::write(paths.avatars_dir().join(&new_avatar), &embedded)
+                .map_err(|e| e.to_string())?;
+
+            let old_thumb_path = paths.thumbnails_dir().join(&existing.avatar_file);
+            if !existing.avatar_file.is_empty() && old_thumb_path.is_file() {
+                let _ = std::fs::copy(&old_thumb_path, paths.thumbnails_dir().join(&new_avatar));
+            } else {
+                let thumb = generate_thumbnail_png(&embedded, 256)
+                    .or_else(|_| generate_placeholder_png(256))
+                    .map_err(|e| e.to_string())?;
+                std::fs::write(paths.thumbnails_dir().join(&new_avatar), &thumb)
+                    .map_err(|e| e.to_string())?;
+            }
+
+            let saved = storage
+                .upsert_character(Some(new_id), &card, &new_avatar, Some(false))
+                .map_err(|e| e.to_string())?;
+            Ok(Some(saved))
+        })
+        .await
+        .map_err(internal_err)?
+        .map_err(|m| api_err(StatusCode::BAD_REQUEST, m))?
+        .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "character not found"))?;
+
+    Ok(Json(created))
+}
+
+pub async fn upload_character_avatar(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    mut multipart: Multipart,
+) -> ApiResult<Json<StoredCharacter>> {
+    let mut img_bytes: Option<Vec<u8>> = None;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| api_err(StatusCode::BAD_REQUEST, format!("multipart error: {e}")))?
+    {
+        let data = field
+            .bytes()
+            .await
+            .map_err(|e| api_err(StatusCode::BAD_REQUEST, format!("read field failed: {e}")))?;
+        if !data.is_empty() {
+            img_bytes = Some(data.to_vec());
+            break;
+        }
+    }
+    let bytes = img_bytes.ok_or_else(|| api_err(StatusCode::BAD_REQUEST, "no image uploaded"))?;
+
+    let storage = state.storage.clone();
+    let paths = state.paths.clone();
+    let updated =
+        tokio::task::spawn_blocking(move || -> Result<Option<StoredCharacter>, String> {
+            paths.ensure_dirs().map_err(|e| e.to_string())?;
+            let Some(existing) = storage.get_character(&id).map_err(|e| e.to_string())? else {
+                return Ok(None);
+            };
+            let png_base = generate_thumbnail_png(&bytes, 1024).map_err(|e| e.to_string())?;
+            let thumb = generate_thumbnail_png(&bytes, 256).map_err(|e| e.to_string())?;
+            let embedded = existing
+                .card
+                .to_png_bytes(&png_base)
+                .unwrap_or_else(|_| png_base.clone());
+
+            let ts = chrono::Utc::now().timestamp_millis();
+            let new_avatar = format!("{id}_{ts}.png");
+            std::fs::write(paths.avatars_dir().join(&new_avatar), &embedded)
+                .map_err(|e| e.to_string())?;
+            std::fs::write(paths.thumbnails_dir().join(&new_avatar), &thumb)
+                .map_err(|e| e.to_string())?;
+
+            if !existing.avatar_file.is_empty() && existing.avatar_file != new_avatar {
+                let _ = std::fs::remove_file(paths.avatars_dir().join(&existing.avatar_file));
+                let _ = std::fs::remove_file(paths.thumbnails_dir().join(&existing.avatar_file));
+            }
+
+            let saved = storage
+                .upsert_character(
+                    Some(id),
+                    &existing.card,
+                    &new_avatar,
+                    Some(existing.is_favorite),
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(Some(saved))
+        })
+        .await
+        .map_err(internal_err)?
+        .map_err(|m| api_err(StatusCode::BAD_REQUEST, m))?
+        .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "character not found"))?;
+
+    Ok(Json(updated))
+}
+
+#[derive(Debug, Serialize)]
+pub struct ImportCharacterLorebookResponse {
+    pub worldbook: StoredWorldbook,
+    pub character: StoredCharacter,
+    pub already_existed: bool,
+}
+
+pub async fn import_character_lorebook(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<ImportCharacterLorebookResponse>> {
+    let storage = state.storage.clone();
+    let result =
+        tokio::task::spawn_blocking(
+            move || -> Result<Option<ImportCharacterLorebookResponse>, String> {
+                let Some(existing) = storage.get_character(&id).map_err(|e| e.to_string())? else {
+                    return Ok(None);
+                };
+                let raw_book =
+                    existing.card.data.character_book.clone().ok_or_else(|| {
+                        "character card has no embedded character_book".to_string()
+                    })?;
+                let mut wb: Worldbook = serde_json::from_value(raw_book)
+                    .map_err(|e| format!("invalid character_book: {e}"))?;
+                let wb_name = if !wb.name.trim().is_empty() {
+                    wb.name.trim().to_string()
+                } else {
+                    format!("{} Lorebook", existing.name.trim())
+                };
+                wb.name = wb_name.clone();
+
+                let (stored_wb, already_existed) = if let Some(found) = storage
+                    .get_worldbook_by_name(&wb_name)
+                    .map_err(|e| e.to_string())?
+                {
+                    (found, true)
+                } else {
+                    let saved = storage
+                        .upsert_worldbook(None, &wb_name, &wb)
+                        .map_err(|e| e.to_string())?;
+                    (saved, false)
+                };
+
+                let mut updated_card = existing.card.clone();
+                updated_card.data.extensions.insert(
+                    "world".to_string(),
+                    serde_json::Value::String(stored_wb.name.clone()),
+                );
+                let updated_char = storage
+                    .upsert_character(
+                        Some(id),
+                        &updated_card,
+                        &existing.avatar_file,
+                        Some(existing.is_favorite),
+                    )
+                    .map_err(|e| e.to_string())?;
+
+                Ok(Some(ImportCharacterLorebookResponse {
+                    worldbook: stored_wb,
+                    character: updated_char,
+                    already_existed,
+                }))
+            },
+        )
+        .await
+        .map_err(internal_err)?
+        .map_err(|m| api_err(StatusCode::BAD_REQUEST, m))?
+        .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "character not found"))?;
+
+    Ok(Json(result))
+}
+
 pub async fn delete_character(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -377,5 +570,9 @@ async fn serve_image_from(dir: std::path::PathBuf, filename: &str) -> ApiResult<
     *resp.status_mut() = StatusCode::OK;
     resp.headers_mut()
         .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, must-revalidate"),
+    );
     Ok(resp)
 }

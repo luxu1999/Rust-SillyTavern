@@ -453,3 +453,201 @@ async fn extension_check_updates_single_update_and_batch_update_e2e() {
     server.shutdown().await;
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[tokio::test]
+async fn character_lorebook_linkage_dedup_duplicate_and_chat_lore_e2e() {
+    let tmp = std::env::temp_dir().join(format!("rst_char_lore_e2e_{}", uuid::Uuid::new_v4()));
+    let paths = AppPaths::new(&tmp);
+    let storage = Storage::open(&paths).expect("open storage");
+    let server = spawn_loopback(paths, storage, ServerConfig::default())
+        .await
+        .expect("spawn loopback server");
+    let base = server.base_url();
+    let token = server.session_token.as_str().to_string();
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .expect("http client");
+
+    // 1. Create a character with embedded `character_book`, alternate greetings, and depth_prompt
+    let created: Value = client
+        .post(format!("{base}/api/characters"))
+        .header("x-rst-token", &token)
+        .json(&json!({
+            "card": {
+                "spec": "chara_card_v3",
+                "spec_version": "3.0",
+                "data": {
+                    "name": "TeyvatSoul",
+                    "description": "World narrator of Teyvat.",
+                    "first_mes": "The sky cracked over Mondstadt.",
+                    "alternate_greetings": ["Alternate greeting at Liyue harbor."],
+                    "creator_notes": "Recommended with Teyvat lorebook.",
+                    "system_prompt": "{{original}}\nHonor character card sysprompt.",
+                    "character_book": {
+                        "name": "Teyvat Embedded Book",
+                        "entries": [
+                            { "uid": 0, "key": ["Mondstadt"], "content": "City of freedom and wind.", "position": 0, "order": 10 }
+                        ]
+                    },
+                    "extensions": {
+                        "depth_prompt": { "prompt": "Keep tone atmospheric.", "depth": 0, "role": "system" }
+                    }
+                }
+            }
+        }))
+        .send()
+        .await
+        .expect("create char")
+        .json()
+        .await
+        .expect("char json");
+    let char_id = created["id"].as_str().expect("char id").to_string();
+
+    // 2. Summary list exposes preview, embedded lorebook count, creator notes flag, and alt greetings count
+    let list: Vec<Value> = client
+        .get(format!("{base}/api/characters"))
+        .header("x-rst-token", &token)
+        .send()
+        .await
+        .expect("list chars")
+        .json()
+        .await
+        .expect("list json");
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["has_embedded_lorebook"], true);
+    assert_eq!(list[0]["embedded_lorebook_entries"], 1);
+    assert_eq!(list[0]["has_creator_notes"], true);
+    assert_eq!(list[0]["alternate_greetings_count"], 1);
+    assert!(
+        list[0]["description_preview"]
+            .as_str()
+            .unwrap_or("")
+            .contains("World narrator")
+    );
+
+    // 3. Extract embedded lorebook into worldbooks library & bind `extensions.world`
+    let extracted: Value = client
+        .post(format!("{base}/api/characters/{char_id}/import-lorebook"))
+        .header("x-rst-token", &token)
+        .send()
+        .await
+        .expect("extract lorebook")
+        .json()
+        .await
+        .expect("extract json");
+    assert_eq!(extracted["already_existed"], false);
+    assert_eq!(extracted["worldbook"]["name"], "Teyvat Embedded Book");
+    assert_eq!(
+        extracted["character"]["card"]["data"]["extensions"]["world"],
+        "Teyvat Embedded Book"
+    );
+
+    // 4. Create an extra chat-specific worldbook
+    let chat_wb: Value = client
+        .post(format!("{base}/api/worldbooks"))
+        .header("x-rst-token", &token)
+        .json(&json!({
+            "name": "Chat DLC Lore",
+            "worldbook": {
+                "name": "Chat DLC Lore",
+                "entries": {
+                    "0": { "uid": 0, "key": ["Mondstadt"], "content": "Festival lanterns light up the plaza.", "position": 0, "order": 20 }
+                }
+            }
+        }))
+        .send()
+        .await
+        .expect("create chat wb")
+        .json()
+        .await
+        .expect("chat wb json");
+    assert_eq!(chat_wb["name"], "Chat DLC Lore");
+
+    // 5. Create chat for the character (#0 should have 2 swipes) & attach chat-specific lorebook
+    let chat: Value = client
+        .post(format!("{base}/api/chats"))
+        .header("x-rst-token", &token)
+        .json(&json!({ "character_id": char_id, "user_name": "Traveler" }))
+        .send()
+        .await
+        .expect("create chat")
+        .json()
+        .await
+        .expect("chat json");
+    let chat_id = chat["id"].as_str().expect("chat id").to_string();
+    assert_eq!(
+        chat["messages"][0]["swipes"].as_array().map(Vec::len),
+        Some(2)
+    );
+
+    let patched_chat: Value = client
+        .patch(format!("{base}/api/chats/{chat_id}/metadata"))
+        .header("x-rst-token", &token)
+        .json(&json!({ "world_info": "Chat DLC Lore" }))
+        .send()
+        .await
+        .expect("patch chat meta")
+        .json()
+        .await
+        .expect("patched chat json");
+    assert_eq!(
+        patched_chat["header"]["chat_metadata"]["world_info"],
+        "Chat DLC Lore"
+    );
+
+    // 6. Prompt preview with NO global worldbooks must still load BOTH:
+    //    - Character bound primary worldbook (`Teyvat Embedded Book`, deduplicated against embedded copy!)
+    //    - Chat-specific bound worldbook (`Chat DLC Lore`)
+    //    - Character `system_prompt` override & `extensions.depth_prompt`
+    let preview: Value = client
+        .post(format!("{base}/api/prompt/preview"))
+        .header("x-rst-token", &token)
+        .json(&json!({
+            "chat_id": chat_id,
+            "character_id": char_id,
+            "worldbook_ids": [],
+            "tokenizer": "cl100k_base",
+            "mode": "normal"
+        }))
+        .send()
+        .await
+        .expect("preview prompt")
+        .json()
+        .await
+        .expect("preview json");
+
+    let triggered = preview["triggered_worldinfo"]
+        .as_array()
+        .expect("triggered_worldinfo array");
+    // Exactly 2 entries (1 from Teyvat Embedded Book deduplicated + 1 from Chat DLC Lore, NOT 3!)
+    assert_eq!(triggered.len(), 2, "got triggered: {triggered:?}");
+    let all_text = preview["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["content"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n---\n");
+    assert!(all_text.contains("City of freedom and wind."));
+    assert!(all_text.contains("Festival lanterns light up the plaza."));
+    assert!(all_text.contains("Honor character card sysprompt."));
+    assert!(all_text.contains("Keep tone atmospheric."));
+
+    // 7. Duplicate character card
+    let copy: Value = client
+        .post(format!("{base}/api/characters/{char_id}/duplicate"))
+        .header("x-rst-token", &token)
+        .send()
+        .await
+        .expect("duplicate char")
+        .json()
+        .await
+        .expect("copy json");
+    assert_eq!(copy["name"], "TeyvatSoul (Copy)");
+    assert_ne!(copy["id"], char_id);
+
+    server.shutdown().await;
+    let _ = std::fs::remove_dir_all(&tmp);
+}
