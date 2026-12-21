@@ -139,6 +139,7 @@ export function ExtensionsHubPanel() {
   const [extBusy, setExtBusy] = useState(false);
   const [extNotice, setExtNotice] = useState<string | null>(null);
   const [extUpdateFeedback, setExtUpdateFeedback] = useState<InlineFeedback | null>(null);
+  const [updatedPendingReload, setUpdatedPendingReload] = useState<string[]>([]);
 
   const regexFileRef = useRef<HTMLInputElement>(null);
   const extZipRef = useRef<HTMLInputElement>(null);
@@ -203,9 +204,10 @@ export function ExtensionsHubPanel() {
     setExtUpdateFeedback(null);
     try {
       const updated = await updateSingleExtension(id);
+      setUpdatedPendingReload((prev) => (prev.includes(displayName) ? prev : [...prev, displayName]));
       const msg = zh
-        ? `已更新「${displayName}」${updated.version ? `至 v${updated.version}` : ''}（建议重启窗口以完全应用新版脚本）`
-        : `Updated "${displayName}"${updated.version ? ` to v${updated.version}` : ''}`;
+        ? `已更新「${displayName}」${updated.version ? `至 v${updated.version}` : ''}，请点击下方「立即刷新界面」加载新版脚本`
+        : `Updated "${displayName}"${updated.version ? ` to v${updated.version}` : ''}. Reload the page to activate the new script.`;
       setExtUpdateFeedback({ kind: 'success', text: msg });
       showToast(msg, 'success');
     } catch (err) {
@@ -222,10 +224,14 @@ export function ExtensionsHubPanel() {
       const res = await updateBatchExtensions(updatableExtIds);
       const okCount = res.updated.length;
       const failCount = res.failed.length;
+      if (okCount > 0) {
+        const names = res.updated.map((u) => u.display_name || u.id);
+        setUpdatedPendingReload((prev) => Array.from(new Set([...prev, ...names])));
+      }
       if (failCount === 0) {
         const msg = zh
-          ? `群体更新完成：已成功更新 ${okCount} 个扩展（建议重启窗口以完全应用新版脚本）`
-          : `Batch updated ${okCount} extension(s)`;
+          ? `群体更新完成：已成功更新 ${okCount} 个扩展，请点击下方「立即刷新界面」加载新版脚本`
+          : `Batch updated ${okCount} extension(s). Reload the page to activate new scripts.`;
         setExtUpdateFeedback({ kind: 'success', text: msg });
         showToast(msg, 'success');
       } else {
@@ -1254,6 +1260,28 @@ export function ExtensionsHubPanel() {
             feedback={extUpdateFeedback}
             onDismiss={() => setExtUpdateFeedback(null)}
           />
+
+          {updatedPendingReload.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-2 text-[11px] text-[var(--SmartThemeBodyColor)]">
+              <div className="min-w-0 flex-1">
+                <div className="font-semibold text-[var(--rst-warning)]">
+                  {zh ? '新版扩展已写入磁盘，需刷新界面以替换内存中的旧脚本' : 'Updated scripts require a page reload'}
+                </div>
+                <div className="mt-0.5 truncate text-[10px] text-[var(--rst-muted)]">
+                  {zh ? '待生效扩展：' : 'Pending reload: '}
+                  {updatedPendingReload.join('、')}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex shrink-0 items-center gap-1 rounded bg-[var(--rst-accent)] px-2.5 py-1.5 text-[11px] font-semibold text-slate-950 hover:brightness-110"
+              >
+                <RefreshCw className="h-3 w-3" />
+                {zh ? '立即刷新界面' : 'Reload Now'}
+              </button>
+            </div>
+          )}
 
           {extensions.length === 0 ? (
             <div className="rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] p-4 text-center text-[11px] text-[var(--rst-muted)]">
