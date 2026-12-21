@@ -46,6 +46,7 @@ import { useM3Store } from '@/stores/m3Store';
 import { useM4Store } from '@/stores/m4Store';
 import { useUiStore } from '@/stores/uiStore';
 import { ChatMessageItem } from '@/features/chat/ChatMessageItem';
+import { ChatScrollControls } from '@/features/chat/ChatScrollControls';
 import { executeStScript, SLASH_COMMANDS_CATALOG } from '@/features/stscript/engine';
 import { attachExtensionsMenu, detachExtensionsMenu } from '@/compat/stShim';
 
@@ -201,15 +202,161 @@ export function ChatStage() {
   const rowVirtualizer = useVirtualizer({
     count: messages.length,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => 150,
+    estimateSize: () => 220,
     overscan: 6,
   });
 
+  type ScrollTarget =
+    | { mode: 'latest-top'; chatId: string; index: number; expiresAt: number }
+    | { mode: 'bottom'; chatId: string; expiresAt: number }
+    | null;
+
+  const scrollTargetRef = useRef<ScrollTarget>(null);
+  const lastOpenedChatIdRef = useRef<string | null>(null);
+  const wasNearBottomRef = useRef(true);
+  const virtualTotalSize = rowVirtualizer.getTotalSize();
+  const virtualItems = rowVirtualizer.getVirtualItems();
+  const currentScrollTop = scrollParentRef.current?.scrollTop ?? 0;
+  const firstOnScreenItem =
+    virtualItems.find((v) => v.end > currentScrollTop + 20) ?? virtualItems[0];
+  const firstVisibleIndex = firstOnScreenItem
+    ? firstOnScreenItem.index
+    : Math.max(0, messages.length - 1);
+
+  const cancelAutoScroll = () => {
+    scrollTargetRef.current = null;
+  };
+
+  // Track whether the user is near the bottom + cancel auto-scroll lock on manual interaction
   useEffect(() => {
     const el = scrollParentRef.current;
-    if (!el || !activeChat) return;
-    el.scrollTop = el.scrollHeight;
-  }, [activeChat?.id, messages.length, streamingText, streamingReasoning]);
+    if (!el) return;
+    const onScroll = () => {
+      const dist = el.scrollHeight - el.clientHeight - el.scrollTop;
+      wasNearBottomRef.current = dist <= 80;
+    };
+    const onManual = () => {
+      scrollTargetRef.current = null;
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    el.addEventListener('wheel', onManual, { passive: true });
+    el.addEventListener('touchstart', onManual, { passive: true });
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      el.removeEventListener('wheel', onManual);
+      el.removeEventListener('touchstart', onManual);
+    };
+  }, []);
+
+  // Align viewport to the exact TOP of the latest message (`messages.length - 1`) whenever entering a chat
+  const applyScrollTarget = (target: NonNullable<ScrollTarget>) => {
+    const el = scrollParentRef.current;
+    if (!el) return;
+    if (target.mode === 'latest-top') {
+      const lastIdx = Math.min(target.index, Math.max(0, messages.length - 1));
+      rowVirtualizer.scrollToIndex(lastIdx, { align: 'start', behavior: 'auto' });
+      const vItem = rowVirtualizer.getVirtualItems().find((v) => v.index === lastIdx);
+      if (vItem) {
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        el.scrollTop = Math.min(maxScroll, vItem.start);
+      }
+    } else if (target.mode === 'bottom') {
+      if (messages.length > 0) {
+        rowVirtualizer.scrollToIndex(messages.length - 1, { align: 'end', behavior: 'auto' });
+      }
+      el.scrollTop = el.scrollHeight;
+    }
+  };
+
+  // Trigger "land at TOP of latest message" every time a chat is entered or switched
+  useEffect(() => {
+    const chatId = activeChat?.id ?? null;
+    if (!chatId || messages.length === 0) {
+      lastOpenedChatIdRef.current = chatId;
+      scrollTargetRef.current = null;
+      return;
+    }
+    if (lastOpenedChatIdRef.current !== chatId) {
+      lastOpenedChatIdRef.current = chatId;
+      const target: NonNullable<ScrollTarget> = {
+        mode: 'latest-top',
+        chatId,
+        index: messages.length - 1,
+        expiresAt: performance.now() + 1400,
+      };
+      scrollTargetRef.current = target;
+
+      // Multi-frame stabilization: as virtualized messages above the last message measure their
+      // real Markdown/HTML heights, re-pin precisely to the TOP of the latest message until settled.
+      let rafId = 0;
+      let frameCount = 0;
+      const stabilize = () => {
+        const cur = scrollTargetRef.current;
+        if (!cur || cur.mode !== 'latest-top' || cur.chatId !== chatId) return;
+        applyScrollTarget(cur);
+        frameCount += 1;
+        if (performance.now() < cur.expiresAt && frameCount < 24) {
+          rafId = window.requestAnimationFrame(stabilize);
+        }
+      };
+      rafId = window.requestAnimationFrame(stabilize);
+      return () => window.cancelAnimationFrame(rafId);
+    }
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeChat?.id, messages.length]);
+
+  // Re-apply active stabilization target whenever dynamic virtualizer measurements change total height
+  useEffect(() => {
+    const cur = scrollTargetRef.current;
+    if (!cur || !activeChat || cur.chatId !== activeChat.id) return;
+    if (performance.now() > cur.expiresAt) {
+      scrollTargetRef.current = null;
+      return;
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      if (scrollTargetRef.current === cur) {
+        applyScrollTarget(cur);
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [virtualTotalSize]);
+
+  // Smoothly follow live streaming output only if the user hasn't scrolled up to read history
+  useEffect(() => {
+    const el = scrollParentRef.current;
+    if (!el || !activeChat || (!isGenerating && !streamingText && !streamingReasoning)) return;
+    if (wasNearBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [activeChat, isGenerating, streamingText, streamingReasoning]);
+
+  const handleJumpToBottom = () => {
+    if (!activeChat) return;
+    const target: NonNullable<ScrollTarget> = {
+      mode: 'bottom',
+      chatId: activeChat.id,
+      expiresAt: performance.now() + 900,
+    };
+    scrollTargetRef.current = target;
+    wasNearBottomRef.current = true;
+    applyScrollTarget(target);
+
+    let frames = 0;
+    const step = () => {
+      const cur = scrollTargetRef.current;
+      if (!cur || cur.mode !== 'bottom' || cur.chatId !== activeChat.id) return;
+      applyScrollTarget(cur);
+      frames += 1;
+      if (performance.now() < cur.expiresAt && frames < 16) {
+        window.requestAnimationFrame(step);
+      } else {
+        scrollTargetRef.current = null;
+      }
+    };
+    window.requestAnimationFrame(step);
+  };
 
   const handleSend = async () => {
     const trimmed = draft.trim();
@@ -232,6 +379,7 @@ export function ChatStage() {
       return;
     }
 
+    wasNearBottomRef.current = true;
     await sendUserMessageAndGenerate(trimmed);
   };
 
@@ -803,8 +951,13 @@ export function ChatStage() {
           </div>
         )}
 
-        {/* Main Chat Message Stream (#chat) or Clean Welcome Screen */}
-        <div id="chat" ref={scrollParentRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5">
+        {/* Main Chat Message Stream (#chat) + Custom Right Scrollbar Rail + Jump-to-Bottom Button */}
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <div
+            id="chat"
+            ref={scrollParentRef}
+            className="rst-chat-scroll-area min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5"
+          >
           {!activeChat ? (
             <div className="space-y-5">
               <section className="space-y-2.5">
@@ -973,6 +1126,17 @@ export function ChatStage() {
               )}
             </div>
           )}
+          </div>
+          <ChatScrollControls
+            scrollContainerRef={scrollParentRef}
+            contentHeightHint={virtualTotalSize}
+            hasActiveChat={Boolean(activeChat)}
+            messageCount={messages.length}
+            currentVisibleIndex={firstVisibleIndex}
+            onUserScrollStart={cancelAutoScroll}
+            onJumpToBottom={handleJumpToBottom}
+            zh={zh}
+          />
         </div>
 
         {/* Last Generation Tool Calls & Logprobs Diagnostic Strip (M4-4) */}
