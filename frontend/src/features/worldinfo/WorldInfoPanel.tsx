@@ -15,7 +15,6 @@ import {
   ChevronDown,
   ChevronUp,
   SlidersHorizontal,
-  Link2,
 } from 'lucide-react';
 import { api, type StoredWorldbook, type Worldbook, type WorldbookEntry } from '@/api/client';
 import { StatusBanner, type InlineFeedback } from '@/components/StatusBanner';
@@ -30,8 +29,7 @@ interface PendingWorldbookImport {
   entryCount: number;
 }
 
-type LampMode = 'green' | 'blue' | 'vector';
-type EntryFilter = 'all' | 'blue' | 'green' | 'disabled';
+type EntryFilter = 'all' | 'constant' | 'keyword' | 'disabled';
 type EntrySort = 'order' | 'uid_desc';
 
 const POSITION_LABELS_ZH: Record<number, string> = {
@@ -69,12 +67,6 @@ const SELECTIVE_LOGIC_EN: Record<number, string> = {
 };
 
 const PAGE_STEP = 50;
-
-function getLampMode(entry: WorldbookEntry): LampMode {
-  if (entry.constant) return 'blue';
-  if (entry.vectorized) return 'vector';
-  return 'green';
-}
 
 function parseKeywords(raw: string): string[] {
   return raw
@@ -323,17 +315,17 @@ export function WorldInfoPanel() {
   };
 
   const entryStats = useMemo(() => {
-    if (!editing) return { total: 0, blue: 0, green: 0, disabled: 0 };
+    if (!editing) return { total: 0, constant: 0, keyword: 0, disabled: 0 };
     const vals = Object.values(editing.worldbook.entries);
-    let blue = 0;
-    let green = 0;
+    let constant = 0;
+    let keyword = 0;
     let disabled = 0;
     for (const e of vals) {
       if (e.disable) disabled += 1;
-      else if (e.constant) blue += 1;
-      else green += 1;
+      else if (e.constant) constant += 1;
+      else keyword += 1;
     }
-    return { total: vals.length, blue, green, disabled };
+    return { total: vals.length, constant, keyword, disabled };
   }, [editing]);
 
   if (editing) {
@@ -357,8 +349,8 @@ export function WorldInfoPanel() {
     const q = entrySearch.trim().toLowerCase();
     const visibleEntries = allEntries.filter(([k, e]) => {
       if (pinnedSet.has(k) && !q && entryFilter === 'all') return true;
-      if (entryFilter === 'blue' && (e.disable || !e.constant)) return false;
-      if (entryFilter === 'green' && (e.disable || e.constant)) return false;
+      if (entryFilter === 'constant' && (e.disable || !e.constant)) return false;
+      if (entryFilter === 'keyword' && (e.disable || e.constant)) return false;
       if (entryFilter === 'disabled' && !e.disable) return false;
       if (!q) return true;
       return (
@@ -387,16 +379,6 @@ export function WorldInfoPanel() {
         },
       });
       setDirty(true);
-    };
-
-    const setLampMode = (entryKey: string, mode: LampMode) => {
-      if (mode === 'blue') {
-        updateEntry(entryKey, { constant: true, vectorized: false });
-      } else if (mode === 'vector') {
-        updateEntry(entryKey, { constant: false, vectorized: true });
-      } else {
-        updateEntry(entryKey, { constant: false, vectorized: false });
-      }
     };
 
     const addEntry = () => {
@@ -570,15 +552,9 @@ export function WorldInfoPanel() {
               {(
                 [
                   ['all', zh ? `全部 (${entryStats.total})` : `All (${entryStats.total})`],
-                  ['blue', zh ? `蓝灯常驻 (${entryStats.blue})` : `Blue Const (${entryStats.blue})`],
-                  [
-                    'green',
-                    zh ? `绿灯关键词 (${entryStats.green})` : `Green Key (${entryStats.green})`,
-                  ],
-                  [
-                    'disabled',
-                    zh ? `已关闭 (${entryStats.disabled})` : `Off (${entryStats.disabled})`,
-                  ],
+                  ['constant', zh ? `常驻 (${entryStats.constant})` : `Const (${entryStats.constant})`],
+                  ['keyword', zh ? `关键词 (${entryStats.keyword})` : `Keyword (${entryStats.keyword})`],
+                  ['disabled', zh ? `已关闭 (${entryStats.disabled})` : `Off (${entryStats.disabled})`],
                 ] as [EntryFilter, string][]
               ).map(([id, label]) => (
                 <button
@@ -589,19 +565,13 @@ export function WorldInfoPanel() {
                     setVisibleLimit(PAGE_STEP);
                   }}
                   className={[
-                    'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 transition',
+                    'rounded-full border px-2 py-0.5 transition',
                     entryFilter === id
                       ? 'border-[var(--rst-accent)] bg-[var(--rst-accent-soft)] font-medium text-[var(--SmartThemeBodyColor)]'
                       : 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] text-[var(--rst-muted)] hover:text-[var(--SmartThemeBodyColor)]',
                   ].join(' ')}
                 >
-                  {id === 'blue' && (
-                    <span className="h-2 w-2 rounded-full bg-sky-500 shadow-[0_0_6px_rgba(14,165,233,0.8)]" />
-                  )}
-                  {id === 'green' && (
-                    <span className="h-2 w-2 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.8)]" />
-                  )}
-                  <span>{label}</span>
+                  {label}
                 </button>
               ))}
             </div>
@@ -628,7 +598,6 @@ export function WorldInfoPanel() {
         ) : (
           <div className="space-y-2.5">
             {shownEntries.map(([entryKey, entry]) => {
-              const lamp = getLampMode(entry);
               const isNewPinned = pinnedSet.has(entryKey);
               const advOpen = Boolean(expandedAdvKeys[entryKey]);
 
@@ -647,60 +616,7 @@ export function WorldInfoPanel() {
                         : 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)]',
                   ].join(' ')}
                 >
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {/* Official ST Lamp Toggle: Blue (常驻) / Green (关键词) / Vector */}
-                    <button
-                      type="button"
-                      title={
-                        lamp === 'blue'
-                          ? zh
-                            ? '当前：蓝灯（常驻注入，无需关键词）— 点击切换为绿灯（关键词触发）'
-                            : 'Blue (Constant) — click to switch to Green (Keyword)'
-                          : lamp === 'vector'
-                            ? zh
-                              ? '当前：向量触发 — 点击切换为绿灯（关键词触发）'
-                              : 'Vectorized — click to switch to Green (Keyword)'
-                            : zh
-                              ? '当前：绿灯（关键词触发）— 点击切换为蓝灯（常驻注入）'
-                              : 'Green (Keyword) — click to switch to Blue (Constant)'
-                      }
-                      onClick={() => setLampMode(entryKey, lamp === 'blue' ? 'green' : 'blue')}
-                      className={[
-                        'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] font-medium transition',
-                        lamp === 'blue'
-                          ? 'border-sky-500/60 bg-sky-500/15 text-sky-600 dark:text-sky-300'
-                          : lamp === 'vector'
-                            ? 'border-purple-500/60 bg-purple-500/15 text-purple-600 dark:text-purple-300'
-                            : 'border-emerald-500/60 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-                      ].join(' ')}
-                    >
-                      {lamp === 'vector' ? (
-                        <Link2 className="h-3 w-3" />
-                      ) : (
-                        <span
-                          className={[
-                            'h-2.5 w-2.5 rounded-full',
-                            lamp === 'blue'
-                              ? 'bg-sky-500 shadow-[0_0_6px_rgba(14,165,233,0.9)]'
-                              : 'bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.9)]',
-                          ].join(' ')}
-                        />
-                      )}
-                      <span>
-                        {lamp === 'blue'
-                          ? zh
-                            ? '蓝灯·常驻'
-                            : 'Blue'
-                          : lamp === 'vector'
-                            ? zh
-                              ? '向量'
-                              : 'Vector'
-                            : zh
-                              ? '绿灯·关键词'
-                              : 'Green'}
-                      </span>
-                    </button>
-
+                  <div className="flex flex-wrap items-center gap-2">
                     {isNewPinned && (
                       <span className="shrink-0 rounded bg-[var(--rst-accent)] px-1.5 py-0.5 text-[10px] font-semibold text-white">
                         {zh ? '新条目' : 'NEW'}
@@ -724,6 +640,15 @@ export function WorldInfoPanel() {
                         onChange={(e) => updateEntry(entryKey, { disable: !e.target.checked })}
                       />
                       {zh ? '启用' : 'On'}
+                    </label>
+
+                    <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={entry.constant}
+                        onChange={(e) => updateEntry(entryKey, { constant: e.target.checked })}
+                      />
+                      {zh ? '常驻' : 'Const'}
                     </label>
 
                     <select
@@ -777,18 +702,18 @@ export function WorldInfoPanel() {
                     </button>
                   </div>
 
-                  {/* Primary keywords (disabled hint when Blue constant lamp is active) */}
+                  {/* Primary keywords */}
                   <KeywordInput
                     value={entry.key}
                     onChange={(next) => updateEntry(entryKey, { key: next })}
                     placeholder={
-                      lamp === 'blue'
+                      entry.constant
                         ? zh
-                          ? '当前为蓝灯常驻（无需关键词也会始终注入；可留空或按需填写）'
-                          : 'Blue/Constant active (always injected regardless of keys)'
+                          ? '当前已勾选常驻（无需关键词也会始终注入；可留空或按需填写）'
+                          : 'Constant active (always injected regardless of keys)'
                         : zh
-                          ? '主触发关键词（用中/英文逗号分隔，支持 /正则/i）'
-                          : 'Primary keys (comma separated, supports /regex/i)'
+                          ? '触发关键词（用中/英文逗号分隔，支持 /正则/i）'
+                          : 'Keys (comma separated, supports /regex/i)'
                     }
                     className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1 text-[11px]"
                   />
@@ -804,21 +729,7 @@ export function WorldInfoPanel() {
                   {/* Collapsible Advanced SillyTavern Entry Controls */}
                   {advOpen && (
                     <div className="space-y-2 rounded-md border border-[var(--SmartThemeBorderColor)] bg-black/10 p-2 text-[11px]">
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                        <label className="space-y-0.5">
-                          <span className="text-[10px] text-[var(--rst-muted)]">
-                            {zh ? '触发模式（灯态）' : 'Strategy'}
-                          </span>
-                          <select
-                            value={lamp}
-                            onChange={(e) => setLampMode(entryKey, e.target.value as LampMode)}
-                            className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-1.5 py-1"
-                          >
-                            <option value="green">{zh ? '🟢 绿灯（关键词）' : 'Green (Normal)'}</option>
-                            <option value="blue">{zh ? '🔵 蓝灯（常驻）' : 'Blue (Constant)'}</option>
-                            <option value="vector">{zh ? '🔗 向量触发' : 'Vectorized'}</option>
-                          </select>
-                        </label>
+                      <div className="grid grid-cols-3 gap-2">
                         <label className="space-y-0.5">
                           <span className="text-[10px] text-[var(--rst-muted)]">
                             {zh ? '排序权重 (Order)' : 'Order'}

@@ -1226,14 +1226,6 @@ export function ChatStage() {
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--rst-muted)]">
                     {zh ? `最近聊天 (${chats.length})` : `Recent Chats (${chats.length})`}
                   </h2>
-                  <button
-                    type="button"
-                    onClick={openNewChatCreator}
-                    className="inline-flex items-center gap-1 rounded-md border border-[var(--rst-accent)]/50 bg-[var(--rst-accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--SmartThemeBodyColor)] transition hover:border-[var(--rst-accent)]"
-                  >
-                    <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
-                    <span>{zh ? '新建聊天' : 'New Chat'}</span>
-                  </button>
                 </div>
                 {chats.length === 0 ? (
                   <div className="space-y-3 rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] p-6 text-center text-xs text-[var(--rst-muted)]">
