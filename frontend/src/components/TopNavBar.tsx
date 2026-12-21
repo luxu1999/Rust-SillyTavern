@@ -1,5 +1,6 @@
 import { Search } from 'lucide-react';
 import { TOP_BAR_DRAWERS } from '@/app/drawers';
+import { closeOpenPluginDrawers } from '@/compat/stShim';
 import { MESSAGES } from '@/i18n/messages';
 import { useM4Store } from '@/stores/m4Store';
 import { useUiStore } from '@/stores/uiStore';
@@ -36,7 +37,10 @@ export function TopNavBar() {
                 title={meta.title}
                 aria-label={meta.title}
                 aria-pressed={isOpen}
-                onClick={() => toggleDrawer(item.id)}
+                onClick={() => {
+                  closeOpenPluginDrawers();
+                  toggleDrawer(item.id);
+                }}
                 className={[
                   'drawer-toggle group relative flex h-10 w-10 items-center justify-center rounded-lg transition-all duration-150',
                   'focus-visible:outline-2 focus-visible:outline-[var(--rst-accent)]',

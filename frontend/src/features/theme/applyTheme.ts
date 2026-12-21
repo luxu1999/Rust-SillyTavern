@@ -106,6 +106,7 @@ export function applyThemePreset(theme: ThemePreset | null) {
   if (theme.border_color) root.style.setProperty('--SmartThemeBorderColor', theme.border_color);
   if (typeof theme.blur_strength === 'number') {
     root.style.setProperty('--rst-blur', `${theme.blur_strength}px`);
+    root.style.setProperty('--SmartThemeBlurStrength', `${theme.blur_strength}px`);
   }
   if (typeof theme.font_scale === 'number' && theme.font_scale >= 0.6 && theme.font_scale <= 1.6) {
     root.style.fontSize = `${Math.round(theme.font_scale * 16)}px`;

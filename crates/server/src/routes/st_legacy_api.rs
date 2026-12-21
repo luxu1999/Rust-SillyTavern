@@ -894,10 +894,11 @@ pub async fn legacy_extensions_install_or_update(
     };
 
     let candidates = github_zip_candidates(&url, payload.branch.as_deref());
-    let client = reqwest::Client::builder()
-        .user_agent("Rust-SillyTavern/0.1")
-        .build()
-        .map_err(internal_err)?;
+    let client = rst_llm::build_http_client(
+        Some(std::time::Duration::from_secs(60)),
+        Some("Rust-SillyTavern/0.1"),
+    )
+    .map_err(internal_err)?;
 
     let mut downloaded = None;
     let mut last_err = "failed to download extension archive".to_string();

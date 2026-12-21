@@ -347,7 +347,7 @@ pub async fn translate_text(
     }
 
     if payload.provider == "libretranslate" && !payload.endpoint_url.trim().is_empty() {
-        let client = reqwest::Client::new();
+        let client = rst_llm::build_http_client(None, None).map_err(internal_err)?;
         let resp = client
             .post(payload.endpoint_url.trim())
             .json(&json!({
@@ -445,7 +445,7 @@ pub async fn tts_speak(
     let secret_id = payload.secret_id.as_deref().unwrap_or("openai_api_key");
     let api_key = state.secrets.get(secret_id).unwrap_or_default();
 
-    let client = reqwest::Client::new();
+    let client = rst_llm::build_http_client(None, None).map_err(internal_err)?;
     let mut req = client.post(&url).json(&json!({
         "model": payload.model,
         "input": payload.text,
@@ -543,7 +543,7 @@ pub async fn stt_transcribe(
         .text("model", model)
         .part("file", part);
 
-    let client = reqwest::Client::new();
+    let client = rst_llm::build_http_client(None, None).map_err(internal_err)?;
     let mut req = client.post(&url).multipart(form);
     if !api_key.trim().is_empty() {
         req = req.bearer_auth(api_key.trim());
@@ -633,7 +633,7 @@ pub async fn generate_image(
     State(state): State<AppState>,
     Json(payload): Json<ImageGeneratePayload>,
 ) -> ApiResult<Json<Value>> {
-    let client = reqwest::Client::new();
+    let client = rst_llm::build_http_client(None, None).map_err(internal_err)?;
     let img_bytes: Vec<u8> = match payload.provider.as_str() {
         "a1111" => {
             let base = if payload.base_url.trim().is_empty() {

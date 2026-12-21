@@ -265,7 +265,10 @@ fn map_legacy_specifier_for_depth(spec: &str, file_depth: usize) -> Option<&'sta
         if up_count <= file_depth {
             return None;
         }
-        rest
+        // If `up_count >= file_depth + 3`, the specifier escaped `scripts/extensions/third-party/<id>`
+        // into SillyTavern's `scripts/` or root `/` — map known modules or fall back to `"generic"`.
+        let escaped_into_st_core = up_count >= file_depth + 3;
+        return map_core_rel_to_slug(rest).or(escaped_into_st_core.then_some("generic"));
     } else {
         return None;
     };
@@ -324,6 +327,9 @@ fn map_core_rel_to_slug(core_rel: &str) -> Option<&'static str> {
         "sse-stream" => "sse-stream",
         "personas" => "personas",
         "tokenizers" => "tokenizers",
+        "secrets" => "secrets",
+        "chats" => "chats",
+        "textgen-settings" => "textgen-settings",
         // Catch-all for any other SillyTavern core module escaping the extension folder
         _ if trimmed_ext.starts_with("scripts/") => "generic",
         _ => return None,
@@ -357,7 +363,12 @@ pub fn serve_st_shim_module(module_name: &str) -> Option<&'static str> {
         "script" => Some(
             r#"const S = () => window.__RST_ST_SHIM__ || {};
 export const eventSource = new Proxy({}, { get: (_, k) => { const es = S().eventSource; const v = es?.[k]; return typeof v === 'function' ? v.bind(es) : v; } });
-export const event_types = new Proxy({}, { get: (_, k) => S().event_types?.[k] ?? String(k).toLowerCase() });
+export const event_types = new Proxy({}, {
+  get: (_, k) => S().event_types?.[k] ?? String(k).toLowerCase(),
+  has: (_, k) => !!(S().event_types && k in S().event_types),
+  ownKeys: () => Reflect.ownKeys(S().event_types || {}),
+  getOwnPropertyDescriptor: (_, k) => Object.getOwnPropertyDescriptor(S().event_types || {}, k),
+});
 export const getContext = (...a) => S().getContext?.(...a);
 export const saveSettingsDebounced = (...a) => S().saveSettingsDebounced?.(...a);
 export const saveSettings = async (...a) => S().saveSettingsDebounced?.(...a);
@@ -467,7 +478,10 @@ export const renderExtensionTemplateAsync = async (extPath, tplName, tplData) =>
   return html.replace(/^\s*(?:<!--[\s\S]*?-->\s*)+/, '').trim();
 };
 export const writeExtensionField = async () => {};
-export default { extensionTypes, extension_settings, getContext, renderExtensionTemplateAsync, saveMetadataDebounced };
+export const modules = [];
+export const getApiUrl = () => '';
+export const doExtrasFetch = async () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+export default { extensionTypes, extension_settings, getContext, renderExtensionTemplateAsync, saveMetadataDebounced, modules, getApiUrl, doExtrasFetch };
 "#,
         ),
         "i18n" => Some(
@@ -491,7 +505,12 @@ export default { getContext };
         "events" => Some(
             r#"const S = () => window.__RST_ST_SHIM__ || {};
 export const eventSource = new Proxy({}, { get: (_, k) => { const es = S().eventSource; const v = es?.[k]; return typeof v === 'function' ? v.bind(es) : v; } });
-export const event_types = new Proxy({}, { get: (_, k) => S().event_types?.[k] ?? String(k).toLowerCase() });
+export const event_types = new Proxy({}, {
+  get: (_, k) => S().event_types?.[k] ?? String(k).toLowerCase(),
+  has: (_, k) => !!(S().event_types && k in S().event_types),
+  ownKeys: () => Reflect.ownKeys(S().event_types || {}),
+  getOwnPropertyDescriptor: (_, k) => Object.getOwnPropertyDescriptor(S().event_types || {}, k),
+});
 export default { eventSource, event_types };
 "#,
         ),
@@ -535,8 +554,35 @@ export const POPUP_TYPE = { TEXT: 1, CONFIRM: 2, INPUT: 3, DISPLAY: 4 };
 export const POPUP_RESULT = { AFFIRMATIVE: 1, NEGATIVE: 0, CANCELLED: null };
 export const callGenericPopup = (...a) => S().callGenericPopup?.(...a);
 export class Popup {
-  constructor(content, type, inputValue, options) { this.content = content; this.type = type; this.inputValue = inputValue; this.options = options; }
-  async show() { return S().callGenericPopup?.(this.content, this.type, this.inputValue, this.options); }
+  constructor(content, type = POPUP_TYPE.TEXT, inputValue = '', options = {}) {
+    this.content = content;
+    this.type = type;
+    this.inputValue = inputValue;
+    this.options = options || {};
+    this.result = undefined;
+    this.value = undefined;
+    this.dlg = null;
+    this._ctrl = null;
+  }
+  async show() {
+    const create = S().createPopupController;
+    if (typeof create === 'function') {
+      this._ctrl = create(this.content, this.type, this.inputValue, this.options, this);
+      this.dlg = this._ctrl?.dlg ?? null;
+      const res = await this._ctrl.promise;
+      this.result = res;
+      this.value = res;
+      return res;
+    }
+    const res = await S().callGenericPopup?.(this.content, this.type, this.inputValue, this.options);
+    this.result = res;
+    this.value = res;
+    return res;
+  }
+  async complete(value) { return this._ctrl?.complete?.(value); }
+  async completeAffirmative() { return this.complete(POPUP_RESULT.AFFIRMATIVE); }
+  async completeNegative() { return this.complete(POPUP_RESULT.NEGATIVE); }
+  async completeCancelled() { return this.complete(POPUP_RESULT.CANCELLED); }
 }
 export default { callGenericPopup, Popup, POPUP_TYPE, POPUP_RESULT };
 "#,
@@ -583,8 +629,23 @@ export const getStringHash = (str) => {
   return h;
 };
 export const isDataURL = (s) => /^data:[^;]+;base64,/i.test(String(s ?? ''));
+export const isTrueBoolean = (v) => v === true || String(v).toLowerCase() === 'true';
+export const isFalseBoolean = (v) => v === false || String(v).toLowerCase() === 'false';
+export const onlyUnique = (val, idx, arr) => arr.indexOf(val) === idx;
+export const extractTextFromHTML = (html) => {
+  try { const d = new DOMParser().parseFromString(String(html ?? ''), 'text/html'); return d.body?.textContent ?? ''; } catch { return String(html ?? ''); }
+};
+export const trimToEndSentence = (s) => String(s ?? '');
+export const trimToStartSentence = (s) => String(s ?? '');
+export const bufferToBase64 = (buf) => {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+};
+export const saveBase64AsFile = async () => '';
 export const showFontAwesomePicker = async () => null;
-export default { Stopwatch, debounce, delay, download, ensureImageFormatSupported, getBase64Async, getCharaFilename, getImageSizeFromDataURL, getSanitizedFilename, getStringHash, isDataURL, showFontAwesomePicker, uuidv4, regexFromString };
+export default { Stopwatch, debounce, delay, download, ensureImageFormatSupported, extractTextFromHTML, getBase64Async, getCharaFilename, getImageSizeFromDataURL, getSanitizedFilename, getStringHash, isDataURL, isTrueBoolean, isFalseBoolean, onlyUnique, trimToEndSentence, trimToStartSentence, bufferToBase64, saveBase64AsFile, showFontAwesomePicker, uuidv4, regexFromString };
 "#,
         ),
         "world-info" => Some(
@@ -657,7 +718,8 @@ export const flushEphemeralStoppingStrings = () => {};
 export const applyPowerUserSettings = () => {};
 export const getContextSettings = () => ({ story_string: '', example_separator: '***', chat_start: '***' });
 export const loadPowerUserSettings = () => power_user;
-export default { power_user, persona_description_positions, flushEphemeralStoppingStrings, applyPowerUserSettings, getContextSettings, loadPowerUserSettings };
+export const registerDebugFunction = () => {};
+export default { power_user, persona_description_positions, flushEphemeralStoppingStrings, applyPowerUserSettings, getContextSettings, loadPowerUserSettings, registerDebugFunction };
 "#,
         ),
         "lib" => Some(
@@ -796,6 +858,36 @@ export default { user_avatar, getUserAvatar, getUserAvatars, setUserAvatar };
         "tokenizers" => Some(
             r#"export const getTokenCountAsync = async (text) => Math.ceil(String(text ?? '').length / 3);
 export default { getTokenCountAsync };
+"#,
+        ),
+        "secrets" => Some(
+            r#"export const SECRET_KEYS = new Proxy({
+  OPENAI: 'api_key_openai',
+  CLAUDE: 'api_key_claude',
+  OPENROUTER: 'api_key_openrouter',
+  MAKERSUITE: 'api_key_makersuite',
+  SERPAPI: 'api_key_serpapi',
+  TAVILY: 'api_key_tavily',
+  SERPER: 'api_key_serper',
+  CUSTOM: 'api_key_custom',
+}, { get: (t, k) => (k in t ? t[k] : `api_key_${String(k).toLowerCase()}`) });
+export const secret_state = {};
+export const writeSecret = async () => {};
+export const findSecret = async () => null;
+export const readSecretState = async () => secret_state;
+export default { SECRET_KEYS, secret_state, writeSecret, findSecret, readSecretState };
+"#,
+        ),
+        "chats" => Some(
+            r#"export const appendFileContent = async () => {};
+export const uploadFileAttachment = async () => '';
+export default { appendFileContent, uploadFileAttachment };
+"#,
+        ),
+        "textgen-settings" => Some(
+            r#"export const textgen_types = { OOBA: 'ooba', KOBOLDCPP: 'koboldcpp', LLAMACPP: 'llamacpp', TABBY: 'tabby', VLLM: 'vllm' };
+export const textgenerationwebui_settings = {};
+export default { textgen_types, textgenerationwebui_settings };
 "#,
         ),
         "generic" => Some(
@@ -1227,18 +1319,49 @@ pub fn remote_manifest_candidates(
     if cleaned.contains("github.com") && parts.len() >= 5 {
         let owner = parts[parts.len() - 2];
         let repo = parts[parts.len() - 1];
-        return branches
-            .into_iter()
-            .map(|b| {
-                (
-                    Some(b.to_string()),
-                    format!("https://raw.githubusercontent.com/{owner}/{repo}/{b}/manifest.json"),
-                    Some(format!(
-                        "https://api.github.com/repos/{owner}/{repo}/commits/{b}"
-                    )),
-                )
-            })
-            .collect();
+        let mut out = Vec::new();
+        // Order mirror-first across branches: fast path hits raw.githubusercontent.com;
+        // if raw.githubusercontent.com is unreachable without a proxy, jsDelivr / github.com /
+        // GitHub Contents API automatically serve as fallbacks.
+        for b in &branches {
+            out.push((
+                Some((*b).to_string()),
+                format!("https://raw.githubusercontent.com/{owner}/{repo}/{b}/manifest.json"),
+                Some(format!(
+                    "https://api.github.com/repos/{owner}/{repo}/commits/{b}"
+                )),
+            ));
+        }
+        for b in &branches {
+            out.push((
+                Some((*b).to_string()),
+                format!("https://cdn.jsdelivr.net/gh/{owner}/{repo}@{b}/manifest.json"),
+                Some(format!(
+                    "https://api.github.com/repos/{owner}/{repo}/commits/{b}"
+                )),
+            ));
+        }
+        for b in &branches {
+            out.push((
+                Some((*b).to_string()),
+                format!("https://github.com/{owner}/{repo}/raw/refs/heads/{b}/manifest.json"),
+                Some(format!(
+                    "https://api.github.com/repos/{owner}/{repo}/commits/{b}"
+                )),
+            ));
+        }
+        for b in &branches {
+            out.push((
+                Some((*b).to_string()),
+                format!(
+                    "https://api.github.com/repos/{owner}/{repo}/contents/manifest.json?ref={b}"
+                ),
+                Some(format!(
+                    "https://api.github.com/repos/{owner}/{repo}/commits/{b}"
+                )),
+            ));
+        }
+        return out;
     }
 
     if cleaned.contains("gitlab.com") && parts.len() >= 5 {
@@ -1378,5 +1501,34 @@ import { generateRaw, saveChat, getSlideToggleOptions } from '/script.js';
         assert!(!version_is_newer("4.13.1", "4.13.1"));
         assert!(!version_is_newer("4.13.0", "4.13.1"));
         assert!(version_is_newer("1.0.0", ""));
+    }
+
+    #[test]
+    fn generates_multi_mirror_github_manifest_candidates() {
+        use super::remote_manifest_candidates;
+        let list = remote_manifest_candidates(
+            "https://github.com/muyoou/st-memory-enhancement",
+            Some("master"),
+        );
+        assert_eq!(list.len(), 4);
+        assert!(list[0].1.starts_with("https://raw.githubusercontent.com/"));
+        assert!(list[1].1.starts_with("https://cdn.jsdelivr.net/gh/"));
+        assert!(list[2].1.starts_with("https://github.com/"));
+        assert!(list[3].1.starts_with("https://api.github.com/repos/"));
+    }
+
+    #[test]
+    fn rewrites_depth3_st_core_imports_and_unknown_core_modules() {
+        let src = r#"
+import { SECRET_KEYS, writeSecret } from '../../../secrets.js';
+import { uploadFileAttachment } from '../../../chats.js';
+import { textgen_types } from '../../../textgen-settings.js';
+import { futureCoreHelper } from '../../../future-st-core-module.js';
+"#;
+        let out = rewrite_legacy_st_imports_for_file(src, "index.js");
+        assert!(out.contains("from '/compat/st-shim/secrets.js'"));
+        assert!(out.contains("from '/compat/st-shim/chats.js'"));
+        assert!(out.contains("from '/compat/st-shim/textgen-settings.js'"));
+        assert!(out.contains("from '/compat/st-shim/generic.js?need=futureCoreHelper'"));
     }
 }

@@ -207,7 +207,11 @@ async fn check_single_extension_update(
 
     let mut last_err = "failed to fetch remote manifest.json".to_string();
     for (branch_opt, manifest_url, sha_api_opt) in candidates {
-        match client.get(&manifest_url).send().await {
+        let mut req = client.get(&manifest_url);
+        if manifest_url.contains("api.github.com/repos/") && manifest_url.contains("/contents/") {
+            req = req.header("Accept", "application/vnd.github.raw+json");
+        }
+        match req.send().await {
             Ok(resp) if resp.status().is_success() => {
                 let raw = match resp.text().await {
                     Ok(t) => t,
@@ -364,11 +368,9 @@ pub async fn install_extension_url(
     Json(payload): Json<InstallExtensionUrlPayload>,
 ) -> ApiResult<Json<InstalledExtension>> {
     let candidates = repo_zip_candidates(&payload.url, payload.branch.as_deref());
-    let client = reqwest::Client::builder()
-        .user_agent("Rust-SillyTavern/0.1")
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(internal_err)?;
+    let client =
+        rst_llm::build_http_client(Some(Duration::from_secs(60)), Some("Rust-SillyTavern/0.1"))
+            .map_err(internal_err)?;
 
     let mut last_err = "no candidate download URLs".to_string();
     let mut downloaded: Option<(String, Option<String>, Vec<u8>)> = None;
@@ -432,11 +434,9 @@ pub async fn check_extensions_updates(
         .map_err(internal_err)?
         .map_err(internal_err)?;
 
-    let client = reqwest::Client::builder()
-        .user_agent("Rust-SillyTavern/0.1")
-        .timeout(Duration::from_secs(12))
-        .build()
-        .map_err(internal_err)?;
+    let client =
+        rst_llm::build_http_client(Some(Duration::from_secs(12)), Some("Rust-SillyTavern/0.1"))
+            .map_err(internal_err)?;
 
     let checks = list
         .into_iter()
@@ -449,11 +449,9 @@ pub async fn update_single_extension(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<InstalledExtension>> {
-    let client = reqwest::Client::builder()
-        .user_agent("Rust-SillyTavern/0.1")
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(internal_err)?;
+    let client =
+        rst_llm::build_http_client(Some(Duration::from_secs(60)), Some("Rust-SillyTavern/0.1"))
+            .map_err(internal_err)?;
 
     let updated = perform_extension_update_by_id(&state, &client, &id)
         .await
@@ -478,11 +476,9 @@ pub async fn update_all_extensions(
         .map_err(internal_err)?
         .map_err(internal_err)?;
 
-    let client = reqwest::Client::builder()
-        .user_agent("Rust-SillyTavern/0.1")
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(internal_err)?;
+    let client =
+        rst_llm::build_http_client(Some(Duration::from_secs(60)), Some("Rust-SillyTavern/0.1"))
+            .map_err(internal_err)?;
 
     let mut target_ids: Vec<String> = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
@@ -491,11 +487,9 @@ pub async fn update_all_extensions(
         target_ids = requested_ids;
     } else {
         // Check all installed extensions first and only update those with available updates
-        let check_client = reqwest::Client::builder()
-            .user_agent("Rust-SillyTavern/0.1")
-            .timeout(Duration::from_secs(12))
-            .build()
-            .map_err(internal_err)?;
+        let check_client =
+            rst_llm::build_http_client(Some(Duration::from_secs(12)), Some("Rust-SillyTavern/0.1"))
+                .map_err(internal_err)?;
         let statuses = join_all(
             installed
                 .into_iter()

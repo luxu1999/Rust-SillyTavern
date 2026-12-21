@@ -3,8 +3,10 @@
 
 pub mod error;
 pub mod paths;
+pub mod proxy;
 pub mod secrets;
 
 pub use error::{CoreError, CoreResult};
 pub use paths::AppPaths;
+pub use proxy::{SystemProxyConfig, detect_system_proxy, parse_windows_proxy_server};
 pub use secrets::{SecretMask, SecretsStore};

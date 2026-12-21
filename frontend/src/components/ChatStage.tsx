@@ -47,6 +47,7 @@ import { useM4Store } from '@/stores/m4Store';
 import { useUiStore } from '@/stores/uiStore';
 import { ChatMessageItem } from '@/features/chat/ChatMessageItem';
 import { executeStScript, SLASH_COMMANDS_CATALOG } from '@/features/stscript/engine';
+import { attachExtensionsMenu, detachExtensionsMenu } from '@/compat/stShim';
 
 export function ChatStage() {
   const locale = useUiStore((s) => s.locale);
@@ -105,6 +106,8 @@ export function ChatStage() {
 
   const [listeningStt, setListeningStt] = useState(false);
   const [optionsMenuOpen, setOptionsMenuOpen] = useState(false);
+  const [extMenuOpen, setExtMenuOpen] = useState(false);
+  const extMenuSlotRef = useRef<HTMLDivElement>(null);
 
   const [draft, setDraft] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -172,7 +175,17 @@ export function ChatStage() {
     setBulkMode(false);
     setSelectedIds([]);
     setOptionsMenuOpen(false);
+    setExtMenuOpen(false);
   }, [activeChat?.id]);
+
+  useEffect(() => {
+    if (extMenuOpen && extMenuSlotRef.current) {
+      attachExtensionsMenu(extMenuSlotRef.current);
+      return () => detachExtensionsMenu();
+    }
+    detachExtensionsMenu();
+    return undefined;
+  }, [extMenuOpen]);
 
   const handleSaveBackupSnapshot = async () => {
     if (!activeChat) return;
@@ -1144,6 +1157,38 @@ export function ChatStage() {
             </div>
           )}
 
+          {/* Extensions Magic-Wand Popover hosting persistent `#extensionsMenu` for third-party plugins */}
+          {extMenuOpen && (
+            <div className="rst-glass absolute bottom-full left-12 z-30 mb-1.5 w-64 rounded-xl border p-2 text-xs shadow-2xl">
+              <div className="flex items-center justify-between border-b border-[var(--SmartThemeBorderColor)] px-2 pb-1.5">
+                <span className="font-semibold text-[var(--SmartThemeBodyColor)]">
+                  {zh ? '扩展快捷菜单' : 'Extensions Menu'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setExtMenuOpen(false)}
+                  className="rounded p-0.5 text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div ref={extMenuSlotRef} className="mt-1.5 max-h-64 overflow-y-auto" />
+              <div className="mt-1.5 border-t border-[var(--SmartThemeBorderColor)] pt-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExtMenuOpen(false);
+                    toggleDrawer('extensions');
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
+                >
+                  <Wand2 className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                  <span>{zh ? '打开扩展中心 / 插件管理' : 'Open Extensions Center'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
         {/* Action & Quick Reply Bar (#qr--bar) */}
         <div
           id="qr--bar"
@@ -1299,8 +1344,16 @@ export function ChatStage() {
             id="extensionsMenuButton"
             type="button"
             title={t.extensionsMenu}
-            onClick={() => toggleDrawer('extensions')}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]"
+            onClick={() => {
+              setOptionsMenuOpen(false);
+              setExtMenuOpen((v) => !v);
+            }}
+            className={[
+              'flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition',
+              extMenuOpen
+                ? 'bg-[var(--rst-accent-soft)] text-[var(--rst-accent)]'
+                : 'text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]',
+            ].join(' ')}
           >
             <Wand2 className="h-4 w-4" />
           </button>

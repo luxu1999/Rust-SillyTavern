@@ -16,7 +16,34 @@ pub use types::{
     TokenUsage, ToolCallEvent, TopLogprobAlt,
 };
 
+use std::time::Duration;
+
 use rst_prompt::PromptMessage;
+
+/// Builds a `reqwest::Client` that respects both standard `HTTP_PROXY`/`HTTPS_PROXY` env vars
+/// and Windows Registry System Proxy settings (e.g. Clash / Mihomo / v2rayN) while always
+/// bypassing local loopback addresses (`127.0.0.1`, `localhost`, `::1`).
+pub fn build_http_client(
+    timeout: Option<Duration>,
+    user_agent: Option<&str>,
+) -> Result<reqwest::Client, reqwest::Error> {
+    let mut builder = reqwest::Client::builder();
+    if let Some(t) = timeout {
+        builder = builder.timeout(t);
+    }
+    if let Some(ua) = user_agent {
+        builder = builder.user_agent(ua);
+    }
+    if let Some(sys_proxy) = rst_core::detect_system_proxy() {
+        builder = builder.proxy(reqwest::Proxy::custom(move |url| {
+            let host = url.host_str().unwrap_or("");
+            sys_proxy
+                .proxy_for(url.scheme(), host)
+                .map(ToString::to_string)
+        }));
+    }
+    builder.build()
+}
 
 /// Streams a chat completion from the selected provider into an `mpsc::Receiver<LlmResult<LlmChunk>>`.
 /// Dropping the returned receiver immediately terminates the underlying HTTP stream.
@@ -24,7 +51,7 @@ pub async fn stream_chat_completion(
     config: LlmRequestConfig,
     messages: Vec<PromptMessage>,
 ) -> LlmResult<mpsc::Receiver<LlmResult<LlmChunk>>> {
-    let client = reqwest::Client::builder().build()?;
+    let client = build_http_client(None, None)?;
     let (tx, rx) = mpsc::channel(64);
 
     tokio::spawn(async move {
@@ -59,7 +86,7 @@ pub async fn stream_chat_completion(
 
 /// Fetches available model IDs from the configured provider (or returns curated defaults if unsupported).
 pub async fn list_models(config: &LlmRequestConfig) -> LlmResult<Vec<ModelInfo>> {
-    let client = reqwest::Client::builder().build()?;
+    let client = build_http_client(Some(Duration::from_secs(30)), None)?;
     match config.provider {
         ProviderKind::OpenAiCompatible => {
             providers::openai::list_openai_models(&client, config).await
@@ -83,7 +110,7 @@ pub async fn fetch_embedding(
     model: &str,
     input: &str,
 ) -> LlmResult<Vec<f32>> {
-    let client = reqwest::Client::builder().build()?;
+    let client = build_http_client(Some(Duration::from_secs(30)), None)?;
     providers::openai::fetch_openai_embedding(&client, base_url, api_key, model, input).await
 }
 
