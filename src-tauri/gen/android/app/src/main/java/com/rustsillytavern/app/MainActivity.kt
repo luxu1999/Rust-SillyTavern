@@ -2,15 +2,22 @@ package com.rustsillytavern.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.View
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -27,6 +34,50 @@ class MainActivity : TauriActivity() {
     fun stop() {
       KeepAliveService.stop(applicationContext)
     }
+  }
+
+  inner class SystemUiJsBridge {
+    @JavascriptInterface
+    fun setSystemBars(bgColorHex: String?, isLight: Boolean) {
+      applySystemBarAppearance(bgColorHex, isLight)
+    }
+  }
+
+  private fun applySystemBarAppearance(bgColorHex: String?, isLight: Boolean) {
+    runOnUiThread {
+      val parsedColor = try {
+        if (!bgColorHex.isNullOrBlank()) Color.parseColor(bgColorHex.trim()) else null
+      } catch (_: Exception) {
+        null
+      } ?: if (isLight) Color.parseColor("#F5EADE") else Color.parseColor("#141824")
+
+      window.decorView.setBackgroundColor(parsedColor)
+      findViewById<View>(android.R.id.content)?.setBackgroundColor(parsedColor)
+
+      val controller = WindowCompat.getInsetsController(window, window.decorView)
+      controller.isAppearanceLightStatusBars = isLight
+      controller.isAppearanceLightNavigationBars = isLight
+    }
+  }
+
+  private fun installAdaptiveSafeAreaInsets() {
+    val contentRoot = findViewById<View>(android.R.id.content) ?: return
+    ViewCompat.setOnApplyWindowInsetsListener(contentRoot) { view, windowInsets ->
+      val safe = windowInsets.getInsets(
+        WindowInsetsCompat.Type.systemBars()
+          or WindowInsetsCompat.Type.displayCutout()
+          or WindowInsetsCompat.Type.ime()
+      )
+      if (view.paddingLeft != safe.left ||
+        view.paddingTop != safe.top ||
+        view.paddingRight != safe.right ||
+        view.paddingBottom != safe.bottom
+      ) {
+        view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+      }
+      WindowInsetsCompat.CONSUMED
+    }
+    ViewCompat.requestApplyInsets(contentRoot)
   }
 
   private fun isDbEmptyOrMissing(dbFile: File): Boolean {
@@ -154,7 +205,17 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     seedPreloadBundleIfPresent()
     enableEdgeToEdge()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      window.attributes.layoutInDisplayCutoutMode =
+        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      window.attributes.layoutInDisplayCutoutMode =
+        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+    }
     super.onCreate(savedInstanceState)
+
+    applySystemBarAppearance("#141824", false)
+    installAdaptiveSafeAreaInsets()
 
     // Request notification permission on Android 13+ for Foreground Service indicator
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -170,16 +231,30 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  override fun onConfigurationChanged(newConfig: Configuration) {
+    super.onConfigurationChanged(newConfig)
+    findViewById<View>(android.R.id.content)?.let { ViewCompat.requestApplyInsets(it) }
+  }
+
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    webView.overScrollMode = View.OVER_SCROLL_NEVER
+    webView.setBackgroundColor(Color.TRANSPARENT)
     webView.settings.apply {
       domStorageEnabled = true
       databaseEnabled = true
       allowFileAccess = true
       allowContentAccess = true
       mediaPlaybackRequiresUserGesture = false
+      useWideViewPort = true
+      loadWithOverviewMode = true
+      setSupportZoom(false)
+      builtInZoomControls = false
+      displayZoomControls = false
     }
     webView.addJavascriptInterface(KeepAliveJsBridge(), "__RST_ANDROID_KEEPALIVE__")
+    webView.addJavascriptInterface(SystemUiJsBridge(), "__RST_ANDROID_UI__")
+    findViewById<View>(android.R.id.content)?.let { ViewCompat.requestApplyInsets(it) }
   }
 
   override fun onDestroy() {

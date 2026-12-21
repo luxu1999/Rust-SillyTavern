@@ -71,9 +71,9 @@ export function TopNavBar() {
           type="button"
           aria-label={zh ? '向左滚动顶栏' : 'Scroll top bar left'}
           onClick={() => scrollByStep(-120)}
-          className="absolute bottom-0 left-0 top-0 z-20 flex w-7 items-center justify-start bg-gradient-to-r from-[var(--SmartThemeFastUIBgColor)] via-[var(--SmartThemeFastUIBgColor)]/85 to-transparent pl-0.5 text-[var(--SmartThemeBodyColor)]"
+          className="absolute bottom-0 left-0 top-0 z-20 flex w-6 items-center justify-start bg-gradient-to-r from-[var(--SmartThemeBlurTintColor)] via-[var(--SmartThemeBlurTintColor)]/90 to-transparent pl-0.5 text-[var(--SmartThemeBodyColor)]"
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft className="h-3.5 w-3.5" />
         </button>
       )}
 
@@ -82,7 +82,7 @@ export function TopNavBar() {
         ref={scrollRef}
         id="top-settings-holder"
         aria-label="SillyTavern main drawers"
-        className="rst-topbar-scroll relative flex h-[var(--rst-topbar-height)] w-full flex-nowrap items-center justify-start gap-0.5 overflow-x-auto overflow-y-hidden px-1.5 sm:gap-1.5 md:pr-24"
+        className="rst-topbar-scroll relative flex h-[var(--rst-topbar-height)] w-full flex-nowrap items-center justify-start gap-0.5 overflow-x-auto overflow-y-hidden px-2 sm:gap-1.5 md:pr-24"
       >
         {TOP_BAR_DRAWERS.map((item) => {
           const Icon = item.icon;
@@ -127,9 +127,9 @@ export function TopNavBar() {
           type="button"
           aria-label={zh ? '向右滚动顶栏' : 'Scroll top bar right'}
           onClick={() => scrollByStep(120)}
-          className="absolute bottom-0 right-0 top-0 z-20 flex w-7 items-center justify-end bg-gradient-to-l from-[var(--SmartThemeFastUIBgColor)] via-[var(--SmartThemeFastUIBgColor)]/85 to-transparent pr-0.5 text-[var(--SmartThemeBodyColor)] md:right-20"
+          className="absolute bottom-0 right-0 top-0 z-20 flex w-6 items-center justify-end bg-gradient-to-l from-[var(--SmartThemeBlurTintColor)] via-[var(--SmartThemeBlurTintColor)]/90 to-transparent pr-0.5 text-[var(--SmartThemeBodyColor)] md:right-20"
         >
-          <ChevronRight className="h-4 w-4" />
+          <ChevronRight className="h-3.5 w-3.5" />
         </button>
       )}
 

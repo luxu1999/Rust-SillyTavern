@@ -766,7 +766,7 @@ export function ChatStage() {
           </span>
         </div>
       )}
-      <div className="rst-chat-surface flex min-h-0 w-full max-w-[var(--rst-chat-max-width)] flex-1 flex-col overflow-hidden border-x border-[var(--SmartThemeBorderColor)]">
+      <div className="rst-chat-surface flex min-h-0 w-full max-w-[var(--rst-chat-max-width)] flex-1 flex-col overflow-hidden border-[var(--SmartThemeBorderColor)] sm:border-x">
         {/* Top Chat Sub-Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-3 py-2 text-xs sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
@@ -1324,12 +1324,12 @@ export function ChatStage() {
                       return (
                         <div
                           key={ch.id}
-                          className="group flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3 transition hover:border-[var(--rst-accent)]/60"
+                          className="group flex flex-col gap-2.5 rounded-xl border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3 transition hover:border-[var(--rst-accent)]/60 sm:flex-row sm:items-center sm:justify-between"
                         >
                           <button
                             type="button"
                             onClick={() => void selectCharacterAndOpenChat(ch.id)}
-                            className="flex min-w-0 flex-1 items-start gap-3 text-left"
+                            className="flex w-full min-w-0 flex-1 items-start gap-3 text-left"
                           >
                             <img
                               src={
@@ -1383,7 +1383,7 @@ export function ChatStage() {
                             </div>
                           </button>
 
-                          <div className="flex shrink-0 items-center gap-1.5">
+                          <div className="flex shrink-0 items-center justify-end gap-1.5 sm:justify-start">
                             <button
                               type="button"
                               onClick={() => openCharacterEditor(ch.id)}
@@ -1764,7 +1764,8 @@ export function ChatStage() {
             </div>
           )}
 
-        {/* Action & Quick Reply Bar (#qr--bar) */}
+        {/* Action & Quick Reply Bar (#qr--bar) — hidden on Home screen when no QR buttons exist */}
+        {(activeChat || activeQrButtons.length > 0) && (
         <div
           id="qr--bar"
           className="rst-no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto border-t border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-2 py-1 text-[11px] sm:flex-wrap sm:gap-1.5 sm:px-3 sm:py-1.5 sm:text-xs"
@@ -1823,6 +1824,7 @@ export function ChatStage() {
             </button>
           ))}
         </div>
+        )}
 
         {/* Slash Command Autocomplete Popup */}
         {slashSuggestions.length > 0 && (

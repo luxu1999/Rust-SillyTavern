@@ -1,5 +1,9 @@
 import type { ThemePreset } from '@/api/m2Client';
 
+interface AndroidUiBridge {
+  setSystemBars?: (bgColorHex: string, isLight: boolean) => void;
+}
+
 const THEME_STYLE_ID = 'rst-theme-custom-css';
 const USER_STYLE_ID = 'rst-user-custom-css';
 
@@ -51,6 +55,34 @@ function isLightCssColor(color?: string | null): boolean {
   return false;
 }
 
+function toOpaqueHexColor(color: string | null | undefined, fallbackHex: string): string {
+  if (!color) return fallbackHex;
+  const trimmed = color.trim();
+  const hex6 = trimmed.match(/^#([0-9a-f]{6})$/i);
+  if (hex6) return `#${hex6[1]}`;
+  const hex3 = trimmed.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i);
+  if (hex3) return `#${hex3[1]}${hex3[1]}${hex3[2]}${hex3[2]}${hex3[3]}${hex3[3]}`;
+  const rgba = trimmed.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgba) {
+    const hex = [rgba[1], rgba[2], rgba[3]]
+      .map((n) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0'))
+      .join('');
+    return `#${hex}`;
+  }
+  return fallbackHex;
+}
+
+function syncAndroidSystemBars(bgColor: string | null | undefined, isLight: boolean) {
+  const bridge = (window as unknown as { __RST_ANDROID_UI__?: AndroidUiBridge }).__RST_ANDROID_UI__;
+  if (!bridge?.setSystemBars) return;
+  const fallback = isLight ? '#f5eade' : '#141824';
+  try {
+    bridge.setSystemBars(toOpaqueHexColor(bgColor, fallback), isLight);
+  } catch {
+    // ignore non-Android or WebView bridge errors
+  }
+}
+
 function extractCustomBodyBg(customCss?: string | null): string | null {
   if (!customCss) return null;
   const match = customCss.match(
@@ -91,6 +123,7 @@ export function applyThemePreset(theme: ThemePreset | null) {
 
   if (!theme) {
     setStyleTag(THEME_STYLE_ID, '');
+    syncAndroidSystemBars('#141824', false);
     return;
   }
 
@@ -154,6 +187,10 @@ export function applyThemePreset(theme: ThemePreset | null) {
   // Override hardcoded narrow `#chat .mes { max-width: 800px }` only when user wants full width,
   // while keeping theme aesthetics intact.
   setStyleTag(THEME_STYLE_ID, theme.custom_css ?? '');
+  syncAndroidSystemBars(
+    customBodyBg || (isLight ? theme.blur_tint_color : theme.chat_tint_color),
+    isLight,
+  );
 }
 
 export function applyUserCustomCss(css: string) {

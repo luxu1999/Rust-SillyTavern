@@ -9,19 +9,36 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
+    <!-- Adaptive screen & arbitrary aspect ratio support (phones, foldables, tablets, freeform) -->
+    <supports-screens
+        android:anyDensity="true"
+        android:largeScreens="true"
+        android:normalScreens="true"
+        android:resizeable="true"
+        android:smallScreens="true"
+        android:xlargeScreens="true" />
+
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
     <application
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:resizeableActivity="true"
         android:theme="@style/Theme.rust_sillytavern"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <!-- Full-screen non-16:9 aspect ratio & notch/cutout support across OEM ROMs & emulators -->
+        <meta-data android:name="android.max_aspect" android:value="3.5" />
+        <meta-data android:name="android.notch_support" android:value="true" />
+        <meta-data android:name="notch.config" android:value="portrait|landscape" />
+
         <activity
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|density|fontScale|layoutDirection"
             android:launchMode="singleTask"
             android:label="@string/main_activity_title"
             android:name=".MainActivity"
+            android:resizeableActivity="true"
+            android:screenOrientation="unspecified"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
             <intent-filter>
