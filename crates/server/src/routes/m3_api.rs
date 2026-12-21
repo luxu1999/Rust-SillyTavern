@@ -1,6 +1,6 @@
 use axum::Json;
 use axum::body::Body;
-use axum::extract::{Multipart, Path, State};
+use axum::extract::{Multipart, Path, Query, State};
 use axum::response::Response;
 use http::{HeaderValue, StatusCode, header};
 use serde::{Deserialize, Serialize};
@@ -14,8 +14,8 @@ use rst_storage::{ChatSummaryData, StoredChatDetail, StoredChatSummary, StoredGr
 use crate::AppState;
 use crate::extensions::{
     InstalledExtension, github_zip_candidates, install_extension_from_zip,
-    list_installed_extensions, rewrite_legacy_st_imports, safe_ext_dir, serve_st_shim_module,
-    set_extension_enabled, uninstall_extension,
+    list_installed_extensions, rewrite_legacy_st_imports_for_file, safe_ext_dir,
+    serve_st_shim_module_with_needs, set_extension_enabled, uninstall_extension,
 };
 use crate::routes::generate::{LlmConnectionInput, resolve_llm_config_public};
 use crate::routes::{ApiResult, api_err, internal_err};
@@ -24,8 +24,24 @@ use crate::routes::{ApiResult, api_err, internal_err};
 // M3-1: Virtual ST-Compat ES Modules & Rewritten Third-Party Extension Files
 // -----------------------------------------------------------------------------
 
-pub async fn serve_compat_module(Path(module_name): Path<String>) -> ApiResult<Response> {
-    let source = serve_st_shim_module(&module_name)
+#[derive(Debug, Default, Deserialize)]
+pub struct CompatShimQuery {
+    #[serde(default)]
+    pub need: Option<String>,
+}
+
+pub async fn serve_compat_module(
+    Path(module_name): Path<String>,
+    Query(query): Query<CompatShimQuery>,
+) -> ApiResult<Response> {
+    let needs: Vec<String> = query
+        .need
+        .unwrap_or_default()
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let source = serve_st_shim_module_with_needs(&module_name, &needs)
         .ok_or_else(|| api_err(StatusCode::NOT_FOUND, "unknown compat shim module"))?;
     let mut resp = Response::new(Body::from(source));
     *resp.status_mut() = StatusCode::OK;
@@ -56,7 +72,7 @@ pub async fn serve_third_party_extension_file(
     let lower = file_path.to_ascii_lowercase();
     if lower.ends_with(".js") || lower.ends_with(".mjs") {
         let text = String::from_utf8_lossy(&raw_bytes);
-        let rewritten = rewrite_legacy_st_imports(&text);
+        let rewritten = rewrite_legacy_st_imports_for_file(&text, &file_path);
         let mut resp = Response::new(Body::from(rewritten));
         *resp.status_mut() = StatusCode::OK;
         resp.headers_mut().insert(

@@ -2,6 +2,7 @@ import { api } from '@/api/client';
 import type { ExtensionPromptInjection, InstalledExtension } from '@/api/m3Client';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
+import { useUiStore } from '@/stores/uiStore';
 
 export const ST_EVENT_TYPES = {
   APP_READY: 'app_ready',
@@ -11,11 +12,21 @@ export const ST_EVENT_TYPES = {
   MESSAGE_UPDATED: 'message_updated',
   MESSAGE_DELETED: 'message_deleted',
   MESSAGE_SWIPED: 'message_swiped',
+  MESSAGE_SWIPE_DELETED: 'message_swipe_deleted',
+  USER_MESSAGE_RENDERED: 'user_message_rendered',
+  CHARACTER_MESSAGE_RENDERED: 'character_message_rendered',
   GENERATION_STARTED: 'generation_started',
   GENERATION_ENDED: 'generation_ended',
   GENERATION_AFTER_COMMANDS: 'generation_after_commands',
+  GENERATION_STOPPED: 'generation_stopped',
+  CHAT_COMPLETION_PROMPT_READY: 'chat_completion_prompt_ready',
   WORLDINFO_UPDATED: 'worldinfo_updated',
+  WORLD_INFO_ACTIVATED: 'world_info_activated',
   SETTINGS_LOADED: 'settings_loaded',
+  SETTINGS_UPDATED: 'settings_updated',
+  CHARACTER_EDITED: 'character_edited',
+  CHARACTER_DELETED: 'character_deleted',
+  GROUP_UPDATED: 'group_updated',
 } as const;
 
 type EventHandler = (...args: unknown[]) => void | Promise<void>;
@@ -197,23 +208,161 @@ declare global {
     __RST_ST_SHIM__?: Record<string, unknown>;
     $?: unknown;
     jQuery?: unknown;
+    _?: unknown;
+    toastr?: {
+      success: (msg: string, title?: string) => void;
+      info: (msg: string, title?: string) => void;
+      warning: (msg: string, title?: string) => void;
+      error: (msg: string, title?: string) => void;
+      clear: () => void;
+      remove: () => void;
+      options: Record<string, unknown>;
+    };
+    hljs?: {
+      highlightElement: (el: HTMLElement) => void;
+    };
   }
 }
 
 let shimInstalled = false;
+const chatMetadataBag: Record<string, unknown> = {};
+const extensionPromptsBag: Record<string, unknown> = {};
+const oaiSettingsBag: Record<string, unknown> = {
+  prompts: [],
+  prompt_order: [],
+  openai_max_context: 32768,
+  openai_max_tokens: 2048,
+};
+const powerUserBag: Record<string, unknown> = {
+  personas: {},
+  persona_descriptions: {},
+  default_persona: '',
+  regex_scripts: [],
+};
+const registeredMacros = new Map<string, unknown>();
+
+let hiddenMountContainer: HTMLDivElement | null = null;
+let extSettingsNode1: HTMLDivElement | null = null;
+let extSettingsNode2: HTMLDivElement | null = null;
+
+function wireInlineDrawerToggle(root: HTMLElement) {
+  root.addEventListener('click', (event) => {
+    const target = event.target as HTMLElement | null;
+    const toggle = target?.closest('.inline-drawer-toggle');
+    if (!toggle) return;
+    const drawer = toggle.closest('.inline-drawer');
+    if (!drawer) return;
+    const content = drawer.querySelector<HTMLElement>(':scope > .inline-drawer-content');
+    if (!content) return;
+    const isOpen = content.style.display === 'block' || drawer.classList.contains('rst-drawer-open');
+    if (isOpen) {
+      content.style.display = 'none';
+      drawer.classList.remove('rst-drawer-open');
+    } else {
+      content.style.display = 'block';
+      drawer.classList.add('rst-drawer-open');
+    }
+  });
+}
+
+/**
+ * Ensures persistent `#extensions_settings` & `#extensions_settings2` DOM anchors exist from app boot
+ * so extensions mounting via jQuery / Vue at startup never miss their container when the drawer is closed.
+ */
+export function ensureClassicExtensionMountNodes() {
+  if (typeof document === 'undefined') return;
+  if (!hiddenMountContainer) {
+    hiddenMountContainer = document.createElement('div');
+    hiddenMountContainer.id = 'rst-classic-ext-parking';
+    hiddenMountContainer.style.display = 'none';
+    document.body.appendChild(hiddenMountContainer);
+  }
+  if (!extSettingsNode1) {
+    const existing = document.getElementById('extensions_settings') as HTMLDivElement | null;
+    extSettingsNode1 = existing ?? document.createElement('div');
+    extSettingsNode1.id = 'extensions_settings';
+    extSettingsNode1.className = 'mt-2 space-y-2';
+    wireInlineDrawerToggle(extSettingsNode1);
+    if (!extSettingsNode1.parentElement) {
+      hiddenMountContainer.appendChild(extSettingsNode1);
+    }
+  }
+  if (!extSettingsNode2) {
+    const existing = document.getElementById('extensions_settings2') as HTMLDivElement | null;
+    extSettingsNode2 = existing ?? document.createElement('div');
+    extSettingsNode2.id = 'extensions_settings2';
+    extSettingsNode2.className = 'mt-2 space-y-2';
+    wireInlineDrawerToggle(extSettingsNode2);
+    if (!extSettingsNode2.parentElement) {
+      hiddenMountContainer.appendChild(extSettingsNode2);
+    }
+  }
+}
+
+export function attachClassicExtensionMountNodes(slot: HTMLElement | null) {
+  if (!slot) return;
+  ensureClassicExtensionMountNodes();
+  if (extSettingsNode1 && extSettingsNode1.parentElement !== slot) {
+    slot.appendChild(extSettingsNode1);
+  }
+  if (extSettingsNode2 && extSettingsNode2.parentElement !== slot) {
+    slot.appendChild(extSettingsNode2);
+  }
+}
+
+export function detachClassicExtensionMountNodes() {
+  if (!hiddenMountContainer) return;
+  if (extSettingsNode1 && extSettingsNode1.parentElement !== hiddenMountContainer) {
+    hiddenMountContainer.appendChild(extSettingsNode1);
+  }
+  if (extSettingsNode2 && extSettingsNode2.parentElement !== hiddenMountContainer) {
+    hiddenMountContainer.appendChild(extSettingsNode2);
+  }
+}
+
+function installGlobalHelpers() {
+  if (!window.toastr) {
+    const push = (kind: 'success' | 'info' | 'error') => (msg: string, title?: string) => {
+      const text = title ? `${title}: ${msg}` : String(msg ?? '');
+      if (text.trim()) useM2Store.getState().showToast(text, kind);
+    };
+    window.toastr = {
+      success: push('success'),
+      info: push('info'),
+      warning: push('info'),
+      error: push('error'),
+      clear: () => useM2Store.getState().showToast(null),
+      remove: () => useM2Store.getState().showToast(null),
+      options: {},
+    };
+  }
+  if (!window.hljs) {
+    window.hljs = {
+      highlightElement: () => {},
+    };
+  }
+}
 
 /**
  * Installs the global `window.SillyTavern.getContext()` & `window.__RST_ST_SHIM__` runtime bridge
  * backing `/compat/st-shim/*.js` virtual ES modules.
  */
 export async function installStCompatRuntime(enableJquery: boolean) {
+  ensureClassicExtensionMountNodes();
+  installGlobalHelpers();
   await hydrateExtensionSettings();
 
-  if (enableJquery && !window.jQuery) {
-    const jqMod = await import('jquery');
-    const jq = jqMod.default ?? jqMod;
-    window.$ = jq;
-    window.jQuery = jq;
+  if (enableJquery) {
+    if (!window.jQuery) {
+      const jqMod = await import('jquery');
+      const jq = jqMod.default ?? jqMod;
+      window.$ = jq;
+      window.jQuery = jq;
+    }
+    if (!window._) {
+      const lodashMod = await import('lodash');
+      window._ = lodashMod.default ?? lodashMod;
+    }
   }
 
   const ctxApi = buildStContext();
@@ -222,7 +371,12 @@ export async function installStCompatRuntime(enableJquery: boolean) {
     eventSource: stEventSource,
     event_types: ST_EVENT_TYPES,
     extension_settings: extensionSettingsBag,
+    chat_metadata: chatMetadataBag,
+    extension_prompts: extensionPromptsBag,
+    oai_settings: oaiSettingsBag,
+    power_user: powerUserBag,
     saveSettingsDebounced,
+    saveMetadata: async () => {},
     setExtensionPrompt: ctxApi.setExtensionPrompt,
     substituteParams: ctxApi.substituteParams,
     getRequestHeaders: ctxApi.getRequestHeaders,
@@ -242,12 +396,44 @@ export async function installStCompatRuntime(enableJquery: boolean) {
         mode === 'regenerate' || mode === 'continue' || mode === 'impersonate' ? mode : 'normal';
       await useAppStore.getState().runGenerate(m);
     },
+    stopGeneration: () => {
+      void useAppStore.getState().abortActiveGeneration();
+    },
     reloadCurrentChat: async () => {
       const id = useAppStore.getState().activeChat?.id;
       if (id) await useAppStore.getState().openChat(id);
     },
     saveChatConditional: async () => {},
-    power_user: {},
+    getCurrentLocale: () => useUiStore.getState().locale,
+    getChatCompletionModel: () => useAppStore.getState().connection.model,
+    getMaxContextSize: () => 32768,
+    get world_names() {
+      return useAppStore.getState().worldbooks.map((w) => w.name);
+    },
+    getPresetManager: () => ({
+      getPresetList: () => {
+        const list = useAppStore.getState().presets;
+        const preset_names: Record<string, number> = {};
+        list.forEach((p, idx) => {
+          preset_names[p.name] = idx;
+        });
+        return { presets: list, preset_names };
+      },
+      getSelectedPresetName: () => {
+        const s = useAppStore.getState();
+        return s.presets.find((p) => p.id === s.activePresetId)?.name ?? '';
+      },
+      getPresetExtension: () => '.json',
+      savePreset: async () => {},
+      deletePreset: async () => {},
+      selectPreset: async () => {},
+    }),
+    registerMacro: (key: string, value: unknown) => {
+      registeredMacros.set(key, value);
+    },
+    unregisterMacro: (key: string) => {
+      registeredMacros.delete(key);
+    },
   };
 
   window.__RST_ST_SHIM__ = shim;

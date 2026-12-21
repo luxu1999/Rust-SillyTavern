@@ -129,6 +129,16 @@ fn serve_embedded_path(assets: &dyn EmbeddedAssets, raw_path: &str) -> Response 
     }
 }
 
+async fn serve_compat_version() -> axum::Json<serde_json::Value> {
+    axum::Json(serde_json::json!({
+        "pkgVersion": "1.19.1",
+        "gitBranch": "release",
+        "gitRevision": "rust-sillytavern",
+        "commitDate": "2026-12-20",
+        "isLatest": true,
+    }))
+}
+
 /// Builds the Axum router with auth middleware, `/api/*` endpoints, and optional SPA static fallback.
 pub fn build_router(
     state: AppState,
@@ -142,6 +152,7 @@ pub fn build_router(
 
     let mut router = Router::new()
         .route("/__rst_auth", axum::routing::get(auth::bootstrap_session))
+        .route("/version", axum::routing::get(serve_compat_version))
         .route(
             "/compat/st-shim/{module}",
             axum::routing::get(routes::m3_api::serve_compat_module),

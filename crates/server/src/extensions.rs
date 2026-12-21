@@ -57,28 +57,111 @@ struct ExtInstallMeta {
     pub installed_at: i64,
 }
 
-fn import_specifier_regex() -> &'static Regex {
+fn static_import_clause_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        // Matches ES module `from '...'`, `import '...'`, and `import('...')` specifiers.
-        Regex::new(r#"(?P<prefix>\b(?:from\s+|import\s*\(\s*|import\s+))(?P<quote>['"])(?P<spec>[^'"]+)(?P<endquote>['"])"#)
-            .expect("valid import rewrite regex")
+        // Matches both spaced (`import { a } from '...'`) and minified (`import{a as b}from"..."`)
+        // static ES module import statements so we can rewrite the specifier AND capture needed exports.
+        Regex::new(
+            r#"(?P<head>\bimport\s*(?:\{(?P<named>[^}]*)\}|\*\s*as\s+[A-Za-z_$][\w$]*|[A-Za-z_$][\w$]*(?:\s*,\s*(?:\{(?P<named2>[^}]*)\}|\*\s*as\s+[A-Za-z_$][\w$]*))?)\s*from\s*)(?P<quote>['"])(?P<spec>[^'"\r\n]+)(?P<endquote>['"])"#,
+        )
+        .expect("valid static import clause regex")
     })
 }
 
-/// Rewrites legacy SillyTavern relative ES module imports (e.g. `../../../../script.js`,
-/// `../../../extensions.js`, `../../../../scripts/world-info.js`) to `/compat/st-shim/<module>.js`
-/// so unmodified third-party ST extensions load cleanly in modern browsers & WebViews.
-pub fn rewrite_legacy_st_imports(source: &str) -> String {
-    import_specifier_regex()
-        .replace_all(source, |caps: &regex::Captures<'_>| {
-            let prefix = &caps["prefix"];
-            let quote = &caps["quote"];
-            let spec = &caps["spec"];
-            let endquote = &caps["endquote"];
+fn fallback_specifier_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        // Handles dynamic `import("...")`, side-effect `import"..."`, and `export ... from"..."`
+        // including zero-whitespace minified forms emitted by Vite / Rollup / esbuild.
+        Regex::new(
+            r#"(?P<prefix>\b(?:from\s*|import\s*\(\s*|import\s*))(?P<quote>['"])(?P<spec>(?:\.\./|/)(?:[^'"\r\n]+))(?P<endquote>['"])"#,
+        )
+        .expect("valid fallback import rewrite regex")
+    })
+}
 
-            if let Some(mapped) = map_legacy_specifier(spec) {
-                format!("{prefix}{quote}{mapped}{endquote}")
+fn extract_named_exports(named_clause: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in named_clause.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let orig = trimmed.split_whitespace().next().unwrap_or("");
+        if orig == "default" || orig.is_empty() {
+            continue;
+        }
+        if is_valid_js_ident(orig) && !out.iter().any(|x| x == orig) {
+            out.push(orig.to_string());
+        }
+    }
+    out
+}
+
+fn is_valid_js_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_' || first == '$') {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+}
+
+/// Rewrites legacy SillyTavern ES module imports (both unminified and Vite/Rollup minified)
+/// assuming the file lives at the extension root (`index.js`).
+pub fn rewrite_legacy_st_imports(source: &str) -> String {
+    rewrite_legacy_st_imports_for_file(source, "index.js")
+}
+
+/// Depth-aware ES module import rewriter for third-party SillyTavern extensions.
+/// Preserves intra-extension relative imports (e.g. `../lib/jsoneditor.js` from `dist/index.js`)
+/// while rewriting any SillyTavern root/core imports (e.g. `../../../../../script.js`)
+/// to `/compat/st-shim/<module>.js` (appending `?need=...` only for unrecognized symbols).
+pub fn rewrite_legacy_st_imports_for_file(source: &str, file_path: &str) -> String {
+    let normalized_file = file_path.replace('\\', "/");
+    let file_depth = normalized_file.trim_start_matches('/').matches('/').count();
+
+    // Pass 1: rewrite static `import ... from "..."` statements with exact symbol inspection
+    let pass1 = static_import_clause_regex().replace_all(source, |caps: &regex::Captures<'_>| {
+        let quote = &caps["quote"];
+        let endquote = &caps["endquote"];
+        if quote != endquote {
+            return caps[0].to_string();
+        }
+        let spec = &caps["spec"];
+        let Some(module_slug) = map_legacy_specifier_for_depth(spec, file_depth) else {
+            return caps[0].to_string();
+        };
+
+        let head = &caps["head"];
+        let named_raw = caps
+            .name("named")
+            .or_else(|| caps.name("named2"))
+            .map(|m| m.as_str())
+            .unwrap_or("");
+        let needed = extract_named_exports(named_raw);
+        let target = build_shim_url(module_slug, &needed);
+        format!("{head}{quote}{target}{endquote}")
+    });
+
+    // Pass 2: catch dynamic `import("...")`, side-effect `import"..."`, and `export ... from"..."`
+    fallback_specifier_regex()
+        .replace_all(&pass1, |caps: &regex::Captures<'_>| {
+            let quote = &caps["quote"];
+            let endquote = &caps["endquote"];
+            if quote != endquote {
+                return caps[0].to_string();
+            }
+            let spec = &caps["spec"];
+            if spec.starts_with("/compat/st-shim/") {
+                return caps[0].to_string();
+            }
+            if let Some(module_slug) = map_legacy_specifier_for_depth(spec, file_depth) {
+                let prefix = &caps["prefix"];
+                format!("{prefix}{quote}/compat/st-shim/{module_slug}.js{endquote}")
             } else {
                 caps[0].to_string()
             }
@@ -86,31 +169,133 @@ pub fn rewrite_legacy_st_imports(source: &str) -> String {
         .into_owned()
 }
 
-fn map_legacy_specifier(spec: &str) -> Option<&'static str> {
-    // Only rewrite root-relative or parent-traversal (`../`) SillyTavern core module paths,
-    // leaving intra-extension `./helper.js` imports untouched.
-    if !spec.starts_with("../") && !spec.starts_with('/') {
+fn build_shim_url(module_slug: &str, needed: &[String]) -> String {
+    if needed.is_empty() {
+        return format!("/compat/st-shim/{module_slug}.js");
+    }
+    let base_src = serve_st_shim_module(module_slug).unwrap_or("");
+    let missing: Vec<&str> = needed
+        .iter()
+        .map(String::as_str)
+        .filter(|sym| !shim_source_exports_symbol(base_src, sym))
+        .collect();
+    if missing.is_empty() {
+        format!("/compat/st-shim/{module_slug}.js")
+    } else {
+        format!(
+            "/compat/st-shim/{module_slug}.js?need={}",
+            missing.join(",")
+        )
+    }
+}
+
+fn shim_source_exports_symbol(src: &str, sym: &str) -> bool {
+    let patterns = [
+        format!("export const {sym} "),
+        format!("export const {sym}="),
+        format!("export let {sym} "),
+        format!("export let {sym}="),
+        format!("export function {sym}("),
+        format!("export async function {sym}("),
+        format!("export class {sym} "),
+        format!("export class {sym}{{"),
+    ];
+    patterns.iter().any(|p| src.contains(p))
+}
+
+fn map_legacy_specifier_for_depth(spec: &str, file_depth: usize) -> Option<&'static str> {
+    if spec.starts_with("/compat/") || spec.starts_with("/scripts/extensions/third-party/") {
         return None;
     }
-    let normalized = spec.trim_end_matches(".js");
-    let file_stem = normalized.rsplit('/').next()?;
 
-    match file_stem {
-        "script" => Some("/compat/st-shim/script.js"),
-        "extensions" => Some("/compat/st-shim/extensions.js"),
-        "world-info" => Some("/compat/st-shim/world-info.js"),
-        "slash-commands" | "SlashCommandParser" | "SlashCommand" | "SlashCommandArgument" => {
-            Some("/compat/st-shim/slash-commands.js")
+    let core_rel: &str = if let Some(rest) = spec.strip_prefix('/') {
+        // Absolute root path: only intercept SillyTavern core files (`/script.js`, `/scripts/...`)
+        if rest == "script.js" || rest.starts_with("scripts/") {
+            rest
+        } else {
+            return None;
         }
-        "power-user" => Some("/compat/st-shim/power-user.js"),
-        "utils" => Some("/compat/st-shim/utils.js"),
-        "st-context" => Some("/compat/st-shim/st-context.js"),
-        "events" => Some("/compat/st-shim/events.js"),
-        "popup" => Some("/compat/st-shim/popup.js"),
-        "openai" => Some("/compat/st-shim/openai.js"),
-        "RossAscends-mods" => Some("/compat/st-shim/utils.js"),
-        _ => None,
+    } else if spec.starts_with("../") {
+        // Count parent traversals; if `up_count <= file_depth`, the target is still INSIDE the
+        // extension directory (e.g. `../lib/jsoneditor.js` from `dist/index.js`) — leave untouched!
+        let mut up_count = 0usize;
+        let mut rest = spec;
+        while let Some(next) = rest.strip_prefix("../") {
+            up_count += 1;
+            rest = next;
+        }
+        if up_count <= file_depth {
+            return None;
+        }
+        rest
+    } else {
+        return None;
+    };
+
+    let without_query = core_rel.split('?').next().unwrap_or(core_rel);
+    let trimmed_ext = without_query
+        .trim_end_matches(".mjs")
+        .trim_end_matches(".js");
+    let no_scripts = trimmed_ext.strip_prefix("scripts/").unwrap_or(trimmed_ext);
+
+    if no_scripts == "extensions/regex/engine" {
+        return Some("regex-engine");
     }
+    if no_scripts == "slash-commands" || no_scripts.starts_with("slash-commands/") {
+        return Some("slash-commands");
+    }
+
+    let file_stem = no_scripts.rsplit('/').next()?;
+    let mapped = match file_stem {
+        "script" => "script",
+        "extensions" => "extensions",
+        "world-info" => "world-info",
+        "slash-commands"
+        | "SlashCommandParser"
+        | "SlashCommand"
+        | "SlashCommandArgument"
+        | "SlashCommandCommonEnumsProvider"
+        | "SlashCommandEnumValue" => "slash-commands",
+        "power-user" => "power-user",
+        "utils" => "utils",
+        "i18n" => "i18n",
+        "st-context" => "st-context",
+        "events" => "events",
+        "popup" => "popup",
+        "openai" => "openai",
+        "preset-manager" => "preset-manager",
+        "macros" => "macros",
+        "RossAscends-mods" => "RossAscends-mods",
+        "user" => "user",
+        "authors-note" => "authors-note",
+        "PromptManager" => "PromptManager",
+        "reasoning" => "reasoning",
+        "sse-stream" => "sse-stream",
+        "personas" => "personas",
+        "tokenizers" => "tokenizers",
+        // Catch-all for any other SillyTavern core module escaping the extension folder
+        _ if trimmed_ext.starts_with("scripts/") => "generic",
+        _ => return None,
+    };
+    Some(mapped)
+}
+
+/// Returns browser-executable ES module source for `/compat/st-shim/<name>.js`,
+/// optionally appending safe fallback exports for any `?need=` symbols not already present.
+pub fn serve_st_shim_module_with_needs(module_name: &str, needs: &[String]) -> Option<String> {
+    let base = serve_st_shim_module(module_name)?;
+    let mut out = String::from(base);
+    for raw in needs {
+        let sym = raw.trim();
+        if !is_valid_js_ident(sym) || shim_source_exports_symbol(&out, sym) {
+            continue;
+        }
+        // Safe callable Proxy stub so unexpected ST symbols never fail ES module linking or throw on read
+        out.push_str(&format!(
+            "\nexport const {sym} = new Proxy(function () {{ return undefined; }}, {{ get: (t, k) => (k in t ? t[k] : undefined) }});"
+        ));
+    }
+    Some(out)
 }
 
 /// Returns browser-executable ES module source for `/compat/st-shim/<name>.js`.
@@ -121,29 +306,89 @@ pub fn serve_st_shim_module(module_name: &str) -> Option<&'static str> {
         "script" => Some(
             r#"const S = () => window.__RST_ST_SHIM__ || {};
 export const eventSource = new Proxy({}, { get: (_, k) => { const es = S().eventSource; const v = es?.[k]; return typeof v === 'function' ? v.bind(es) : v; } });
-export const event_types = new Proxy({}, { get: (_, k) => S().event_types?.[k] });
+export const event_types = new Proxy({}, { get: (_, k) => S().event_types?.[k] ?? String(k).toLowerCase() });
 export const getContext = (...a) => S().getContext?.(...a);
 export const saveSettingsDebounced = (...a) => S().saveSettingsDebounced?.(...a);
+export const saveSettings = async (...a) => S().saveSettingsDebounced?.(...a);
+export const saveMetadata = async (...a) => S().saveMetadata?.(...a);
+export const saveCharacterDebounced = (...a) => S().saveSettingsDebounced?.(...a);
 export const setExtensionPrompt = (...a) => S().setExtensionPrompt?.(...a);
 export const substituteParams = (...a) => S().substituteParams?.(...a) ?? a[0];
 export const substituteParamsExtended = (...a) => S().substituteParams?.(...a) ?? a[0];
 export const getRequestHeaders = (...a) => S().getRequestHeaders?.(...a) ?? { 'Content-Type': 'application/json' };
 export const sendMessageAsUser = (...a) => S().sendMessageAsUser?.(...a);
 export const Generate = (...a) => S().Generate?.(...a);
+export const stopGeneration = (...a) => S().stopGeneration?.(...a);
 export const reloadCurrentChat = (...a) => S().reloadCurrentChat?.(...a);
-export const saveChatConditional = (...a) => S().saveChatConditional?.(...a);
+export const saveChatConditional = async (...a) => S().saveChatConditional?.(...a);
 export const extension_prompt_types = { NONE: -1, IN_PROMPT: 0, IN_CHAT: 1, BEFORE_PROMPT: 2 };
 export const extension_prompt_roles = { SYSTEM: 0, USER: 1, ASSISTANT: 2 };
-export const chat = new Proxy([], { get: (_, k) => { const c = S().getContext?.()?.chat ?? []; const v = c[k]; return typeof v === 'function' ? v.bind(c) : v; } });
-export const characters = new Proxy([], { get: (_, k) => { const c = S().getContext?.()?.characters ?? []; const v = c[k]; return typeof v === 'function' ? v.bind(c) : v; } });
+export const extension_prompts = new Proxy({}, {
+  get: (_, k) => S().extension_prompts?.[k],
+  set: (_, k, v) => { if (S().extension_prompts) S().extension_prompts[k] = v; return true; },
+  ownKeys: () => Reflect.ownKeys(S().extension_prompts || {}),
+  getOwnPropertyDescriptor: (_, k) => Object.getOwnPropertyDescriptor(S().extension_prompts || {}, k),
+});
+export const chat_metadata = new Proxy({}, {
+  get: (_, k) => S().chat_metadata?.[k],
+  set: (_, k, v) => { if (S().chat_metadata) S().chat_metadata[k] = v; return true; },
+  deleteProperty: (_, k) => { if (S().chat_metadata) delete S().chat_metadata[k]; return true; },
+  ownKeys: () => Reflect.ownKeys(S().chat_metadata || {}),
+  getOwnPropertyDescriptor: (_, k) => Object.getOwnPropertyDescriptor(S().chat_metadata || {}, k),
+});
+export const chat = new Proxy([], {
+  get: (_, k) => { const c = S().getContext?.()?.chat ?? []; const v = c[k]; return typeof v === 'function' ? v.bind(c) : v; },
+});
+export const characters = new Proxy([], {
+  get: (_, k) => { const c = S().getContext?.()?.characters ?? []; const v = c[k]; return typeof v === 'function' ? v.bind(c) : v; },
+});
+export const MAX_INJECTION_DEPTH = 9999;
 export const this_chid = 0;
 export const name1 = 'User';
 export const name2 = 'Assistant';
+export const main_api = 'openai';
+export const online_status = 'connected';
+export const is_send_press = false;
+export const default_avatar = '/img/ai4.png';
+export const default_user_avatar = '/img/user-default.png';
+export const system_avatar = '/img/five.png';
+export const user_avatar = '';
+export const system_message_types = { GENERIC: 'generic', WELCOME: 'welcome', HELP: 'help', NARRATOR: 'narrator' };
+export const activateSendButtons = () => {};
+export const deactivateSendButtons = () => {};
+export const addOneMessage = (...a) => S().addOneMessage?.(...a);
+export const baseChatReplace = (v) => String(v ?? '');
+export const cleanUpMessage = (v) => String(v ?? '');
+export const clearChat = async () => {};
+export const countOccurrences = (str, sub) => (sub ? String(str ?? '').split(String(sub)).length - 1 : 0);
+export const deleteCharacter = async () => {};
+export const getBiasStrings = () => ({});
+export const getCharacterCardFields = () => S().getCharacterCardFields?.() ?? {};
+export const getCharacters = async () => S().getContext?.()?.characters ?? [];
+export const getCurrentChatId = () => S().getContext?.()?.chatId ?? undefined;
+export const getExtensionPromptRoleByName = (r) => ({ system: 0, user: 1, assistant: 2 }[String(r).toLowerCase()] ?? 0);
+export const getMaxContextSize = () => S().getMaxContextSize?.() ?? 32768;
+export const getOneCharacter = async (id) => (S().getContext?.()?.characters ?? [])[Number(id)];
+export const getPastCharacterChats = async () => [];
+export const getThumbnailUrl = (_type, file) => (file ? `/api/avatars/${encodeURIComponent(file)}` : '');
+export const isOdd = (n) => Math.abs(Number(n)) % 2 === 1;
+export const messageFormatting = (mes) => String(mes ?? '');
+export const parseMesExamples = (s) => (s ? String(s).split('<START>').filter(Boolean) : []);
+export const printCharacters = async () => {};
+export const printMessages = async () => {};
+export const reloadMarkdownProcessor = () => ({ makeHtml: (s) => String(s ?? '') });
+export const scrollChatToBottom = () => {};
+export const selectCharacterById = async () => {};
+export const setGenerationProgress = () => {};
+export const setUserName = () => {};
+export const showSwipeButtons = () => {};
+export const unshallowCharacter = async () => {};
 export default { eventSource, event_types, getContext, saveSettingsDebounced, setExtensionPrompt, substituteParams, getRequestHeaders };
 "#,
         ),
         "extensions" => Some(
             r#"const S = () => window.__RST_ST_SHIM__ || {};
+export const extensionTypes = { GLOBAL: 'global', LOCAL: 'local', SYSTEM: 'system' };
 export const extension_settings = new Proxy({}, {
   get: (_, k) => S().extension_settings?.[k],
   set: (_, k, v) => { if (S().extension_settings) S().extension_settings[k] = v; return true; },
@@ -152,12 +397,25 @@ export const extension_settings = new Proxy({}, {
   getOwnPropertyDescriptor: (_, k) => Object.getOwnPropertyDescriptor(S().extension_settings || {}, k),
 });
 export const getContext = (...a) => S().getContext?.(...a);
+export const saveMetadataDebounced = (...a) => S().saveMetadata?.(...a);
 export const renderExtensionTemplateAsync = async (extPath, tplName) => {
   const res = await fetch(`/scripts/extensions/${extPath}/${tplName}.html`, { credentials: 'same-origin' });
   return res.ok ? await res.text() : '';
 };
 export const writeExtensionField = async () => {};
-export default { extension_settings, getContext, renderExtensionTemplateAsync };
+export default { extensionTypes, extension_settings, getContext, renderExtensionTemplateAsync, saveMetadataDebounced };
+"#,
+        ),
+        "i18n" => Some(
+            r#"const S = () => window.__RST_ST_SHIM__ || {};
+export const getCurrentLocale = () => S().getCurrentLocale?.() ?? 'zh-CN';
+export function t(strings, ...values) {
+  if (Array.isArray(strings)) {
+    return strings.reduce((acc, part, idx) => acc + part + (idx < values.length ? String(values[idx] ?? '') : ''), '');
+  }
+  return String(strings ?? '');
+}
+export default { getCurrentLocale, t };
 "#,
         ),
         "st-context" => Some(
@@ -169,7 +427,7 @@ export default { getContext };
         "events" => Some(
             r#"const S = () => window.__RST_ST_SHIM__ || {};
 export const eventSource = new Proxy({}, { get: (_, k) => { const es = S().eventSource; const v = es?.[k]; return typeof v === 'function' ? v.bind(es) : v; } });
-export const event_types = new Proxy({}, { get: (_, k) => S().event_types?.[k] });
+export const event_types = new Proxy({}, { get: (_, k) => S().event_types?.[k] ?? String(k).toLowerCase() });
 export default { eventSource, event_types };
 "#,
         ),
@@ -178,12 +436,26 @@ export default { eventSource, event_types };
 export const registerSlashCommand = (...a) => S().registerSlashCommand?.(...a);
 export const executeSlashCommands = (...a) => S().executeSlashCommands?.(...a);
 export const executeSlashCommandsWithOptions = (...a) => S().executeSlashCommands?.(...a);
-export const SlashCommandParser = { addCommandObject: (obj) => S().registerSlashCommandObj?.(obj) };
+export const SlashCommandParser = {
+  commands: {},
+  addCommandObject: (obj) => {
+    if (obj?.name) SlashCommandParser.commands[obj.name] = obj;
+    return S().registerSlashCommandObj?.(obj);
+  },
+};
 export class SlashCommand { static fromProps(p) { return p; } }
 export class SlashCommandArgument { static fromProps(p) { return p; } }
 export class SlashCommandNamedArgument { static fromProps(p) { return p; } }
-export const ARGUMENT_TYPE = { STRING: 'string', NUMBER: 'number', BOOLEAN: 'boolean', LIST: 'list', DICTIONARY: 'dictionary' };
-export default { registerSlashCommand, executeSlashCommands, SlashCommandParser, SlashCommand };
+export class SlashCommandEnumValue {
+  constructor(value, description = '', type = 'enum', icon = '') {
+    this.value = value; this.description = description; this.type = type; this.icon = icon;
+  }
+}
+export const enumTypes = { command: 'command', enum: 'enum', name: 'name', number: 'number', macro: 'macro', variable: 'variable' };
+export const enumIcons = {};
+export const commonEnumProviders = new Proxy({}, { get: (_, _k) => () => [] });
+export const ARGUMENT_TYPE = { STRING: 'string', NUMBER: 'number', BOOLEAN: 'boolean', LIST: 'list', DICTIONARY: 'dictionary', SUBCOMMAND: 'subcommand', RANGE: 'range' };
+export default { registerSlashCommand, executeSlashCommands, executeSlashCommandsWithOptions, SlashCommandParser, SlashCommand, SlashCommandArgument, SlashCommandNamedArgument, SlashCommandEnumValue, commonEnumProviders, enumTypes, enumIcons, ARGUMENT_TYPE };
 "#,
         ),
         "popup" => Some(
@@ -198,16 +470,203 @@ export class Popup {
 export default { callGenericPopup, Popup, POPUP_TYPE, POPUP_RESULT };
 "#,
         ),
-        "world-info" | "power-user" | "utils" | "openai" => Some(
+        "utils" => Some(
             r#"const S = () => window.__RST_ST_SHIM__ || {};
 export const getContext = (...a) => S().getContext?.(...a);
-export const power_user = new Proxy({}, { get: (_, k) => S().power_user?.[k] });
-export const saveSettingsDebounced = (...a) => S().saveSettingsDebounced?.(...a);
 export const debounce = (fn, ms = 250) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 export const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 export const uuidv4 = () => (crypto?.randomUUID ? crypto.randomUUID() : String(Date.now()));
 export const regexFromString = (raw) => { try { const m = /^\/(.+)\/([gimsuy]*)$/.exec(String(raw)); return m ? new RegExp(m[1], m[2]) : new RegExp(String(raw), 'g'); } catch { return null; } };
-export default { getContext, power_user, debounce, delay, uuidv4, regexFromString };
+export class Stopwatch {
+  constructor() { this._start = performance.now(); }
+  start() { this._start = performance.now(); return this; }
+  stop() { return performance.now() - this._start; }
+  get elapsed() { return performance.now() - this._start; }
+}
+export const download = (content, fileName, contentType = 'application/octet-stream') => {
+  const blob = content instanceof Blob ? content : new Blob([content], { type: contentType });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = fileName || 'download.txt';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+export const ensureImageFormatSupported = async (file) => file;
+export const getBase64Async = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result ?? ''));
+  reader.onerror = reject;
+  reader.readAsDataURL(file);
+});
+export const getCharaFilename = (_chid, opts) => opts?.manualAvatarKey || '';
+export const getImageSizeFromDataURL = (url) => new Promise((resolve) => {
+  const img = new Image();
+  img.onload = () => resolve({ width: img.naturalWidth || 512, height: img.naturalHeight || 512 });
+  img.onerror = () => resolve({ width: 512, height: 512 });
+  img.src = url;
+});
+export const getSanitizedFilename = (name) => String(name ?? '').replace(/[<>:"/\\|?*]+/g, '_');
+export const getStringHash = (str) => {
+  let h = 0; const s = String(str ?? '');
+  for (let i = 0; i < s.length; i++) { h = ((h << 5) - h + s.charCodeAt(i)) | 0; }
+  return h;
+};
+export const isDataURL = (s) => /^data:[^;]+;base64,/i.test(String(s ?? ''));
+export const showFontAwesomePicker = async () => null;
+export default { Stopwatch, debounce, delay, download, ensureImageFormatSupported, getBase64Async, getCharaFilename, getImageSizeFromDataURL, getSanitizedFilename, getStringHash, isDataURL, showFontAwesomePicker, uuidv4, regexFromString };
+"#,
+        ),
+        "world-info" => Some(
+            r#"const S = () => window.__RST_ST_SHIM__ || {};
+export const DEFAULT_DEPTH = 4;
+export const DEFAULT_WEIGHT = 100;
+export const METADATA_KEY = 'world_info';
+export const wi_anchor_position = { before: 0, after: 1 };
+export const world_info_logic = { AND_ANY: 0, NOT_ALL: 1, NOT_ANY: 2, AND_ALL: 3 };
+export const world_info_position = { before: 0, after: 1, ANTop: 2, ANBottom: 3, atDepth: 4, EMTop: 5, EMBottom: 6, outlet: 7 };
+export const world_info_include_names = true;
+export const world_info = {};
+export const selected_world_info = [];
+export const world_names = new Proxy([], {
+  get: (_, k) => { const w = S().world_names ?? []; const v = w[k]; return typeof v === 'function' ? v.bind(w) : v; },
+});
+export const parseRegexFromString = (raw) => { try { const m = /^\/(.+)\/([gimsuy]*)$/.exec(String(raw)); return m ? new RegExp(m[1], m[2]) : null; } catch { return null; } };
+export const newWorldInfoEntryTemplate = () => ({ uid: 0, key: [], keysecondary: [], comment: '', content: '', constant: false, selective: true, order: 100, position: 0, disable: false, probability: 100, useProbability: true, depth: 4 });
+export const loadWorldInfo = async () => ({ entries: {} });
+export const saveWorldInfo = async () => {};
+export const createNewWorldInfo = async () => true;
+export const deleteWorldInfo = async () => true;
+export const getWorldInfoPrompt = async () => ({ worldInfoString: '', worldInfoBefore: '', worldInfoAfter: '', worldInfoExamples: [], worldInfoDepth: [] });
+export const getWorldInfoSettings = () => ({});
+export const convertCharacterBook = (book) => book || { entries: {} };
+export const setWorldInfoButtonClass = () => {};
+export default { DEFAULT_DEPTH, DEFAULT_WEIGHT, METADATA_KEY, selected_world_info, world_names, world_info, loadWorldInfo, saveWorldInfo, createNewWorldInfo, deleteWorldInfo, getWorldInfoPrompt, getWorldInfoSettings, newWorldInfoEntryTemplate, parseRegexFromString };
+"#,
+        ),
+        "openai" => Some(
+            r#"const S = () => window.__RST_ST_SHIM__ || {};
+export const oai_settings = new Proxy({}, {
+  get: (_, k) => S().oai_settings?.[k],
+  set: (_, k, v) => { if (S().oai_settings) S().oai_settings[k] = v; return true; },
+  ownKeys: () => Reflect.ownKeys(S().oai_settings || {}),
+  getOwnPropertyDescriptor: (_, k) => Object.getOwnPropertyDescriptor(S().oai_settings || {}, k),
+});
+export const proxies = [];
+export class Message { constructor(role = 'user', content = '', identifier = '') { this.role = role; this.content = content; this.identifier = identifier; } }
+export class MessageCollection { constructor() { this.collection = []; } add(m) { this.collection.push(m); } getChat() { return this.collection; } }
+export class ChatCompletion { constructor() { this.messages = new MessageCollection(); } }
+export const promptManager = {
+  getPromptCollection: () => ({ collection: [] }),
+  getPromptById: () => undefined,
+  getPromptOrderForCharacter: () => [],
+  serviceSettings: oai_settings,
+};
+export const getChatCompletionModel = () => S().getChatCompletionModel?.() ?? '';
+export const getStreamingReply = async () => '';
+export const isImageInliningSupported = () => true;
+export const prepareOpenAIMessages = async () => [];
+export const sendOpenAIRequest = async () => ({});
+export const setOpenAIMessageExamples = () => {};
+export const setOpenAIMessages = () => {};
+export const setupChatCompletionPromptManager = () => promptManager;
+export const tryParseStreamingError = () => null;
+export default { oai_settings, promptManager, proxies, ChatCompletion, Message, MessageCollection, getChatCompletionModel, sendOpenAIRequest };
+"#,
+        ),
+        "power-user" => Some(
+            r#"const S = () => window.__RST_ST_SHIM__ || {};
+export const power_user = new Proxy({}, {
+  get: (_, k) => S().power_user?.[k],
+  set: (_, k, v) => { if (S().power_user) S().power_user[k] = v; return true; },
+  ownKeys: () => Reflect.ownKeys(S().power_user || {}),
+  getOwnPropertyDescriptor: (_, k) => Object.getOwnPropertyDescriptor(S().power_user || {}, k),
+});
+export const persona_description_positions = { IN_PROMPT: 0, TOP_AN: 2, BOTTOM_AN: 3, AT_DEPTH: 4, NONE: 9 };
+export const flushEphemeralStoppingStrings = () => {};
+export default { power_user, persona_description_positions, flushEphemeralStoppingStrings };
+"#,
+        ),
+        "regex-engine" => Some(
+            r#"export const regex_placement = { MD_DISPLAY: 0, USER_INPUT: 1, AI_OUTPUT: 2, SLASH_COMMAND: 3, WORLD_INFO: 5, REASONING: 6 };
+export const getRegexedString = (raw) => String(raw ?? '');
+export default { regex_placement, getRegexedString };
+"#,
+        ),
+        "preset-manager" => Some(
+            r#"const S = () => window.__RST_ST_SHIM__ || {};
+export const getPresetManager = (apiId = 'openai') => S().getPresetManager?.(apiId) ?? {
+  getPresetList: () => ({ presets: [], preset_names: {} }),
+  getSelectedPresetName: () => '',
+  getPresetExtension: () => '.json',
+  savePreset: async () => {},
+  deletePreset: async () => {},
+  selectPreset: async () => {},
+};
+export default { getPresetManager };
+"#,
+        ),
+        "macros" => Some(
+            r#"const S = () => window.__RST_ST_SHIM__ || {};
+export const MacrosParser = {
+  registerMacro: (key, val) => S().registerMacro?.(key, val),
+  unregisterMacro: (key) => S().unregisterMacro?.(key),
+  populateEnv: () => ({}),
+};
+export const getLastMessageId = () => Math.max(-1, (S().getContext?.()?.chat?.length ?? 0) - 1);
+export default { MacrosParser, getLastMessageId };
+"#,
+        ),
+        "RossAscends-mods" => Some(
+            r#"export const isMobile = () => (typeof window !== 'undefined' ? window.innerWidth < 768 : false);
+export const favsToHotswap = () => {};
+export default { isMobile, favsToHotswap };
+"#,
+        ),
+        "user" => Some(
+            r#"export const isAdmin = () => true;
+export default { isAdmin };
+"#,
+        ),
+        "authors-note" => Some(
+            r#"export const NOTE_MODULE_NAME = 'note';
+export const metadata_keys = { prompt: 'note_prompt', interval: 'note_interval', depth: 'note_depth', position: 'note_position', role: 'note_role' };
+export const shouldWIAddPrompt = () => false;
+export default { NOTE_MODULE_NAME, metadata_keys, shouldWIAddPrompt };
+"#,
+        ),
+        "PromptManager" => Some(
+            r#"export class Prompt { constructor(props = {}) { Object.assign(this, props); } }
+export class PromptCollection { constructor(list = []) { this.collection = [...list]; } add(p) { this.collection.push(p); } }
+export default { Prompt, PromptCollection };
+"#,
+        ),
+        "reasoning" => Some(
+            r#"export const extractReasoningFromData = () => '';
+export default { extractReasoningFromData };
+"#,
+        ),
+        "sse-stream" => Some(
+            r#"export const getEventSourceStream = () => (typeof TransformStream !== 'undefined' ? new TransformStream() : null);
+export default { getEventSourceStream };
+"#,
+        ),
+        "personas" => Some(
+            r#"export const user_avatar = '';
+export const getUserAvatar = () => '';
+export const getUserAvatars = async () => [];
+export const setUserAvatar = async () => {};
+export default { user_avatar, getUserAvatar, getUserAvatars, setUserAvatar };
+"#,
+        ),
+        "tokenizers" => Some(
+            r#"export const getTokenCountAsync = async (text) => Math.ceil(String(text ?? '').length / 3);
+export default { getTokenCountAsync };
+"#,
+        ),
+        "generic" => Some(
+            r#"const S = () => window.__RST_ST_SHIM__ || {};
+export const getContext = (...a) => S().getContext?.(...a);
+export default {};
 "#,
         ),
         _ => None,
@@ -491,7 +950,10 @@ pub fn github_zip_candidates(repo_url: &str, branch: Option<&str>) -> Vec<(Strin
 
 #[cfg(test)]
 mod tests {
-    use super::rewrite_legacy_st_imports;
+    use super::{
+        rewrite_legacy_st_imports, rewrite_legacy_st_imports_for_file,
+        serve_st_shim_module_with_needs,
+    };
 
     #[test]
     fn rewrites_legacy_sillytavern_imports_and_keeps_local_imports() {
@@ -506,5 +968,25 @@ import { helper } from './local-helper.js';
         assert!(out.contains("from '/compat/st-shim/extensions.js'"));
         assert!(out.contains("from '/compat/st-shim/slash-commands.js'"));
         assert!(out.contains("from './local-helper.js'"));
+    }
+
+    #[test]
+    fn rewrites_minified_vite_imports_and_preserves_intra_extension_parent_imports() {
+        let src = r#"import{Stopwatch as e,delay as t,uuidv4 as d}from"../../../../../scripts/utils.js";import{getCurrentLocale as f,t as p}from"../../../../../scripts/i18n.js";import{getRegexedString as r,regex_placement as rp}from"../../../../../scripts/extensions/regex/engine.js";import{Mode as dn,createJSONEditor as pn}from"../lib/jsoneditor.js";import{someBrandNewFutureHelper as x}from"../../../../../scripts/brand-new.js";"#;
+        let out = rewrite_legacy_st_imports_for_file(src, "dist/index.js");
+        assert!(out.contains(r#"from"/compat/st-shim/utils.js""#));
+        assert!(out.contains(r#"from"/compat/st-shim/i18n.js""#));
+        assert!(out.contains(r#"from"/compat/st-shim/regex-engine.js""#));
+        // `../lib/jsoneditor.js` from `dist/index.js` stays inside the extension directory!
+        assert!(out.contains(r#"from"../lib/jsoneditor.js""#));
+        // Unknown future ST core module maps to generic shim with `?need=` stubbing
+        assert!(out.contains(r#"from"/compat/st-shim/generic.js?need=someBrandNewFutureHelper""#));
+
+        let synth = serve_st_shim_module_with_needs(
+            "generic.js",
+            &["someBrandNewFutureHelper".to_string()],
+        )
+        .expect("generic shim");
+        assert!(synth.contains("export const someBrandNewFutureHelper ="));
     }
 }

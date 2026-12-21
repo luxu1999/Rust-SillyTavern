@@ -44,6 +44,10 @@ import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
 import { useM3Store } from '@/stores/m3Store';
 import { useUiStore } from '@/stores/uiStore';
+import {
+  attachClassicExtensionMountNodes,
+  detachClassicExtensionMountNodes,
+} from '@/compat/stShim';
 
 type ExtTab =
   | 'regex'
@@ -129,10 +133,18 @@ export function ExtensionsHubPanel() {
 
   const regexFileRef = useRef<HTMLInputElement>(null);
   const extZipRef = useRef<HTMLInputElement>(null);
+  const classicMountSlotRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setSummaryDraft(chatSummary);
   }, [chatSummary]);
+
+  useEffect(() => {
+    attachClassicExtensionMountNodes(classicMountSlotRef.current);
+    return () => {
+      detachClassicExtensionMountNodes();
+    };
+  }, []);
 
   const cardRegexScripts: RegexScript[] = Array.isArray(
     (activeCharacter?.card.data.extensions as { regex_scripts?: RegexScript[] } | undefined)
@@ -936,7 +948,7 @@ export function ExtensionsHubPanel() {
 
       {/* TAB 6: ST-COMPAT & THIRD-PARTY EXTENSIONS (kept mounted for legacy jQuery anchors) */}
       <div className={tab === 'compat' ? 'space-y-3' : 'hidden'}>
-        <div className="space-y-2.5 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
+        <div className="space-y-2.5 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3">
           <label className="flex cursor-pointer items-start gap-2.5">
             <input
               type="checkbox"
@@ -946,7 +958,7 @@ export function ExtensionsHubPanel() {
             />
             <div>
               <div className="inline-flex items-center gap-1 font-semibold text-[var(--SmartThemeBodyColor)]">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                <ShieldCheck className="h-3.5 w-3.5 text-[var(--rst-success)]" />
                 {zh
                   ? '允许状态栏 iframe 运行交互脚本与 TavernHelper API'
                   : 'Allow Status Bar iframe scripts & TavernHelper RPC'}
@@ -959,7 +971,7 @@ export function ExtensionsHubPanel() {
             </div>
           </label>
 
-          <label className="flex cursor-pointer items-start gap-2.5 border-t border-white/10 pt-2.5">
+          <label className="flex cursor-pointer items-start gap-2.5 border-t border-[var(--SmartThemeBorderColor)] pt-2.5">
             <input
               type="checkbox"
               className="mt-0.5"
@@ -969,20 +981,20 @@ export function ExtensionsHubPanel() {
             <div>
               <div className="font-semibold text-[var(--SmartThemeBodyColor)]">
                 {zh
-                  ? '启用 ST-Compat 老 JS 扩展兼容层（按需 jQuery + ES 模块重写）'
-                  : 'Enable ST-Compat Legacy JS Extension Runtime (jQuery + ES Rewriter)'}
+                  ? '启用 ST-Compat 老 JS 扩展兼容层（按需 jQuery / Lodash + ES 模块重写）'
+                  : 'Enable ST-Compat Legacy JS Extension Runtime (jQuery / Lodash + ES Rewriter)'}
               </div>
               <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--rst-muted)]">
                 {zh
-                  ? '自动重写老扩展对 script.js / extensions.js 的相对路径导入，并挂载 SillyTavern.getContext() 与事件总线。'
-                  : 'Automatically rewrites legacy imports (script.js, extensions.js, etc.) and provides SillyTavern.getContext().'}
+                  ? '自动重写老扩展（含 Vite 压缩包）对 script.js / scripts/* 的导入，并挂载 SillyTavern.getContext()、Lodash、Toastr 与事件总线。'
+                  : 'Automatically rewrites legacy & minified imports (script.js, scripts/*) and provides SillyTavern.getContext(), Lodash, and Toastr.'}
               </p>
             </div>
           </label>
         </div>
 
         {/* Git-Free Extension Installer */}
-        <div className="space-y-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
+        <div className="space-y-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3">
           <div className="font-semibold text-[var(--SmartThemeBodyColor)]">
             {zh ? '安装第三方 SillyTavern 扩展（免 Git，跨端通用）' : 'Install Third-Party Extension (Git-Free)'}
           </div>
@@ -991,13 +1003,13 @@ export function ExtensionsHubPanel() {
               value={extUrl}
               onChange={(e) => setExtUrl(e.target.value)}
               placeholder="https://github.com/user/st-extension"
-              className="flex-1 rounded border border-[var(--SmartThemeBorderColor)] bg-black/35 px-2.5 py-1.5 font-mono text-[11px]"
+              className="flex-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--SmartThemeBodyColor)] placeholder:text-[var(--rst-muted)]"
             />
             <input
               value={extBranch}
               onChange={(e) => setExtBranch(e.target.value)}
               placeholder={zh ? '分支(默认 main)' : 'Branch'}
-              className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/35 px-2 py-1.5 font-mono text-[11px] sm:w-28"
+              className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1.5 font-mono text-[11px] text-[var(--SmartThemeBodyColor)] placeholder:text-[var(--rst-muted)] sm:w-28"
             />
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -1100,7 +1112,7 @@ export function ExtensionsHubPanel() {
               return (
                 <div
                   key={ext.id}
-                  className="space-y-1 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 px-2.5 py-2"
+                  className="space-y-1 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2.5 py-2"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
@@ -1118,17 +1130,17 @@ export function ExtensionsHubPanel() {
                             {ext.display_name}
                           </span>
                           {ext.version && (
-                            <span className="rounded bg-white/10 px-1 text-[10px] text-[var(--rst-muted)]">
+                            <span className="rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-1 text-[10px] text-[var(--rst-muted)]">
                               v{ext.version}
                             </span>
                           )}
                           {st?.status === 'loaded' && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 px-1.5 text-[10px] text-emerald-300">
+                            <span className="inline-flex items-center gap-0.5 rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 text-[10px] font-medium text-[var(--rst-success)]">
                               <CheckCircle2 className="h-2.5 w-2.5" /> Loaded
                             </span>
                           )}
                           {st?.status === 'error' && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-red-500/20 px-1.5 text-[10px] text-red-300">
+                            <span className="inline-flex items-center gap-0.5 rounded border border-red-500/40 bg-red-500/15 px-1.5 text-[10px] font-medium text-[var(--rst-danger)]">
                               <AlertTriangle className="h-2.5 w-2.5" /> Error
                             </span>
                           )}
@@ -1146,13 +1158,13 @@ export function ExtensionsHubPanel() {
                         await m3Api.deleteExtension(ext.id);
                         await refreshExtensions();
                       }}
-                      className="rounded p-1 text-[var(--rst-muted)] hover:bg-red-500/20 hover:text-red-300"
+                      className="rounded p-1 text-[var(--rst-muted)] hover:bg-red-500/20 hover:text-[var(--rst-danger)]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                   {st?.status === 'error' && st.error && (
-                    <div className="break-all rounded bg-red-500/10 px-2 py-1 font-mono text-[10px] text-red-300">
+                    <div className="break-all rounded border border-red-500/35 bg-red-500/10 px-2 py-1 font-mono text-[10px] text-[var(--rst-danger)]">
                       {st.error}
                     </div>
                   )}
@@ -1162,7 +1174,7 @@ export function ExtensionsHubPanel() {
           )}
         </div>
 
-        <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
+        <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3">
           <div className="font-semibold text-[var(--SmartThemeBodyColor)]">
             {zh ? '经典扩展设置挂载区（#extensions_settings）' : 'Classic Extension Mount Zone'}
           </div>
@@ -1171,8 +1183,7 @@ export function ExtensionsHubPanel() {
               ? '第三方老 JS 扩展向 #extensions_settings / #extensions_settings2 插入的设置面板将自动显示在下方。'
               : 'Settings panels injected by legacy extensions into #extensions_settings / #extensions_settings2 appear below.'}
           </p>
-          <div id="extensions_settings" className="mt-2 space-y-2" />
-          <div id="extensions_settings2" className="mt-2 space-y-2" />
+          <div ref={classicMountSlotRef} className="mt-2 space-y-2" />
         </div>
       </div>
     </div>
