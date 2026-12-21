@@ -1,3 +1,4 @@
+import '@fortawesome/fontawesome-free/css/all.min.css';
 import lodash from 'lodash';
 import Fuse from 'fuse.js';
 import DOMPurify from 'dompurify';

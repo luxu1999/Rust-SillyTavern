@@ -6,6 +6,7 @@ pub mod m2_api;
 pub mod m3_api;
 pub mod m4_api;
 pub mod m5_sync;
+pub mod st_legacy_api;
 
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::routing::{get, patch, post, put};
@@ -261,6 +262,62 @@ pub fn api_router() -> Router<AppState> {
         .route("/llm/generate-raw", post(generate::generate_raw_completion))
         .route("/chat/generate", post(generate::stream_generate))
         .route("/chat/abort", post(generate::abort_generation))
+        // Legacy SillyTavern Express `/api/*` compatibility aliases for third-party JS extensions
+        .route("/settings/get", post(st_legacy_api::legacy_settings_get))
+        .route("/settings/save", post(st_legacy_api::legacy_settings_save))
+        .route(
+            "/characters/all",
+            post(st_legacy_api::legacy_characters_all),
+        )
+        .route(
+            "/characters/get",
+            post(st_legacy_api::legacy_characters_get),
+        )
+        .route(
+            "/characters/create",
+            post(st_legacy_api::legacy_characters_create_or_edit),
+        )
+        .route(
+            "/characters/edit",
+            post(st_legacy_api::legacy_characters_create_or_edit),
+        )
+        .route("/chats/get", post(st_legacy_api::legacy_chats_get))
+        .route("/chats/save", post(st_legacy_api::legacy_chats_save))
+        .route(
+            "/chats/group/get",
+            post(st_legacy_api::legacy_group_chat_get),
+        )
+        .route("/worldinfo/get", post(st_legacy_api::legacy_worldinfo_get))
+        .route(
+            "/worldinfo/edit",
+            post(st_legacy_api::legacy_worldinfo_edit),
+        )
+        .route("/files/upload", post(st_legacy_api::legacy_files_upload))
+        .route("/files/delete", post(st_legacy_api::legacy_files_delete))
+        .route(
+            "/avatars/upload",
+            post(st_legacy_api::legacy_avatars_upload),
+        )
+        .route(
+            "/avatars/delete",
+            post(st_legacy_api::legacy_avatars_delete),
+        )
+        .route(
+            "/extensions/version",
+            post(st_legacy_api::legacy_extensions_version),
+        )
+        .route(
+            "/extensions/install",
+            post(st_legacy_api::legacy_extensions_install_or_update),
+        )
+        .route(
+            "/extensions/update",
+            post(st_legacy_api::legacy_extensions_install_or_update),
+        )
+        .route(
+            "/extensions/delete",
+            post(st_legacy_api::legacy_extensions_delete),
+        )
         // Allow large PNG cards / 50 MB chat JSONL uploads cleanly
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
 }

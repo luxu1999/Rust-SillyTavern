@@ -173,6 +173,10 @@ pub fn build_router(
             "/scripts/{*module_path}",
             axum::routing::get(routes::m3_api::serve_direct_st_script),
         )
+        .route(
+            "/user/files/{filename}",
+            axum::routing::get(routes::st_legacy_api::serve_user_file),
+        )
         .nest("/api", api_router)
         .with_state(state);
 

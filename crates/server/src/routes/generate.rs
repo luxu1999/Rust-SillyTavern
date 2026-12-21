@@ -89,6 +89,8 @@ pub struct PromptRequestParams {
     #[serde(default)]
     pub extension_prompts: Vec<ExtensionPromptInjection>,
     #[serde(default)]
+    pub extra_macros: HashMap<String, String>,
+    #[serde(default)]
     pub image_attachments: Vec<ImageAttachment>,
     #[serde(default)]
     pub text_attachments: Vec<TextAttachmentInput>,
@@ -483,6 +485,7 @@ fn build_prompt_bundle(
             user_name: user_name.clone(),
             variables: flatten_vars_to_strings(&local_vars_map),
             global_variables: flatten_vars_to_strings(&global_vars_map),
+            extra_macros: params.extra_macros.clone(),
             ..Default::default()
         },
     });

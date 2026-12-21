@@ -21,6 +21,8 @@ pub struct MacroContext {
     pub variables: HashMap<String, String>,
     /// Global variables shared across all chats.
     pub global_variables: HashMap<String, String>,
+    /// Dynamic macros registered by frontend ST extensions (e.g. `{{tablePrompt}}`, `{{tableData}}`).
+    pub extra_macros: HashMap<String, String>,
     /// Optional fixed timestamp overrides for deterministic Golden Tests.
     pub fixed_time: Option<String>,
     pub fixed_date: Option<String>,
@@ -187,6 +189,18 @@ fn evaluate_single_macro(raw: &str, ctx: &mut MacroContext) -> Option<String> {
         return Some(val.to_string());
     }
 
+    // Dynamic extension-registered macros (exact match first, then case-insensitive)
+    if let Some(val) = ctx.extra_macros.get(trimmed) {
+        return Some(val.clone());
+    }
+    if let Some((_, val)) = ctx
+        .extra_macros
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(trimmed))
+    {
+        return Some(val.clone());
+    }
+
     None
 }
 
@@ -262,5 +276,26 @@ mod tests {
         let input = "{{// hidden comment}}{{setvar::mood::calm}}{{char}} greets {{user}} on {{date}} feeling {{getvar::mood}}.";
         let out = expand_macros(input, &mut ctx);
         assert_eq!(out, "Seraphina greets Traveler on 2026-12-20 feeling calm.");
+    }
+
+    #[test]
+    fn expands_dynamic_extension_extra_macros() {
+        let mut extra = HashMap::new();
+        extra.insert(
+            "tablePrompt".to_string(),
+            "[Memory Table: HP=95]".to_string(),
+        );
+        extra.insert("tableData".to_string(), "Row1: Tavern".to_string());
+        let mut ctx = MacroContext {
+            char_name: "Alice".into(),
+            user_name: "Bob".into(),
+            extra_macros: extra,
+            ..Default::default()
+        };
+        let out = expand_macros(
+            "Context: {{tablePrompt}} | {{tabledata}} | {{char}}",
+            &mut ctx,
+        );
+        assert_eq!(out, "Context: [Memory Table: HP=95] | Row1: Tavern | Alice");
     }
 }

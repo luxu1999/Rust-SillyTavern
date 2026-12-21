@@ -124,6 +124,36 @@ export function getActiveExtensionPrompts(): ExtensionPromptInjection[] {
   return Array.from(activeExtensionPrompts.values()).filter((p) => p.value.trim().length > 0);
 }
 
+/**
+ * Evaluates all macros registered by third-party ST extensions (`macros.registry.registerMacro` /
+ * `MacrosParser.registerMacro`, e.g. `{{tablePrompt}}`, `{{tableData}}`, `{{userAvatarPath}}`)
+ * so the Rust Prompt pipeline can expand them identically during preview & generation.
+ */
+export function collectExtensionMacroValues(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, def] of registeredMacros.entries()) {
+    try {
+      let val = '';
+      if (typeof def === 'function') {
+        val = String((def as () => unknown)() ?? '');
+      } else if (
+        def &&
+        typeof def === 'object' &&
+        'handler' in def &&
+        typeof (def as { handler: unknown }).handler === 'function'
+      ) {
+        val = String(((def as { handler: () => unknown }).handler)() ?? '');
+      } else if (def !== undefined && def !== null) {
+        val = String(def);
+      }
+      out[key] = val;
+    } catch {
+      // Never let a misbehaving extension macro break prompt assembly
+    }
+  }
+  return out;
+}
+
 const extensionSettingsBag: Record<string, unknown> = {};
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 

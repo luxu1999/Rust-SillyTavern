@@ -18,7 +18,12 @@ import {
   type TokenizerKind,
 } from '@/api/client';
 import { m3Api } from '@/api/m3Client';
-import { getActiveExtensionPrompts, stEventSource, ST_EVENT_TYPES } from '@/compat/stShim';
+import {
+  collectExtensionMacroValues,
+  getActiveExtensionPrompts,
+  stEventSource,
+  ST_EVENT_TYPES,
+} from '@/compat/stShim';
 import { useM3Store } from '@/stores/m3Store';
 import { useM4Store } from '@/stores/m4Store';
 
@@ -469,6 +474,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
         worldbook_ids: state.activeWorldbookIds,
         author_note: state.authorNote.content.trim() ? state.authorNote : null,
         extension_prompts: extensionPrompts,
+        extra_macros: collectExtensionMacroValues(),
         image_attachments: imageAttachments,
         text_attachments: textAttachments,
         rag: m4State.ragConfig.enabled ? m4State.ragConfig : null,
@@ -582,6 +588,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
         worldbook_ids: s.activeWorldbookIds,
         author_note: s.authorNote.content.trim() ? s.authorNote : null,
         extension_prompts: getActiveExtensionPrompts(),
+        extra_macros: collectExtensionMacroValues(),
         image_attachments: m3.pendingImages,
         text_attachments: m3.pendingDocs,
         rag: m4.ragConfig.enabled ? m4.ragConfig : null,

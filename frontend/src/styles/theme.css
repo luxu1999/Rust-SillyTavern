@@ -88,19 +88,21 @@ body,
   margin-bottom: 10px !important;
 }
 
-/* Classic SillyTavern inline-drawer compatibility inside #extensions_settings */
+/* Classic SillyTavern UI & inline-drawer compatibility for mounted third-party extensions */
 #extensions_settings .inline-drawer,
 #extensions_settings2 .inline-drawer {
   border: 1px solid var(--SmartThemeBorderColor);
   border-radius: 8px;
   padding: 6px 10px;
   background: var(--rst-input-bg);
+  color: var(--SmartThemeBodyColor);
 }
 #extensions_settings .inline-drawer-header,
 #extensions_settings2 .inline-drawer-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   cursor: pointer;
   user-select: none;
   padding: 4px 2px;
@@ -111,6 +113,156 @@ body,
 #extensions_settings2 .inline-drawer-content {
   display: none;
   padding-top: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+#extensions_settings .menu_button,
+#extensions_settings2 .menu_button,
+.drawer-content .menu_button,
+.popup .menu_button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: var(--rst-card-bg);
+  color: var(--SmartThemeBodyColor);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, filter 0.15s ease;
+}
+#extensions_settings .menu_button:hover,
+#extensions_settings2 .menu_button:hover,
+.drawer-content .menu_button:hover,
+.popup .menu_button:hover {
+  border-color: var(--rst-accent);
+  filter: brightness(1.08);
+}
+#extensions_settings .text_pole,
+#extensions_settings2 .text_pole,
+.drawer-content .text_pole,
+.popup .text_pole {
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: var(--rst-input-bg);
+  color: var(--SmartThemeBodyColor);
+  padding: 5px 8px;
+  font-size: 12px;
+}
+#extensions_settings .checkbox_label,
+#extensions_settings2 .checkbox_label,
+.drawer-content .checkbox_label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+#extensions_settings .flex-container,
+#extensions_settings2 .flex-container,
+.drawer-content .flex-container {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#extensions_settings .flexFlowColumn,
+#extensions_settings2 .flexFlowColumn,
+.drawer-content .flexFlowColumn {
+  flex-direction: column;
+}
+#extensions_settings .flex1,
+#extensions_settings2 .flex1,
+.drawer-content .flex1 {
+  flex: 1 1 0%;
+}
+#extensions_settings .alignItemsCenter,
+#extensions_settings2 .alignItemsCenter,
+.drawer-content .alignItemsCenter {
+  align-items: center;
+}
+#extensions_settings .justifySpaceBetween,
+#extensions_settings2 .justifySpaceBetween,
+.drawer-content .justifySpaceBetween {
+  justify-content: space-between;
+}
+#extensions_settings .wide100p,
+#extensions_settings2 .wide100p,
+.drawer-content .wide100p {
+  width: 100%;
+}
+#extensions_settings .padding5,
+#extensions_settings2 .padding5,
+.drawer-content .padding5 {
+  padding: 5px;
+}
+#extensions_settings .marginBot5,
+#extensions_settings2 .marginBot5,
+.drawer-content .marginBot5 {
+  margin-bottom: 5px;
+}
+#extensions_settings .gap5,
+#extensions_settings2 .gap5,
+.drawer-content .gap5 {
+  gap: 5px;
+}
+#extensions_settings .gap10,
+#extensions_settings2 .gap10,
+.drawer-content .gap10 {
+  gap: 10px;
+}
+#extensions_settings hr,
+#extensions_settings2 hr,
+.drawer-content hr {
+  border: 0;
+  border-top: 1px solid var(--SmartThemeBorderColor);
+  margin: 8px 0;
+}
+/* Floating drawer support for plugins injecting `.drawer` buttons into `#top-settings-holder` */
+#top-settings-holder .drawer {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+#top-settings-holder .drawer-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--SmartThemeBodyColor);
+}
+#top-settings-holder .drawer-toggle:hover {
+  background: var(--rst-accent-soft);
+  color: var(--rst-accent);
+}
+#top-settings-holder .drawer-content {
+  display: none;
+  position: fixed;
+  top: calc(var(--rst-topbar-height) + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(92vw, 860px);
+  max-height: 82vh;
+  overflow-y: auto;
+  z-index: 40;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--SmartThemeBorderColor);
+  background: var(--SmartThemeBlurTintColor);
+  backdrop-filter: blur(var(--rst-blur));
+  -webkit-backdrop-filter: blur(var(--rst-blur));
+  color: var(--SmartThemeBodyColor);
+  box-shadow: 0 20px 50px var(--SmartThemeShadowColor);
+}
+#top-settings-holder .drawer-content.openDrawer {
+  display: block;
+}
+#top-settings-holder .drawer-content.closedDrawer {
+  display: none;
 }
 
 /* Thin custom scrollbars */

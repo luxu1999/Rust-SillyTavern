@@ -327,6 +327,7 @@ export interface PromptRequestPayload {
   worldbook_ids: string[];
   author_note?: AuthorNoteConfig | null;
   extension_prompts?: ExtensionPromptInjection[];
+  extra_macros?: Record<string, string>;
   image_attachments?: ImageAttachment[];
   text_attachments?: TextAttachmentInput[];
   rag?: RagQueryConfig | null;
