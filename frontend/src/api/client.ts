@@ -94,6 +94,11 @@ export interface WorldbookEntry {
   position: number;
   disable: boolean;
   ignoreBudget?: boolean;
+  excludeRecursion?: boolean;
+  preventRecursion?: boolean;
+  scanDepth?: number | null;
+  group?: string;
+  groupWeight?: number;
   depth: number;
   role?: number | null;
   probability?: number;
