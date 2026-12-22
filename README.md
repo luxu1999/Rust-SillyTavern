@@ -11,9 +11,20 @@
 [![SQLite](https://img.shields.io/badge/SQLite-WAL_%2B_FTS5-003B57?logo=sqlite)](https://www.sqlite.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./Cargo.toml)
 
-[中文文档](#-中文文档) · [English Documentation](#-english-documentation)
+[中文文档](#-中文文档) · [English Documentation](#-english-documentation) · [更新记录 / Changelog](./CHANGELOG.md)
 
 </div>
+
+---
+
+## 📦 直接下载纯净版安装包 / Direct Prebuilt Downloads
+
+> 仓库仅发布**纯净版安装包**（不含任何个人预设、世界书、角色卡、聊天记录或 API 密钥），开箱即用。完整版本变更见 [CHANGELOG.md](./CHANGELOG.md)。
+
+| 平台 / Platform | 安装包 / Binary | 大小 / Size | 说明 / Notes |
+| :--- | :--- | ---: | :--- |
+| **Windows (x64)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | 33.93 MB | 独立便携版，双击即用（无需 Node.js / Git） |
+| **Android (ARM64)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.56 MB | 纯净安装包，支持自适应全面屏与覆盖升级保留数据 |
 
 ---
 
@@ -176,8 +187,11 @@ Rust-SillyTavern 通过 **四层客户端主动适配** 实现了与原版酒馆
 Rust-SillyTavern/
 ├── Cargo.toml                    # Rust Workspace 根配置 (Edition 2024, forbid(unsafe_code))
 ├── README.md                     # 中英双语项目说明文档（本文件）
+├── CHANGELOG.md                  # 双语版本更新记录与安装包校验清单
 ├── agent.md                      # 架构规范、ADR 决策与 ST v1.19.1 全功能对标清单
 ├── PROGRESS.md                   # M0–M5 里程碑推进记录与验收标准
+├── dist-win/                     # Windows 便携版预编译产物（Rust-SillyTavern.exe）
+├── dist-android/                 # Android ARM64 纯净版预编译 APK（严禁提交带数据版本）
 ├── docs/
 │   └── EXT_COMPAT.md             # 第三方扩展 ST-Compat 兼容原理与矩阵
 ├── crates/
@@ -339,8 +353,11 @@ See [`docs/EXT_COMPAT.md`](./docs/EXT_COMPAT.md) for the detailed compatibility 
 Rust-SillyTavern/
 ├── Cargo.toml                    # Rust Workspace root (Edition 2024, forbid(unsafe_code))
 ├── README.md                     # Bilingual project documentation (this file)
+├── CHANGELOG.md                  # Bilingual release notes & binary SHA-256 checksums
 ├── agent.md                      # Architecture spec, ADRs, and ST v1.19.1 feature checklist
 ├── PROGRESS.md                   # Milestone roadmap (M0–M5) & verification log
+├── dist-win/                     # Prebuilt portable Windows executable (Rust-SillyTavern.exe)
+├── dist-android/                 # Prebuilt clean Android ARM64 APK (preloaded APKs strictly excluded)
 ├── docs/EXT_COMPAT.md            # ST-Compat architecture & Top 20 plugin compatibility matrix
 ├── crates/
 │   ├── core/                     # AppPaths, secrets store, system proxy detection, core errors

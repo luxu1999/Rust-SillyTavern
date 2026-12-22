@@ -11,8 +11,6 @@ node_modules/
 **/node_modules/
 dist/
 **/dist/
-dist-win/
-dist-android/
 .vite/
 *.local
 .pnpm-store/
@@ -29,6 +27,14 @@ src-tauri/gen/android/local.properties
 *.jks
 *.msi
 *.nsis
+
+# Release binaries: track ONLY clean portable Windows .exe & clean Android ARM64 .apk;
+# NEVER commit preloaded APKs containing local user presets/worldbooks/plugins.
+dist-win/*
+!dist-win/Rust-SillyTavern.exe
+dist-android/*
+!dist-android/Rust-SillyTavern-arm64.apk
+*-preloaded.apk
 
 # Local runtime data & user assets (never commit user cards/chats/secrets!)
 data/

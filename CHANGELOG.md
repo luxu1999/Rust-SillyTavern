@@ -1,0 +1,65 @@
+# 更新记录 / Changelog
+
+本文档记录 **Rust-SillyTavern** 的重要功能演进、缺陷修复与预编译安装包发布记录。  
+本仓库仅发布**纯净版安装包**（不含任何个人预设、世界书、角色卡、聊天记录或 API 密钥）。
+
+This changelog documents notable feature additions, bug fixes, and prebuilt binary releases for **Rust-SillyTavern**.  
+Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API keys) are published in this repository.
+
+---
+
+## [v0.5.4] - 2026-12-22
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | SHA-256 |
+| :--- | :--- | ---: | :--- |
+| **Windows (x64 便携版)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | 33.93 MB | `397B4F5027F1647590ABD9057F60C85D0E2E4317230E4032D9D7480D13D5A361` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.56 MB | `7E72153CB7EF46888E5EE1FD5AD50CA1353BA0BE9CD20527D22039D1CE83454F` |
+
+> 说明：Windows 版下载后直接双击即可运行（首次运行数据自动保存在 `%APPDATA%\com.rustsillytavern.app`）；Android 纯净版支持覆盖安装升级且保留本地数据。
+
+### ✨ 新增与改进 / Added & Improved
+- **世界书引擎深度对齐原版 SillyTavern**（`4accef6`）
+  - 忽略第三方/Chub 导出 JSON 中残留的极小 `token_budget` 字段（如 `500`），改为与原版酒馆一致的 `max_context × 25%` 动态预算计算，彻底解决大条目（>500 tokens）被静默截断的问题。
+  - 修复中英混排句子中英文关键词因 Unicode `\b` 边界失效的问题（改为兼容 JS 语义的 ASCII 词边界，使「遇到Rossi」「找一下Jean」均可准确触发且不误伤子串）。
+  - 对齐原版 `order` 预算抢占优先级（高 `order` 优先）与提示词插入顺序（低 `order` 在前、高 `order` 更靠近最新对话）。
+  - 修复未填写 Author's Note 时 `position = 2/3`（作者注释前/后）世界书条目被跳过的问题。
+  - `Prompt Inspector` 审计弹窗新增世界书 Token 预算用量、触发条数与超预算跳过统计。
+- **世界书编辑器完善**（`84d319b`, `2f69ec8`）
+  - 修复大世界书（>60 条目）点击「+ 新增条目」被排序隐藏在分页外的问题：新增条目立即置顶高亮并自动聚焦标题，新增未保存提示（`保存 *`）与返回确认。
+  - 修复关键词输入框输入中/英文逗号被吞掉导致无法录入多关键词的问题。
+  - 解除 60 条硬上限，增加「加载更多 / 全部显示」、按 `Order / UID 倒序` 排序、常驻/关键词筛选，以及折叠式高级触发设置（`Order`、触发概率、`@D Role`、次级关键词与逻辑、忽略预算、递归开关）。
+- **Android 全屏幕比例、异形屏与移动端体验优化**（`06aec2e`, `6336539`）
+  - 补齐 `AndroidManifest.xml` 全尺寸/任意 DPI 声明、`resizeableActivity="true"`、`android.max_aspect=3.5` 与刘海/挖孔屏（`windowLayoutInDisplayCutoutMode`）配置，适配 18:9 / 19.5:9 / 20:9 / 21:9、折叠屏、平板与自由窗口。
+  - 在 `MainActivity.kt` 接入原生 `WindowInsetsCompat`（系统栏 + 挖孔区 + 软键盘 IME），并新增 `__RST_ANDROID_UI__` 桥接，使状态栏/导航栏底色与图标深浅随当前主题（浅色/深色）自动同步。
+  - 顶栏 `#top-settings-holder` 改为平滑横向滑动并支持动态 `<` / `>` 提示箭头，完整容纳第三方插件图标且不裁剪弹窗。
+  - 精简手机端底部输入区并覆盖桌面主题的厚重外边距与固定 `80px` `#qr--bar` 高度，首页无活跃对话时自动隐藏禁用快捷栏；优化首页角色卡窄屏排版并移除重复的「新建聊天」按钮。
+- **角色卡完整编辑器与多级世界书/人设联动**（`5b64d5b`）
+  - 新增完整角色卡详情编辑器（基础设定、多开场白、系统提示词覆盖 `{{original}}`、深度提示词 `depth_prompt`、标签、副本复制与头像更换）。
+  - 支持全局 → 角色主世界书 → 角色附加世界书 → 当前聊天专属世界书 → 人设世界书 → 角色卡内嵌世界书（支持一键提取与「跳过内嵌副本」开关）多级去重联动。
+- **用户人设导入导出 & 预设提示词管理器在线查看/编辑**（`5884d3b`）
+  - 支持导入/导出原版 SillyTavern `personas_*.json`、单条 JSON、角色卡及 TXT/MD 人设，完整支持 5 种官方注入位置（`0 / 2 / 3 / 4 / 9`）。
+  - 预设「提示词管理器」支持点击任意条目展开查看与编辑完整正文、角色、注入位置、深度、顺序，并支持搜索、复制、新增与删除自定义条目。
+- **底部菜单与插件热更新体验**（`e3516d2`, `512f0ac`）
+  - 底部选项菜单与扩展快捷菜单改为互斥展开，支持点击空白处、按 `Esc`、点击 iframe 或点击菜单项自动关闭。
+  - 扩展静态资源响应禁用 HTTP 缓存（`Cache-Control: no-store`），插件更新后顶部提供一键「立即刷新界面」横幅。
+
+---
+
+## [v0.5.0] - 2026-12-21（M5 跨端与第三方生态兼容里程碑）
+
+- **Android 原生 APK 打包与后台保活**（`9866fe5`, `d1c4326`）：完成 Tauri v2 Android `aarch64` 构建、Kotlin `KeepAliveService` 前台服务 + `WakeLock` 保活、PC ↔ Android 局域网 Wi-Fi PIN 互传同步（强制排除密钥）。
+- **零修改运行第三方 ST 插件**（`c358ecd` ~ `573ca11`, `1eb7077`）：
+  - 实现 ST-Compat 运行时垫片、ES Module 相对路径透明重写、免 Git 多镜像 ZIP 安装与自动更新检测（支持 Windows 系统代理探测）。
+  - 对齐 `#chat > .mes` 直接子节点契约、官方 `Showdown + DOMPurify` 渲染与 `@scope(.mes_text)` 隔离、流式/思考块控制与 `setExtensionPrompt` 位置支持，实测零报错运行 `JS-Slash-Runner`（酒馆助手）、`st-memory-enhancement`（增强记忆表格）与 `st-purge`。
+- **聊天阅读与交互体验**（`98659a7`, `a6e1f66`）：新增防主题遮挡的右侧自定义滑块栏、直达底部按钮、进对话定位至最新消息顶部，以及全入口「新建聊天」快捷创建器。
+
+---
+
+## [v0.1.0 ~ v0.4.0] - 2026-12-20（M0–M4 核心重构里程碑）
+
+- **M0–M1 核心底座**：建立 6 个零 `unsafe` Rust Crate（`rst-core / assets / storage / prompt / llm / server`）+ React 19 前端骨架；完成 SQLite WAL + FTS5 持久化、资产无损编解码（PNG/CharX/JSONL/WorldInfo/Preset）、Prompt 组装 Golden Test 与多模型流式网关。
+- **M2 玩法增强**：双通道正则引擎（`regex` + `fancy-regex`）、SmartTheme JSON 主题与 Custom CSS、快捷回复与 STscript 斜杠命令、分支树管理、连接配置与变量系统。
+- **M3 生态拓展**：群聊（手动/自然点名/轮询）、多模态图片与文档附件、长对话总结、扩展中心框架、本地向量 RAG 与自动备份恢复。
+- **M4 完整度收口**：高级采样参数（`top_k/min_p/repetition_penalty/seed/logit_bias/logprobs/tools`）、立绘表情映射、TTS/STT 语音、`Ctrl+K` 全局设置搜索、离线分词器检查器与 Data Maid 数据体检。
