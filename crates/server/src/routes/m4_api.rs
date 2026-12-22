@@ -575,7 +575,7 @@ pub async fn stt_transcribe(
 
 #[derive(Debug, Deserialize)]
 pub struct ImageGeneratePayload {
-    /// `openai` | `a1111` | `comfyui`
+    /// `openai` | `a1111` | `comfyui` | `gemini` | `pollinations`
     #[serde(default = "default_img_provider")]
     pub provider: String,
     #[serde(default)]
@@ -591,6 +591,20 @@ pub struct ImageGeneratePayload {
     pub height: u32,
     #[serde(default = "default_steps")]
     pub steps: u32,
+    #[serde(default)]
+    pub cfg_scale: Option<f64>,
+    #[serde(default)]
+    pub seed: Option<i64>,
+    #[serde(default)]
+    pub sampler_name: Option<String>,
+    #[serde(default)]
+    pub scheduler: Option<String>,
+    /// Optional custom ComfyUI API-format workflow JSON (supports `%prompt%` placeholders OR auto-detection).
+    #[serde(default)]
+    pub comfy_workflow_json: Option<String>,
+    /// Timeout in seconds for generation polling / API wait (default 300s for large models like MOSS/Flux).
+    #[serde(default = "default_img_timeout_secs")]
+    pub timeout_secs: u64,
     #[serde(default = "default_gallery_folder")]
     pub folder: String,
     #[serde(default)]
@@ -606,8 +620,372 @@ fn default_img_dim() -> u32 {
 fn default_steps() -> u32 {
     24
 }
+fn default_img_timeout_secs() -> u64 {
+    300
+}
 fn default_gallery_folder() -> String {
     "general".to_string()
+}
+
+fn resolve_seed(seed: Option<i64>) -> i64 {
+    match seed {
+        Some(s) if s >= 0 => s,
+        _ => (chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0) & 0x7fff_ffff)
+            .max(1),
+    }
+}
+
+fn substitute_comfy_placeholders(
+    val: &mut Value,
+    prompt: &str,
+    neg: &str,
+    width: u32,
+    height: u32,
+    steps: u32,
+    cfg: f64,
+    seed: i64,
+    model: &str,
+    sampler: &str,
+    scheduler: &str,
+    replaced_prompt: &mut bool,
+    replaced_neg: &mut bool,
+) {
+    match val {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed == "%width%" {
+                *val = json!(width);
+                return;
+            }
+            if trimmed == "%height%" {
+                *val = json!(height);
+                return;
+            }
+            if trimmed == "%steps%" {
+                *val = json!(steps);
+                return;
+            }
+            if trimmed == "%seed%" {
+                *val = json!(seed);
+                return;
+            }
+            if trimmed == "%cfg%" || trimmed == "%cfg_scale%" {
+                *val = json!(cfg);
+                return;
+            }
+            if s.contains("%prompt%") {
+                *replaced_prompt = true;
+                *s = s.replace("%prompt%", prompt);
+            }
+            if s.contains("%negative_prompt%") {
+                *replaced_neg = true;
+                *s = s.replace("%negative_prompt%", neg);
+            }
+            if s.contains("%model%") && !model.is_empty() {
+                *s = s.replace("%model%", model);
+            }
+            if s.contains("%sampler%") && !sampler.is_empty() {
+                *s = s.replace("%sampler%", sampler);
+            }
+            if s.contains("%scheduler%") && !scheduler.is_empty() {
+                *s = s.replace("%scheduler%", scheduler);
+            }
+            if s.contains("%width%") {
+                *s = s.replace("%width%", &width.to_string());
+            }
+            if s.contains("%height%") {
+                *s = s.replace("%height%", &height.to_string());
+            }
+            if s.contains("%steps%") {
+                *s = s.replace("%steps%", &steps.to_string());
+            }
+            if s.contains("%seed%") {
+                *s = s.replace("%seed%", &seed.to_string());
+            }
+            if s.contains("%cfg%") || s.contains("%cfg_scale%") {
+                *s = s
+                    .replace("%cfg_scale%", &cfg.to_string())
+                    .replace("%cfg%", &cfg.to_string());
+            }
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                substitute_comfy_placeholders(
+                    item,
+                    prompt,
+                    neg,
+                    width,
+                    height,
+                    steps,
+                    cfg,
+                    seed,
+                    model,
+                    sampler,
+                    scheduler,
+                    replaced_prompt,
+                    replaced_neg,
+                );
+            }
+        }
+        Value::Object(map) => {
+            for (_, v) in map.iter_mut() {
+                substitute_comfy_placeholders(
+                    v,
+                    prompt,
+                    neg,
+                    width,
+                    height,
+                    steps,
+                    cfg,
+                    seed,
+                    model,
+                    sampler,
+                    scheduler,
+                    replaced_prompt,
+                    replaced_neg,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn linked_node_id(input_val: Option<&Value>) -> Option<String> {
+    let arr = input_val?.as_array()?;
+    let first = arr.first()?;
+    if let Some(s) = first.as_str() {
+        Some(s.to_string())
+    } else {
+        first.as_i64().map(|n| n.to_string())
+    }
+}
+
+/// Builds a ComfyUI `/prompt` submission body from either a custom API-format workflow JSON
+/// (supporting both SillyTavern `%prompt%` placeholders AND automatic node detection for raw
+/// ComfyUI exports like MOSS / Flux / SDXL / SD3.5) or the built-in SD1.5 default workflow.
+pub(crate) fn build_comfy_prompt_body(payload: &ImageGeneratePayload) -> Result<Value, String> {
+    let seed = resolve_seed(payload.seed);
+    let cfg = payload.cfg_scale.unwrap_or(7.0);
+    let sampler = payload.sampler_name.as_deref().unwrap_or("").trim();
+    let scheduler = payload.scheduler.as_deref().unwrap_or("").trim();
+
+    if let Some(raw_wf) = payload
+        .comfy_workflow_json
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let parsed: Value = serde_json::from_str(raw_wf)
+            .map_err(|e| format!("Invalid ComfyUI workflow JSON: {e}"))?;
+        let mut graph = if let Some(inner) = parsed.get("prompt").filter(|v| v.is_object()) {
+            inner.clone()
+        } else if parsed.is_object() {
+            parsed
+        } else {
+            return Err("ComfyUI workflow JSON must be an API-format node object".to_string());
+        };
+
+        let mut replaced_prompt = false;
+        let mut replaced_neg = false;
+        substitute_comfy_placeholders(
+            &mut graph,
+            &payload.prompt,
+            &payload.negative_prompt,
+            payload.width,
+            payload.height,
+            payload.steps,
+            cfg,
+            seed,
+            payload.model.trim(),
+            sampler,
+            scheduler,
+            &mut replaced_prompt,
+            &mut replaced_neg,
+        );
+
+        // Auto-detect sampler/prompt/latent nodes when pasting a raw ComfyUI API JSON without `%prompt%` tokens
+        if let Some(nodes) = graph.as_object_mut() {
+            let mut pos_id: Option<String> = None;
+            let mut neg_id: Option<String> = None;
+            let mut latent_id: Option<String> = None;
+            let mut sampler_id: Option<String> = None;
+
+            for (nid, node) in nodes.iter() {
+                let ct = node["class_type"].as_str().unwrap_or("");
+                if matches!(
+                    ct,
+                    "KSampler" | "KSamplerAdvanced" | "SamplerCustom" | "SamplerCustomAdvanced"
+                ) {
+                    sampler_id = Some(nid.clone());
+                    let inputs = &node["inputs"];
+                    pos_id = linked_node_id(inputs.get("positive"));
+                    neg_id = linked_node_id(inputs.get("negative"));
+                    latent_id = linked_node_id(inputs.get("latent_image"));
+                    break;
+                }
+            }
+
+            if let Some(ref sid) = sampler_id
+                && let Some(inputs) = nodes.get_mut(sid).and_then(|n| n["inputs"].as_object_mut())
+            {
+                if inputs.contains_key("seed") {
+                    inputs.insert("seed".to_string(), json!(seed));
+                } else if inputs.contains_key("noise_seed") {
+                    inputs.insert("noise_seed".to_string(), json!(seed));
+                }
+                if payload.steps > 0 && inputs.contains_key("steps") {
+                    inputs.insert("steps".to_string(), json!(payload.steps));
+                }
+                if let Some(explicit_cfg) = payload.cfg_scale
+                    && inputs.contains_key("cfg")
+                {
+                    inputs.insert("cfg".to_string(), json!(explicit_cfg));
+                }
+                if !sampler.is_empty() && inputs.contains_key("sampler_name") {
+                    inputs.insert("sampler_name".to_string(), json!(sampler));
+                }
+                if !scheduler.is_empty() && inputs.contains_key("scheduler") {
+                    inputs.insert("scheduler".to_string(), json!(scheduler));
+                }
+            }
+
+            if !replaced_prompt
+                && !payload.prompt.trim().is_empty()
+                && let Some(ref pid) = pos_id
+                && let Some(inputs) = nodes.get_mut(pid).and_then(|n| n["inputs"].as_object_mut())
+            {
+                if inputs.contains_key("text") {
+                    inputs.insert("text".to_string(), json!(payload.prompt));
+                } else if inputs.contains_key("prompt") {
+                    inputs.insert("prompt".to_string(), json!(payload.prompt));
+                }
+            }
+
+            if !replaced_neg
+                && !payload.negative_prompt.trim().is_empty()
+                && let Some(ref nid) = neg_id
+                && let Some(inputs) = nodes.get_mut(nid).and_then(|n| n["inputs"].as_object_mut())
+            {
+                if inputs.contains_key("text") {
+                    inputs.insert("text".to_string(), json!(payload.negative_prompt));
+                } else if inputs.contains_key("prompt") {
+                    inputs.insert("prompt".to_string(), json!(payload.negative_prompt));
+                }
+            }
+
+            if let Some(ref lid) = latent_id
+                && let Some(inputs) = nodes.get_mut(lid).and_then(|n| n["inputs"].as_object_mut())
+            {
+                if payload.width > 0 && inputs.contains_key("width") {
+                    inputs.insert("width".to_string(), json!(payload.width));
+                }
+                if payload.height > 0 && inputs.contains_key("height") {
+                    inputs.insert("height".to_string(), json!(payload.height));
+                }
+            }
+        }
+
+        return Ok(json!({
+            "client_id": "rust-sillytavern",
+            "prompt": graph
+        }));
+    }
+
+    let ckpt = if payload.model.trim().is_empty() {
+        "v1-5-pruned-emaonly.safetensors"
+    } else {
+        payload.model.trim()
+    };
+    Ok(json!({
+        "client_id": "rust-sillytavern",
+        "prompt": {
+            "3": {
+                "class_type": "KSampler",
+                "inputs": {
+                    "seed": seed,
+                    "steps": payload.steps,
+                    "cfg": cfg,
+                    "sampler_name": if sampler.is_empty() { "euler" } else { sampler },
+                    "scheduler": if scheduler.is_empty() { "normal" } else { scheduler },
+                    "denoise": 1,
+                    "model": ["4", 0],
+                    "positive": ["6", 0],
+                    "negative": ["7", 0],
+                    "latent_image": ["5", 0]
+                }
+            },
+            "4": { "class_type": "CheckpointLoaderSimple", "inputs": { "ckpt_name": ckpt } },
+            "5": { "class_type": "EmptyLatentImage", "inputs": { "width": payload.width, "height": payload.height, "batch_size": 1 } },
+            "6": { "class_type": "CLIPTextEncode", "inputs": { "text": payload.prompt, "clip": ["4", 1] } },
+            "7": { "class_type": "CLIPTextEncode", "inputs": { "text": payload.negative_prompt, "clip": ["4", 1] } },
+            "8": { "class_type": "VAEDecode", "inputs": { "samples": ["3", 0], "vae": ["4", 2] } },
+            "9": { "class_type": "SaveImage", "inputs": { "filename_prefix": "RST", "images": ["8", 0] } }
+        }
+    }))
+}
+
+fn extract_comfy_first_output_image(hist_entry: &Value) -> Option<(String, String, String)> {
+    let outputs = hist_entry.get("outputs")?.as_object()?;
+    for (_node_id, node_out) in outputs {
+        if let Some(imgs) = node_out.get("images").and_then(Value::as_array)
+            && let Some(first) = imgs.first()
+            && let Some(fname) = first.get("filename").and_then(Value::as_str)
+            && !fname.is_empty()
+        {
+            let sub = first
+                .get("subfolder")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let img_type = first
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("output")
+                .to_string();
+            return Some((fname.to_string(), sub, img_type));
+        }
+    }
+    None
+}
+
+fn url_encode_query_value(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+fn build_long_image_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
+    let secs = timeout_secs.clamp(15, 900);
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(secs))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn resolve_image_secret(state: &AppState, payload_secret: Option<&str>, fallback_id: &str) -> String {
+    if let Some(sid) = payload_secret.map(str::trim).filter(|s| !s.is_empty())
+        && let Some(val) = state.secrets.get(sid)
+        && !val.trim().is_empty()
+    {
+        return val.trim().to_string();
+    }
+    if let Some(val) = state.secrets.get("image_api_key")
+        && !val.trim().is_empty()
+    {
+        return val.trim().to_string();
+    }
+    state
+        .secrets
+        .get(fallback_id)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
 }
 
 fn sanitize_segment(raw: &str, fallback: &str) -> String {
@@ -633,7 +1011,8 @@ pub async fn generate_image(
     State(state): State<AppState>,
     Json(payload): Json<ImageGeneratePayload>,
 ) -> ApiResult<Json<Value>> {
-    let client = rst_llm::build_http_client(None, None).map_err(internal_err)?;
+    let timeout_secs = payload.timeout_secs.clamp(15, 900);
+    let client = build_long_image_client(timeout_secs).map_err(internal_err)?;
     let img_bytes: Vec<u8> = match payload.provider.as_str() {
         "a1111" => {
             let base = if payload.base_url.trim().is_empty() {
@@ -641,15 +1020,34 @@ pub async fn generate_image(
             } else {
                 payload.base_url.trim().trim_end_matches('/')
             };
-            let resp = client
-                .post(format!("{base}/sdapi/v1/txt2img"))
-                .json(&json!({
-                    "prompt": payload.prompt,
-                    "negative_prompt": payload.negative_prompt,
-                    "width": payload.width,
-                    "height": payload.height,
-                    "steps": payload.steps,
-                }))
+            let url = if base.ends_with("/sdapi/v1/txt2img") {
+                base.to_string()
+            } else {
+                format!("{base}/sdapi/v1/txt2img")
+            };
+            let mut body = json!({
+                "prompt": payload.prompt,
+                "negative_prompt": payload.negative_prompt,
+                "width": payload.width,
+                "height": payload.height,
+                "steps": payload.steps,
+                "cfg_scale": payload.cfg_scale.unwrap_or(7.0),
+                "seed": payload.seed.unwrap_or(-1),
+            });
+            if let Some(ref s) = payload.sampler_name
+                && !s.trim().is_empty()
+            {
+                body["sampler_name"] = json!(s.trim());
+            }
+            if !payload.model.trim().is_empty() {
+                body["override_settings"] = json!({ "sd_model_checkpoint": payload.model.trim() });
+            }
+            let api_key = resolve_image_secret(&state, payload.secret_id.as_deref(), "");
+            let mut req = client.post(url).json(&body);
+            if !api_key.is_empty() {
+                req = req.bearer_auth(&api_key);
+            }
+            let resp = req
                 .send()
                 .await
                 .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
@@ -670,8 +1068,9 @@ pub async fn generate_image(
             let b64 = val["images"][0]
                 .as_str()
                 .ok_or_else(|| api_err(StatusCode::BAD_GATEWAY, "A1111 returned no images"))?;
+            let clean_b64 = b64.split(',').next_back().unwrap_or(b64);
             base64::engine::general_purpose::STANDARD
-                .decode(b64)
+                .decode(clean_b64)
                 .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?
         }
         "comfyui" => {
@@ -680,28 +1079,14 @@ pub async fn generate_image(
             } else {
                 payload.base_url.trim().trim_end_matches('/')
             };
-            let ckpt = if payload.model.trim().is_empty() {
-                "v1-5-pruned-emaonly.safetensors"
-            } else {
-                payload.model.trim()
-            };
-            let workflow = json!({
-                "prompt": {
-                    "3": { "class_type": "KSampler", "inputs": { "seed": chrono::Utc::now().timestamp() & 0x7fff_ffff, "steps": payload.steps, "cfg": 7, "sampler_name": "euler", "scheduler": "normal", "denoise": 1, "model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0], "latent_image": ["5", 0] } },
-                    "4": { "class_type": "CheckpointLoaderSimple", "inputs": { "ckpt_name": ckpt } },
-                    "5": { "class_type": "EmptyLatentImage", "inputs": { "width": payload.width, "height": payload.height, "batch_size": 1 } },
-                    "6": { "class_type": "CLIPTextEncode", "inputs": { "text": payload.prompt, "clip": ["4", 1] } },
-                    "7": { "class_type": "CLIPTextEncode", "inputs": { "text": payload.negative_prompt, "clip": ["4", 1] } },
-                    "8": { "class_type": "VAEDecode", "inputs": { "samples": ["3", 0], "vae": ["4", 2] } },
-                    "9": { "class_type": "SaveImage", "inputs": { "filename_prefix": "RST", "images": ["8", 0] } }
-                }
-            });
+            let workflow = build_comfy_prompt_body(&payload)
+                .map_err(|m| api_err(StatusCode::BAD_REQUEST, m))?;
             let resp = client
                 .post(format!("{base}/prompt"))
                 .json(&workflow)
                 .send()
                 .await
-                .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+                .map_err(|e| api_err(StatusCode::BAD_GATEWAY, format!("ComfyUI submit failed: {e}")))?;
             if !resp.status().is_success() {
                 return Err(api_err(
                     StatusCode::BAD_GATEWAY,
@@ -719,30 +1104,157 @@ pub async fn generate_image(
             let prompt_id = queued["prompt_id"]
                 .as_str()
                 .ok_or_else(|| api_err(StatusCode::BAD_GATEWAY, "ComfyUI missing prompt_id"))?;
+
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
             let mut found_img = None;
-            for _ in 0..45 {
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                if let Ok(hist_resp) = client
+            while std::time::Instant::now() < deadline {
+                tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                let Ok(hist_resp) = client
                     .get(format!("{base}/history/{prompt_id}"))
                     .send()
                     .await
-                    && let Ok(hist) = hist_resp.json::<Value>().await
-                    && let Some(imgs) = hist[prompt_id]["outputs"]["9"]["images"].as_array()
-                    && let Some(first) = imgs.first()
-                {
-                    let fname = first["filename"].as_str().unwrap_or("");
-                    let sub = first["subfolder"].as_str().unwrap_or("");
-                    let view_url =
-                        format!("{base}/view?filename={fname}&subfolder={sub}&type=output");
-                    if let Ok(img_resp) = client.get(&view_url).send().await
-                        && let Ok(b) = img_resp.bytes().await
+                else {
+                    continue;
+                };
+                let Ok(hist) = hist_resp.json::<Value>().await else {
+                    continue;
+                };
+                let entry = &hist[prompt_id];
+                if entry.is_null() {
+                    continue;
+                }
+                if entry["status"]["status_str"].as_str() == Some("error") {
+                    let detail = entry["status"]["messages"].to_string();
+                    return Err(api_err(
+                        StatusCode::BAD_GATEWAY,
+                        format!("ComfyUI execution error: {detail}"),
+                    ));
+                }
+                if let Some((fname, sub, img_type)) = extract_comfy_first_output_image(entry) {
+                    let view_url = format!(
+                        "{base}/view?filename={}&subfolder={}&type={}",
+                        url_encode_query_value(&fname),
+                        url_encode_query_value(&sub),
+                        url_encode_query_value(&img_type),
+                    );
+                    let img_resp = client.get(&view_url).send().await.map_err(|e| {
+                        api_err(StatusCode::BAD_GATEWAY, format!("ComfyUI /view failed: {e}"))
+                    })?;
+                    if !img_resp.status().is_success() {
+                        return Err(api_err(
+                            StatusCode::BAD_GATEWAY,
+                            format!("ComfyUI /view HTTP {}", img_resp.status()),
+                        ));
+                    }
+                    let bytes = img_resp
+                        .bytes()
+                        .await
+                        .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+                    found_img = Some(bytes.to_vec());
+                    break;
+                }
+            }
+            found_img.ok_or_else(|| {
+                api_err(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    format!("ComfyUI timed out after {timeout_secs}s (prompt_id={prompt_id})"),
+                )
+            })?
+        }
+        "gemini" => {
+            let base = if payload.base_url.trim().is_empty() {
+                "https://generativelanguage.googleapis.com/v1beta"
+            } else {
+                payload.base_url.trim().trim_end_matches('/')
+            };
+            let api_key = resolve_image_secret(&state, payload.secret_id.as_deref(), "gemini_api_key");
+            let model = if payload.model.trim().is_empty() {
+                "gemini-2.5-flash-image-preview"
+            } else {
+                payload.model.trim()
+            };
+            let url = format!("{base}/models/{model}:generateContent?key={api_key}");
+            let body = json!({
+                "contents": [{ "role": "user", "parts": [{ "text": payload.prompt }] }],
+                "generationConfig": { "responseModalities": ["TEXT", "IMAGE"] }
+            });
+            let resp = client
+                .post(url)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+            if !resp.status().is_success() {
+                return Err(api_err(
+                    StatusCode::BAD_GATEWAY,
+                    format!(
+                        "Gemini Image HTTP {}: {}",
+                        resp.status(),
+                        resp.text().await.unwrap_or_default()
+                    ),
+                ));
+            }
+            let val: Value = resp
+                .json()
+                .await
+                .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+            let mut b64_found: Option<&str> = None;
+            if let Some(parts) = val["candidates"][0]["content"]["parts"].as_array() {
+                for part in parts {
+                    if let Some(d) = part["inlineData"]["data"]
+                        .as_str()
+                        .or_else(|| part["inline_data"]["data"].as_str())
                     {
-                        found_img = Some(b.to_vec());
+                        b64_found = Some(d);
                         break;
                     }
                 }
             }
-            found_img.ok_or_else(|| api_err(StatusCode::GATEWAY_TIMEOUT, "ComfyUI timed out"))?
+            let b64 = b64_found.ok_or_else(|| {
+                api_err(
+                    StatusCode::BAD_GATEWAY,
+                    "Gemini response contained no inline image data",
+                )
+            })?;
+            base64::engine::general_purpose::STANDARD
+                .decode(b64)
+                .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?
+        }
+        "pollinations" => {
+            let base = if payload.base_url.trim().is_empty() {
+                "https://image.pollinations.ai/prompt"
+            } else {
+                payload.base_url.trim().trim_end_matches('/')
+            };
+            let seed = resolve_seed(payload.seed);
+            let model_q = if payload.model.trim().is_empty() {
+                "flux".to_string()
+            } else {
+                url_encode_query_value(payload.model.trim())
+            };
+            let url = format!(
+                "{base}/{}?width={}&height={}&seed={}&model={}&nologo=true",
+                url_encode_query_value(&payload.prompt),
+                payload.width,
+                payload.height,
+                seed,
+                model_q,
+            );
+            let resp = client
+                .get(url)
+                .send()
+                .await
+                .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+            if !resp.status().is_success() {
+                return Err(api_err(
+                    StatusCode::BAD_GATEWAY,
+                    format!("Pollinations HTTP {}", resp.status()),
+                ));
+            }
+            resp.bytes()
+                .await
+                .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?
+                .to_vec()
         }
         _ => {
             let base = if payload.base_url.trim().is_empty() {
@@ -750,23 +1262,44 @@ pub async fn generate_image(
             } else {
                 payload.base_url.trim().trim_end_matches('/')
             };
-            let sid = payload.secret_id.as_deref().unwrap_or("openai_api_key");
-            let api_key = state.secrets.get(sid).unwrap_or_default();
+            let url = if base.ends_with("/images/generations") {
+                base.to_string()
+            } else if base.ends_with("/v1") {
+                format!("{base}/images/generations")
+            } else {
+                format!("{base}/v1/images/generations")
+            };
+            let api_key =
+                resolve_image_secret(&state, payload.secret_id.as_deref(), "openai_api_key");
             let model = if payload.model.trim().is_empty() {
                 "dall-e-3"
             } else {
                 payload.model.trim()
             };
-            let mut req = client
-                .post(format!("{base}/images/generations"))
-                .json(&json!({
-                    "model": model,
-                    "prompt": payload.prompt,
-                    "size": format!("{}x{}", payload.width, payload.height),
-                    "response_format": "b64_json"
-                }));
-            if !api_key.trim().is_empty() {
-                req = req.bearer_auth(api_key.trim());
+            let mut body = json!({
+                "model": model,
+                "prompt": payload.prompt,
+                "n": 1,
+                "size": format!("{}x{}", payload.width, payload.height),
+                "response_format": "b64_json"
+            });
+            if !payload.negative_prompt.trim().is_empty() {
+                body["negative_prompt"] = json!(payload.negative_prompt);
+            }
+            if payload.steps > 0 {
+                body["steps"] = json!(payload.steps);
+            }
+            if let Some(cfg) = payload.cfg_scale {
+                body["cfg_scale"] = json!(cfg);
+            }
+            if let Some(s) = payload.seed
+                && s >= 0
+            {
+                body["seed"] = json!(s);
+            }
+            let mut req = client.post(url).json(&body);
+            if !api_key.is_empty() {
+                req = req.bearer_auth(&api_key);
             }
             let resp = req
                 .send()
@@ -786,9 +1319,13 @@ pub async fn generate_image(
                 .json()
                 .await
                 .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
-            if let Some(b64) = val["data"][0]["b64_json"].as_str() {
+            if let Some(b64) = val["data"][0]["b64_json"]
+                .as_str()
+                .or_else(|| val["images"][0].as_str())
+            {
+                let clean_b64 = b64.split(',').next_back().unwrap_or(b64);
                 base64::engine::general_purpose::STANDARD
-                    .decode(b64)
+                    .decode(clean_b64)
                     .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?
             } else if let Some(img_url) = val["data"][0]["url"].as_str() {
                 client
@@ -823,7 +1360,216 @@ pub async fn generate_image(
         "folder": folder,
         "filename": filename,
         "url": format!("/api/gallery/file/{folder}/{filename}"),
+        "bytes": img_bytes.len(),
+        "provider": payload.provider,
         "prompt": payload.prompt
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ImageTestPayload {
+    #[serde(default = "default_img_provider")]
+    pub provider: String,
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub secret_id: Option<String>,
+}
+
+pub async fn test_image_connection(
+    State(state): State<AppState>,
+    Json(payload): Json<ImageTestPayload>,
+) -> ApiResult<Json<Value>> {
+    let started = std::time::Instant::now();
+    let client = build_long_image_client(20).map_err(internal_err)?;
+    match payload.provider.as_str() {
+        "comfyui" => {
+            let base = if payload.base_url.trim().is_empty() {
+                "http://127.0.0.1:8188"
+            } else {
+                payload.base_url.trim().trim_end_matches('/')
+            };
+            let resp = client.get(format!("{base}/system_stats")).send().await;
+            match resp {
+                Ok(r) if r.status().is_success() => {
+                    let stats: Value = r.json().await.unwrap_or_default();
+                    let gpu = stats["devices"][0]["name"]
+                        .as_str()
+                        .unwrap_or("ComfyUI Ready");
+                    let ver = stats["system"]["comfyui_version"].as_str().unwrap_or("");
+                    Ok(Json(json!({
+                        "ok": true,
+                        "latency_ms": started.elapsed().as_millis(),
+                        "message": format!("ComfyUI {} · {}", ver, gpu).trim().to_string(),
+                    })))
+                }
+                Ok(r) => Ok(Json(json!({
+                    "ok": false,
+                    "latency_ms": started.elapsed().as_millis(),
+                    "message": format!("ComfyUI HTTP {}", r.status()),
+                }))),
+                Err(e) => Ok(Json(json!({
+                    "ok": false,
+                    "latency_ms": started.elapsed().as_millis(),
+                    "message": format!("无法连接 ComfyUI ({base}): {e}"),
+                }))),
+            }
+        }
+        "a1111" => {
+            let base = if payload.base_url.trim().is_empty() {
+                "http://127.0.0.1:7860"
+            } else {
+                payload.base_url.trim().trim_end_matches('/')
+            };
+            let resp = client.get(format!("{base}/sdapi/v1/sd-models")).send().await;
+            match resp {
+                Ok(r) if r.status().is_success() => {
+                    let models: Value = r.json().await.unwrap_or_default();
+                    let count = models.as_array().map(|a| a.len()).unwrap_or(0);
+                    Ok(Json(json!({
+                        "ok": true,
+                        "latency_ms": started.elapsed().as_millis(),
+                        "message": format!("A1111 WebUI Ready ({count} models)"),
+                    })))
+                }
+                Ok(r) => Ok(Json(json!({
+                    "ok": false,
+                    "latency_ms": started.elapsed().as_millis(),
+                    "message": format!("A1111 HTTP {}", r.status()),
+                }))),
+                Err(e) => Ok(Json(json!({
+                    "ok": false,
+                    "latency_ms": started.elapsed().as_millis(),
+                    "message": format!("无法连接 A1111 ({base}): {e}"),
+                }))),
+            }
+        }
+        "pollinations" => Ok(Json(json!({
+            "ok": true,
+            "latency_ms": started.elapsed().as_millis(),
+            "message": "Pollinations 无需密钥，可直接生图",
+        }))),
+        "gemini" => {
+            let key = resolve_image_secret(&state, payload.secret_id.as_deref(), "gemini_api_key");
+            Ok(Json(json!({
+                "ok": !key.is_empty(),
+                "latency_ms": started.elapsed().as_millis(),
+                "message": if key.is_empty() { "请先在下方或 API 连接里保存 Gemini / Image API Key" } else { "Gemini API Key 已配置" },
+            })))
+        }
+        _ => {
+            let base = if payload.base_url.trim().is_empty() {
+                "https://api.openai.com/v1"
+            } else {
+                payload.base_url.trim().trim_end_matches('/')
+            };
+            let root = base.trim_end_matches("/images/generations");
+            let models_url = if root.ends_with("/v1") {
+                format!("{root}/models")
+            } else {
+                format!("{root}/v1/models")
+            };
+            let api_key =
+                resolve_image_secret(&state, payload.secret_id.as_deref(), "openai_api_key");
+            let mut req = client.get(&models_url);
+            if !api_key.is_empty() {
+                req = req.bearer_auth(&api_key);
+            }
+            match req.send().await {
+                Ok(r) if r.status().is_success() => {
+                    let body: Value = r.json().await.unwrap_or_default();
+                    let count = body["data"].as_array().map(|a| a.len()).unwrap_or(0);
+                    Ok(Json(json!({
+                        "ok": true,
+                        "latency_ms": started.elapsed().as_millis(),
+                        "message": format!("OpenAI Image API Ready ({count} models)"),
+                    })))
+                }
+                Ok(r) => Ok(Json(json!({
+                    "ok": false,
+                    "latency_ms": started.elapsed().as_millis(),
+                    "message": format!("API HTTP {} ({models_url})", r.status()),
+                }))),
+                Err(e) => Ok(Json(json!({
+                    "ok": false,
+                    "latency_ms": started.elapsed().as_millis(),
+                    "message": format!("无法连接生图 API ({models_url}): {e}"),
+                }))),
+            }
+        }
+    }
+}
+
+/// Legacy SillyTavern `/api/sd/comfy/ping` & `/api/sd/comfy/generate` & `/api/sd/txt2img` proxies
+/// for third-party JS image extensions.
+pub async fn legacy_sd_comfy_ping(Json(payload): Json<Value>) -> ApiResult<Json<Value>> {
+    let base = payload["url"]
+        .as_str()
+        .unwrap_or("http://127.0.0.1:8188")
+        .trim()
+        .trim_end_matches('/');
+    let client = build_long_image_client(15).map_err(internal_err)?;
+    let resp = client
+        .get(format!("{base}/system_stats"))
+        .send()
+        .await
+        .map_err(|e| api_err(StatusCode::BAD_GATEWAY, e.to_string()))?;
+    if !resp.status().is_success() {
+        return Err(api_err(
+            StatusCode::BAD_GATEWAY,
+            format!("ComfyUI HTTP {}", resp.status()),
+        ));
+    }
+    let val: Value = resp.json().await.unwrap_or_else(|_| json!({ "ok": true }));
+    Ok(Json(val))
+}
+
+pub async fn legacy_sd_comfy_generate(
+    State(state): State<AppState>,
+    Json(payload): Json<Value>,
+) -> ApiResult<Json<Value>> {
+    let url = payload["url"]
+        .as_str()
+        .unwrap_or("http://127.0.0.1:8188")
+        .to_string();
+    let wf = payload
+        .get("prompt")
+        .and_then(|v| {
+            if v.is_string() {
+                v.as_str().map(ToString::to_string)
+            } else {
+                serde_json::to_string(v).ok()
+            }
+        })
+        .ok_or_else(|| api_err(StatusCode::BAD_REQUEST, "missing prompt workflow"))?;
+    let gen_payload = ImageGeneratePayload {
+        provider: "comfyui".to_string(),
+        base_url: url,
+        model: String::new(),
+        prompt: String::new(),
+        negative_prompt: String::new(),
+        width: 0,
+        height: 0,
+        steps: 0,
+        cfg_scale: None,
+        seed: None,
+        sampler_name: None,
+        scheduler: None,
+        comfy_workflow_json: Some(wf),
+        timeout_secs: 300,
+        folder: "sd_ext".to_string(),
+        secret_id: None,
+    };
+    let Json(res) = generate_image(State(state.clone()), Json(gen_payload)).await?;
+    let folder = res["folder"].as_str().unwrap_or("sd_ext");
+    let filename = res["filename"].as_str().unwrap_or("");
+    let file_path = state.paths.gallery_dir().join(folder).join(filename);
+    let bytes = tokio::fs::read(file_path).await.map_err(internal_err)?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(Json(json!({
+        "data": b64,
+        "url": res["url"],
+        "filename": filename,
     })))
 }
 
@@ -1377,4 +2123,98 @@ pub async fn delete_user(
         .map_err(internal_err)?
         .map_err(internal_err)?;
     Ok(Json(json!({ "deleted": deleted })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comfy_auto_detects_moss_unet_workflow_without_placeholders() {
+        let moss_wf = r#"{
+            "1": { "class_type": "UNETLoader", "inputs": { "unet_name": "moss_image_sft_int8_convrot.safetensors" } },
+            "2": { "class_type": "CLIPLoader", "inputs": { "clip_name": "qwen3.5_9b_w4a8_gptq.safetensors", "type": "moss_image" } },
+            "3": { "class_type": "VAELoader", "inputs": { "vae_name": "flux2-vae_small.safetensors" } },
+            "4": { "class_type": "CLIPTextEncode", "inputs": { "text": "old positive", "clip": ["2", 0] } },
+            "5": { "class_type": "CLIPTextEncode", "inputs": { "text": "old negative", "clip": ["2", 0] } },
+            "6": { "class_type": "EmptyFlux2LatentImage", "inputs": { "width": 1152, "height": 2048, "batch_size": 1 } },
+            "7": { "class_type": "KSampler", "inputs": { "model": ["1", 0], "seed": 123, "steps": 25, "cfg": 2.5, "sampler_name": "er_sde", "scheduler": "simple", "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["6", 0], "denoise": 1.0 } },
+            "8": { "class_type": "VAEDecode", "inputs": { "samples": ["7", 0], "vae": ["3", 0] } },
+            "19": { "class_type": "SaveImage", "inputs": { "images": ["8", 0], "filename_prefix": "moss_test" } }
+        }"#;
+
+        let payload = ImageGeneratePayload {
+            provider: "comfyui".into(),
+            base_url: "http://127.0.0.1:8188".into(),
+            model: String::new(),
+            prompt: "anime sunset harbor".into(),
+            negative_prompt: "blurry, lowres".into(),
+            width: 896,
+            height: 1152,
+            steps: 18,
+            cfg_scale: Some(2.8),
+            seed: Some(424242),
+            sampler_name: None,
+            scheduler: None,
+            comfy_workflow_json: Some(moss_wf.into()),
+            timeout_secs: 300,
+            folder: "test".into(),
+            secret_id: None,
+        };
+
+        let body = build_comfy_prompt_body(&payload).expect("moss workflow builds");
+        let p = &body["prompt"];
+        assert_eq!(p["4"]["inputs"]["text"], "anime sunset harbor");
+        assert_eq!(p["5"]["inputs"]["text"], "blurry, lowres");
+        assert_eq!(p["6"]["inputs"]["width"], 896);
+        assert_eq!(p["6"]["inputs"]["height"], 1152);
+        assert_eq!(p["7"]["inputs"]["steps"], 18);
+        assert_eq!(p["7"]["inputs"]["cfg"], 2.8);
+        assert_eq!(p["7"]["inputs"]["seed"], 424242);
+        assert_eq!(p["7"]["inputs"]["sampler_name"], "er_sde");
+
+        let fake_hist = json!({
+            "outputs": {
+                "19": { "images": [{ "filename": "moss_0001.png", "subfolder": "sub", "type": "output" }] }
+            }
+        });
+        assert_eq!(
+            extract_comfy_first_output_image(&fake_hist),
+            Some(("moss_0001.png".into(), "sub".into(), "output".into()))
+        );
+    }
+
+    #[test]
+    fn comfy_replaces_explicit_placeholders_with_typed_numbers() {
+        let wf = r#"{
+            "4": { "class_type": "CLIPTextEncode", "inputs": { "text": "masterpiece, %prompt%" } },
+            "6": { "class_type": "EmptyFlux2LatentImage", "inputs": { "width": "%width%", "height": "%height%" } },
+            "7": { "class_type": "KSampler", "inputs": { "seed": "%seed%", "steps": "%steps%", "cfg": "%cfg%", "positive": ["4", 0], "latent_image": ["6", 0] } }
+        }"#;
+        let payload = ImageGeneratePayload {
+            provider: "comfyui".into(),
+            base_url: String::new(),
+            model: String::new(),
+            prompt: "starry night".into(),
+            negative_prompt: String::new(),
+            width: 768,
+            height: 1024,
+            steps: 20,
+            cfg_scale: Some(3.0),
+            seed: Some(99),
+            sampler_name: None,
+            scheduler: None,
+            comfy_workflow_json: Some(wf.into()),
+            timeout_secs: 180,
+            folder: "general".into(),
+            secret_id: None,
+        };
+        let body = build_comfy_prompt_body(&payload).expect("placeholder workflow builds");
+        assert_eq!(body["prompt"]["4"]["inputs"]["text"], "masterpiece, starry night");
+        assert_eq!(body["prompt"]["6"]["inputs"]["width"], 768);
+        assert_eq!(body["prompt"]["6"]["inputs"]["height"], 1024);
+        assert_eq!(body["prompt"]["7"]["inputs"]["seed"], 99);
+        assert_eq!(body["prompt"]["7"]["inputs"]["steps"], 20);
+        assert_eq!(body["prompt"]["7"]["inputs"]["cfg"], 3.0);
+    }
 }

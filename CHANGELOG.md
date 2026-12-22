@@ -8,6 +8,23 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.5.5] - 2026-12-22
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | SHA-256 |
+| :--- | :--- | ---: | :--- |
+| **Windows (x64 便携版)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | 34.09 MB | `CB6161DE866CD1296E115A5987FE4B5FA000168EA6D6354758AA88A809277A4A` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.66 MB | `3E2E5BEEF1C0E4FFD1459351F89EF7F2946F1343CF1299863E78743EB3B7684D` |
+
+### ✨ 新增与改进 / Added & Improved
+- **全协议 AI 生图模块升级（经本地 MOSS ComfyUI + 模拟远程 OpenAI API 双模式实测通过）**
+  - **ComfyUI 自定义工作流引擎**：支持导入任意 ComfyUI API 格式 JSON（兼容 MOSS `UNETLoader + CLIPLoader(moss_image) + EmptyFlux2LatentImage`、Flux、SDXL、SD3.5、SD1.5）；同时支持 SillyTavern `%prompt%` / `%negative_prompt%` / `%width%` / `%height%` / `%steps%` / `%cfg%` / `%seed%` 占位符与原始导出工作流自动识别节点、动态遍历任意 `SaveImage` 输出节点与可配置长超时（默认 300s）。
+  - **多生图后端与密钥隔离**：支持 ComfyUI、OpenAI 兼容 `/v1/images/generations`（含独立 `image_api_key` 密钥隔离与 Bearer 鉴权）、Automatic1111/Forge WebUI、Google Gemini 原生出图与 Pollinations；新增 `/api/image/test` 一键连通测试与 `/api/sd/comfy/*` 原版酒馆扩展兼容代理路由。
+  - **前端生图工作台与聊天内嵌插图**：配置持久化至 SQLite；新增「AI 从当前剧情提炼画图提示词」、`/sd` 与 `/imagine` 斜杠命令、聊天选项菜单「AI 场景插图 (/sd)」、以及图库一键「发送至当前聊天 / 设为聊天背景 / 查看原图」。
+
+---
+
 ## [v0.5.4] - 2026-12-22
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases

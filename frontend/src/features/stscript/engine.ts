@@ -1,7 +1,9 @@
 import { api } from '@/api/client';
 import { m2Api } from '@/api/m2Client';
+import { m4Api } from '@/api/m4Client';
 import { getCustomSlashHandler } from '@/compat/stShim';
 import { useAppStore } from '@/stores/appStore';
+import { useM4Store } from '@/stores/m4Store';
 
 export interface SlashCommandDef {
   name: string;
@@ -27,6 +29,8 @@ export const SLASH_COMMANDS_CATALOG: readonly SlashCommandDef[] = [
   { name: '/hide', usage: '/hide 0', descriptionZh: '隐藏指定楼层（不发给 AI）', descriptionEn: 'Hide message by index' },
   { name: '/unhide', usage: '/unhide 0', descriptionZh: '取消隐藏指定楼层', descriptionEn: 'Unhide message by index' },
   { name: '/branch', usage: '/branch 分支名', descriptionZh: '从当前最新楼层创建分支', descriptionEn: 'Create chat branch' },
+  { name: '/sd', usage: '/sd 画面描述词（留空自动根据剧情生成）', descriptionZh: '调用已配置的生图后端生成插图并插入聊天', descriptionEn: 'Generate illustration via configured image backend' },
+  { name: '/imagine', usage: '/imagine 画面描述词', descriptionZh: '/sd 别名：生成插图并插入聊天', descriptionEn: 'Alias for /sd' },
   { name: '/help', usage: '/help', descriptionZh: '列出所有可用斜杠命令', descriptionEn: 'List slash commands' },
 ];
 
@@ -226,6 +230,71 @@ export async function executeStScript(rawScript: string): Promise<ScriptExecutio
         await state.refreshChats();
         await state.openChat(branched.id);
         toast = `Branched: ${branched.title}`;
+        break;
+      }
+      case '/sd':
+      case '/imagine': {
+        const imgCfg = useM4Store.getState().imageGenConfig;
+        let promptText = (args || pipe).trim();
+        if (!promptText) {
+          if (!state.activeChat || state.activeChat.messages.length === 0) {
+            throw new Error('请输入画面描述词，例如 /sd 一片星空下的海滩');
+          }
+          const recent = state.activeChat.messages
+            .slice(-4)
+            .map((m) => `${m.name}: ${m.content.slice(0, 500)}`)
+            .join('\n\n');
+          const draftResp = await fetch('/api/llm/generate-raw', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              llm: {
+                provider: state.connection.provider,
+                base_url: state.connection.base_url,
+                model: state.connection.model,
+              },
+              system_prompt:
+                'Convert the latest roleplay scene into one concise, vivid English image generation prompt. Output ONLY the prompt.',
+              prompt: recent,
+              max_tokens: 260,
+            }),
+          });
+          if (!draftResp.ok) throw new Error(`自动提炼画图提示词失败 (HTTP ${draftResp.status})`);
+          const draftData = (await draftResp.json()) as { text?: string };
+          promptText = (draftData.text || '').trim();
+          if (!promptText) throw new Error('未能从剧情提炼出画图提示词');
+        }
+        const folder = state.activeCharacter?.id ?? 'general';
+        const res = await m4Api.generateImage({
+          provider: imgCfg.provider,
+          base_url: imgCfg.base_url,
+          model: imgCfg.model,
+          prompt: promptText,
+          negative_prompt: imgCfg.negative_prompt,
+          width: imgCfg.width,
+          height: imgCfg.height,
+          steps: imgCfg.steps,
+          cfg_scale: imgCfg.cfg_scale,
+          seed: imgCfg.seed,
+          sampler_name: imgCfg.sampler_name || undefined,
+          scheduler: imgCfg.scheduler || undefined,
+          comfy_workflow_json:
+            imgCfg.provider === 'comfyui' ? imgCfg.comfy_workflow_json : undefined,
+          timeout_secs: imgCfg.timeout_secs,
+          folder,
+        });
+        if (chatId) {
+          const cleanAlt = promptText.replace(/[\[\]\r\n]/g, ' ').slice(0, 80) || 'illustration';
+          await api.appendMessage(chatId, {
+            role: 'assistant',
+            name: state.activeCharacter?.name || state.activeChat?.header.character_name || 'Illustrator',
+            content: `![${cleanAlt}](${res.url})`,
+          });
+          await state.openChat(chatId);
+        }
+        pipe = res.url;
+        toast = `生图完成：${res.filename}`;
         break;
       }
       default: {

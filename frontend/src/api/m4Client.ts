@@ -192,7 +192,7 @@ export const m4Api = {
 
   // M4-3: Image Gen + Captioning + Gallery
   generateImage: (payload: {
-    provider: 'openai' | 'a1111' | 'comfyui';
+    provider: 'openai' | 'a1111' | 'comfyui' | 'gemini' | 'pollinations';
     base_url?: string;
     model?: string;
     prompt: string;
@@ -200,9 +200,32 @@ export const m4Api = {
     width?: number;
     height?: number;
     steps?: number;
+    cfg_scale?: number | null;
+    seed?: number | null;
+    sampler_name?: string;
+    scheduler?: string;
+    comfy_workflow_json?: string;
+    timeout_secs?: number;
     folder?: string;
+    secret_id?: string;
   }) =>
-    reqJson<{ folder: string; filename: string; url: string; prompt: string }>('/api/image/generate', {
+    reqJson<{
+      folder: string;
+      filename: string;
+      url: string;
+      bytes?: number;
+      provider?: string;
+      prompt: string;
+    }>('/api/image/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  testImageConnection: (payload: {
+    provider: 'openai' | 'a1111' | 'comfyui' | 'gemini' | 'pollinations';
+    base_url?: string;
+    secret_id?: string;
+  }) =>
+    reqJson<{ ok: boolean; latency_ms: number; message: string }>('/api/image/test', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

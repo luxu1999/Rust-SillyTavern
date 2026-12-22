@@ -251,7 +251,10 @@ pub fn api_router() -> Router<AppState> {
         .route("/tts/speak", post(m4_api::tts_speak))
         .route("/stt/transcribe", post(m4_api::stt_transcribe))
         .route("/image/generate", post(m4_api::generate_image))
+        .route("/image/test", post(m4_api::test_image_connection))
         .route("/image/caption", post(m4_api::caption_image))
+        .route("/sd/comfy/ping", post(m4_api::legacy_sd_comfy_ping))
+        .route("/sd/comfy/generate", post(m4_api::legacy_sd_comfy_generate))
         .route(
             "/gallery",
             get(m4_api::list_gallery).post(m4_api::upload_gallery),

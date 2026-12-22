@@ -44,6 +44,25 @@ export interface MovingUiConfig {
   bubbleStyle: 'default' | 'flat' | 'document';
 }
 
+export type ImageGenProvider = 'comfyui' | 'openai' | 'a1111' | 'gemini' | 'pollinations';
+
+export interface ImageGenConfig {
+  provider: ImageGenProvider;
+  base_url: string;
+  model: string;
+  negative_prompt: string;
+  width: number;
+  height: number;
+  steps: number;
+  cfg_scale: number | null;
+  seed: number | null;
+  sampler_name: string;
+  scheduler: string;
+  timeout_secs: number;
+  comfy_workflow_json: string;
+  auto_send_to_chat: boolean;
+}
+
 interface M4State {
   collections: VectorCollectionSummary[];
   ragConfig: RagQueryConfig;
@@ -56,6 +75,7 @@ interface M4State {
   lastLogprobs: TokenLogprob[];
   lastToolCalls: ToolCallEvent[];
   movingUi: MovingUiConfig;
+  imageGenConfig: ImageGenConfig;
   settingSearchOpen: boolean;
   users: LocalUserRecord[];
   activeUserHandle: string;
@@ -71,6 +91,7 @@ interface M4State {
   setAdvancedSamplers: (patch: Partial<AdvancedSamplerConfig>) => Promise<void>;
   setLastDiagnostics: (logprobs: TokenLogprob[], toolCalls: ToolCallEvent[]) => void;
   setMovingUi: (patch: Partial<MovingUiConfig>) => Promise<void>;
+  setImageGenConfig: (patch: Partial<ImageGenConfig>) => Promise<void>;
   setSettingSearchOpen: (open: boolean) => void;
   setActiveUserHandle: (handle: string) => void;
   detectEmotionForText: (text: string) => Promise<void>;
@@ -113,6 +134,23 @@ const DEFAULT_MOVING_UI: MovingUiConfig = {
   bubbleStyle: 'default',
 };
 
+const DEFAULT_IMAGE_GEN: ImageGenConfig = {
+  provider: 'comfyui',
+  base_url: 'http://127.0.0.1:8188',
+  model: '',
+  negative_prompt: 'lowres, worst quality, low quality, blurry, deformed, bad anatomy',
+  width: 896,
+  height: 1152,
+  steps: 24,
+  cfg_scale: 2.5,
+  seed: -1,
+  sampler_name: '',
+  scheduler: '',
+  timeout_secs: 300,
+  comfy_workflow_json: '',
+  auto_send_to_chat: true,
+};
+
 export const useM4Store = create<M4State>((set, get) => ({
   collections: [],
   ragConfig: DEFAULT_RAG,
@@ -129,6 +167,7 @@ export const useM4Store = create<M4State>((set, get) => ({
   lastLogprobs: [],
   lastToolCalls: [],
   movingUi: DEFAULT_MOVING_UI,
+  imageGenConfig: DEFAULT_IMAGE_GEN,
   settingSearchOpen: false,
   users: [],
   activeUserHandle: 'default',
@@ -156,6 +195,10 @@ export const useM4Store = create<M4State>((set, get) => ({
         settings.m4_moving_ui && typeof settings.m4_moving_ui === 'object'
           ? { ...DEFAULT_MOVING_UI, ...(settings.m4_moving_ui as Partial<MovingUiConfig>) }
           : DEFAULT_MOVING_UI;
+      const imageGenConfig =
+        settings.m4_image_gen && typeof settings.m4_image_gen === 'object'
+          ? { ...DEFAULT_IMAGE_GEN, ...(settings.m4_image_gen as Partial<ImageGenConfig>) }
+          : DEFAULT_IMAGE_GEN;
       const expressionsEnabled =
         typeof settings.m4_expressions_enabled === 'boolean'
           ? settings.m4_expressions_enabled
@@ -168,6 +211,7 @@ export const useM4Store = create<M4State>((set, get) => ({
         ttsConfig,
         advancedSamplers,
         movingUi,
+        imageGenConfig,
         expressionsEnabled,
       });
     } catch {
@@ -224,6 +268,12 @@ export const useM4Store = create<M4State>((set, get) => ({
     const next = { ...get().movingUi, ...patch };
     set({ movingUi: next });
     await api.putSettings({ m4_moving_ui: next });
+  },
+
+  setImageGenConfig: async (patch) => {
+    const next = { ...get().imageGenConfig, ...patch };
+    set({ imageGenConfig: next });
+    await api.putSettings({ m4_image_gen: next });
   },
 
   setSettingSearchOpen: (settingSearchOpen) => set({ settingSearchOpen }),

@@ -39,6 +39,7 @@ import {
   SlidersHorizontal,
   Star,
   UserRound,
+  ImagePlus,
 } from 'lucide-react';
 import { api, type SearchHit } from '@/api/client';
 import { m2Api, type RegexScript } from '@/api/m2Client';
@@ -1633,6 +1634,26 @@ export function ChatStage() {
                   >
                     <FastForward className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
                     <span>{zh ? '继续生成' : 'Continue'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setActiveBottomMenu('none');
+                      showToast(
+                        zh ? '正在根据当前剧情生成插图，请稍候…' : 'Generating scene illustration…',
+                        'info',
+                      );
+                      try {
+                        const res = await executeStScript('/sd');
+                        showToast(res.toast || (zh ? '插图已插入聊天' : 'Image generated'), 'success');
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : String(err), 'error');
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-[var(--rst-accent-soft)]"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+                    <span>{zh ? 'AI 场景插图 (/sd)' : 'Generate Scene Image (/sd)'}</span>
                   </button>
                   <button
                     type="button"
