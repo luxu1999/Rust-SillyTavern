@@ -357,3 +357,17 @@ D:\GAME\Rust-SillyTavern\
   - `rust`：**项目独立安装于 `.toolchain/`**（`rustc 1.100.1` / `cargo 1.100.1` / `clippy` / `rustfmt`，默认目标 `x86_64-pc-windows-msvc`；执行 `. .\scripts\use-rust.ps1` 激活当前终端）
   - Windows 原生构建依赖：Visual Studio Community 2022（C++ x86/x64 工具链）、Windows SDK `10.0.26100.0`、Edge WebView2 Runtime `159.0.4402.55`
   - Android SDK / NDK（M5 已配置并验证通过）：Android Studio JBR (OpenJDK `21.0.10`)、Android SDK (`D:\StudioS\SDK`, Platforms `android-35` / `android-36`)、NDK `27.2.12479018`、项目 `.toolchain/` 内 `aarch64-linux-android` Rust 目标；执行 `.\scripts\build-android-apk.ps1` 一键产出 `dist-android\Rust-SillyTavern-arm64.apk`
+
+---
+
+## 8. GitHub 推送与更新文档铁律（Release & Changelog Discipline）
+
+每次向 GitHub（`origin/main`）推送代码或更新安装包时，**必须**同步维护更新记录文档，严禁静默推送：
+
+1. **强制更新 `CHANGELOG.md`**：
+   - 每次推送都必须在 [CHANGELOG.md](./CHANGELOG.md) 顶部清晰记录本次更新的日期、版本号/提交说明，并分类写明：**新增功能（Added）**、**修复问题（Fixed）**、**体验/性能优化（Improved）** 与 **使用/升级注意事项**。
+2. **安装包发布核验与版本标签**：
+   - 若本次更新重新打包了桌面端或安卓端，**仅允许推送纯净版** `dist-win/Rust-SillyTavern.exe` 与 `dist-android/Rust-SillyTavern-arm64.apk`；推送前必须确认 `*-preloaded.apk` 处于 `.gitignore` 忽略状态且纯净 `.apk` 内无任何 `preload.zip`、数据库或 API 密钥。
+   - 同步刷新 `CHANGELOG.md` 中的安装包体积与 `SHA-256` 校验值、同步更新 `README.md` 顶部的预编译下载表，并打上递增的语义化 Git Tag（如 `v0.5.5` → `v0.5.6`）执行 `git push origin main --tags`。
+3. **私人云盘同步**：
+   - GitHub 推送完毕后，执行 `.\scripts\sync-gdrive.ps1` 将源码、纯净版以及本地预装测试版 APK 同步至 `G:\我的云端硬盘\Project\Rust-SillyTavern`。
