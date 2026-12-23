@@ -63,6 +63,13 @@ interface AppDataState {
   streamingAction: StreamingAction | null;
   streamingTargetMessageId: number | null;
   streamingTargetSwipeIndex: number | null;
+  lastCompletedGeneration: {
+    seq: number;
+    chatId: string;
+    action: StreamingAction;
+    messageId: number;
+    preContinueLength?: number;
+  } | null;
   lastError: string | null;
   impersonateDraft: string | null;
   promptPreview: AssembledPrompt | null;
@@ -117,6 +124,7 @@ const DEFAULT_AUTHOR_NOTE: AuthorNoteConfig = {
 
 let activeAbortController: AbortController | null = null;
 let abortFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+let completedGenSeq = 0;
 
 function clearAbortFallbackTimer() {
   if (abortFallbackTimer !== null) {
@@ -168,6 +176,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
   streamingAction: null,
   streamingTargetMessageId: null,
   streamingTargetSwipeIndex: null,
+  lastCompletedGeneration: null,
   lastError: null,
   impersonateDraft: null,
   promptPreview: null,
@@ -495,6 +504,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
     let initialAction: StreamingAction = 'append';
     let targetMessageId: number | null = null;
     let targetSwipeIndex: number | null = null;
+    let preContinueLength: number | undefined;
 
     if (mode === 'impersonate') {
       initialAction = 'impersonate';
@@ -524,6 +534,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
       if (lastMsg && lastMsg.role === 'assistant') {
         initialAction = 'continue_append';
         targetMessageId = lastMsg.id;
+        preContinueLength = lastMsg.content.length;
       } else {
         // Tail is a user/system message (e.g. deleted unsatisfactory reply and clicked Continue):
         // generate a fresh assistant reply floor cleanly.
@@ -677,6 +688,11 @@ export const useAppStore = create<AppDataState>((set, get) => ({
           }
           if (payload.message) {
             const savedMsg = payload.message;
+            const completionAction: StreamingAction =
+              resolvedAction === 'regenerate_swipe' || resolvedAction === 'continue_append'
+                ? resolvedAction
+                : 'append';
+            const nextSeq = ++completedGenSeq;
             set((s) => {
               if (!s.activeChat) {
                 return {
@@ -704,6 +720,13 @@ export const useAppStore = create<AppDataState>((set, get) => ({
                 streamingAction: null,
                 streamingTargetMessageId: null,
                 streamingTargetSwipeIndex: null,
+                lastCompletedGeneration: {
+                  seq: nextSeq,
+                  chatId: s.activeChat.id,
+                  action: completionAction,
+                  messageId: savedMsg.id,
+                  preContinueLength,
+                },
               };
             });
             void get().refreshChats();

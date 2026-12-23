@@ -41,6 +41,8 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
   const connection = useAppStore((s) => s.connection);
   const themes = useM2Store((s) => s.themes);
   const activeThemeId = useM2Store((s) => s.activeThemeId);
+  const autoJumpToLatestTop = useM2Store((s) => s.autoJumpToLatestTop);
+  const setAutoJumpToLatestTop = useM2Store((s) => s.setAutoJumpToLatestTop);
 
   const t = MESSAGES[locale];
   const info = t.drawers[drawerId];
@@ -197,6 +199,27 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3">
+              <label className="flex cursor-pointer items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[var(--SmartThemeBodyColor)]">
+                    {zh ? 'AI 生成完毕后自动跳到新回复开头' : 'Auto-scroll to start of new reply'}
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[var(--rst-muted)]">
+                    {zh
+                      ? '流式生成中照常跟随到底部；普通回复/重新生成结束后自动跳到该楼开头，「继续」续写后自动跳到新续写段开头（手动滑动立即让权）。'
+                      : 'Follows stream to bottom while generating, then jumps to the top of the new reply (or the start of the continued segment on Continue).'}
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={autoJumpToLatestTop}
+                  onChange={(e) => void setAutoJumpToLatestTop(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--rst-accent)]"
+                />
+              </label>
             </div>
 
             <div className="rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3">

@@ -36,6 +36,7 @@ interface M2State {
   reasoningAutoExpand: boolean;
   hideReasoningBlock: boolean;
   autoParseThinkTags: boolean;
+  autoJumpToLatestTop: boolean;
   branchModalOpen: boolean;
   toast: string | null;
   toastNotice: ToastNotice | null;
@@ -57,6 +58,7 @@ interface M2State {
   setReasoningAutoExpand: (expand: boolean) => Promise<void>;
   setHideReasoningBlock: (hide: boolean) => Promise<void>;
   setAutoParseThinkTags: (parse: boolean) => Promise<void>;
+  setAutoJumpToLatestTop: (enabled: boolean) => Promise<void>;
   setBranchModalOpen: (open: boolean) => void;
   showToast: (msg: string | null, kind?: ToastKind) => void;
 }
@@ -81,6 +83,7 @@ export const useM2Store = create<M2State>((set, get) => ({
   reasoningAutoExpand: false,
   hideReasoningBlock: false,
   autoParseThinkTags: false,
+  autoJumpToLatestTop: true,
   branchModalOpen: false,
   toast: null,
   toastNotice: null,
@@ -112,6 +115,10 @@ export const useM2Store = create<M2State>((set, get) => ({
         typeof settings.hide_reasoning_block === 'boolean' ? settings.hide_reasoning_block : false;
       const autoParseThinkTags =
         typeof settings.auto_parse_think_tags === 'boolean' ? settings.auto_parse_think_tags : false;
+      const autoJumpToLatestTop =
+        typeof settings.auto_jump_to_latest_top === 'boolean'
+          ? settings.auto_jump_to_latest_top
+          : true;
 
       const selectedTheme = themes.find((t) => t.id === activeThemeId)?.theme ?? null;
       applyThemePreset(selectedTheme);
@@ -131,6 +138,7 @@ export const useM2Store = create<M2State>((set, get) => ({
         reasoningAutoExpand,
         hideReasoningBlock,
         autoParseThinkTags,
+        autoJumpToLatestTop,
       });
 
       const activePresetId =
@@ -214,6 +222,11 @@ export const useM2Store = create<M2State>((set, get) => ({
   setAutoParseThinkTags: async (parse) => {
     set({ autoParseThinkTags: parse });
     await api.putSettings({ auto_parse_think_tags: parse });
+  },
+
+  setAutoJumpToLatestTop: async (enabled) => {
+    set({ autoJumpToLatestTop: enabled });
+    await api.putSettings({ auto_jump_to_latest_top: enabled });
   },
 
   setBranchModalOpen: (branchModalOpen) => set({ branchModalOpen }),

@@ -2886,7 +2886,7 @@ dependencies = [
 
 [[package]]
 name = "rst-assets"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
@@ -2899,7 +2899,7 @@ dependencies = [
 
 [[package]]
 name = "rst-core"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "serde",
  "serde_json",
@@ -2910,7 +2910,7 @@ dependencies = [
 
 [[package]]
 name = "rst-llm"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "futures-util",
  "reqwest 0.12.28",
@@ -2925,7 +2925,7 @@ dependencies = [
 
 [[package]]
 name = "rst-prompt"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "chrono",
  "fancy-regex 0.14.0",
@@ -2940,7 +2940,7 @@ dependencies = [
 
 [[package]]
 name = "rst-server"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2971,7 +2971,7 @@ dependencies = [
 
 [[package]]
 name = "rst-storage"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "chrono",
  "rst-assets",
@@ -3035,7 +3035,7 @@ dependencies = [
 
 [[package]]
 name = "rust-sillytavern"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "mime_guess",
  "rst-core",

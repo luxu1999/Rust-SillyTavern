@@ -122,10 +122,13 @@ body,
 }
 
 /* `#chat` uses our theme-proof interactive right-side slider rail (`#rst-chat-scrollbar`),
-   so hide its duplicate native scrollbar across all themes & platforms. */
+   so hide its duplicate native scrollbar across all themes & platforms.
+   Disable native CSS scroll anchoring (`overflow-anchor: none`) so Chromium/WebView2 never
+   double-adjusts scrollTop against `@tanstack/react-virtual` during upward scrolling. */
 #chat.rst-chat-scroll-area {
   scrollbar-width: none;
   -ms-overflow-style: none;
+  overflow-anchor: none;
 }
 #chat.rst-chat-scroll-area::-webkit-scrollbar {
   display: none;

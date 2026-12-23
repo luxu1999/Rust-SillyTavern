@@ -41,7 +41,7 @@ import {
   UserRound,
   ImagePlus,
 } from 'lucide-react';
-import { api, type SearchHit } from '@/api/client';
+import { api, type SearchHit, type StoredMessage } from '@/api/client';
 import { m2Api, type RegexScript } from '@/api/m2Client';
 import { m3Api } from '@/api/m3Client';
 import { MESSAGES } from '@/i18n/messages';
@@ -60,6 +60,25 @@ import {
   stEventSource,
   ST_EVENT_TYPES,
 } from '@/compat/stShim';
+
+/** Role & length aware initial height estimate so upward scrolling into unmeasured short user
+ *  messages (~95px) vs tall AI cards doesn't produce sudden estimate-to-actual snaps. */
+function estimateMessageHeight(msg: StoredMessage | undefined): number {
+  if (!msg) return 180;
+  const text = msg.content || '';
+  const lineBreaks = (text.match(/\n/g) ?? []).length;
+  if (msg.role === 'user') {
+    const visualLines = Math.max(1, Math.ceil(text.length / 36) + lineBreaks);
+    return Math.min(420, Math.max(88, 76 + visualLines * 22));
+  }
+  const hasRichHtml = /```html|<!doctype|<html|<style|<table/i.test(text);
+  const hasReasoning = Boolean(msg.reasoning && msg.reasoning.trim().length > 0);
+  const visualLines = Math.max(2, Math.ceil(text.length / 40) + lineBreaks);
+  return Math.min(
+    2200,
+    Math.max(130, 96 + visualLines * 22 + (hasReasoning ? 48 : 0) + (hasRichHtml ? 360 : 0)),
+  );
+}
 
 export function ChatStage() {
   const locale = useUiStore((s) => s.locale);
@@ -82,6 +101,7 @@ export function ChatStage() {
   const streamingAction = useAppStore((s) => s.streamingAction);
   const streamingTargetMessageId = useAppStore((s) => s.streamingTargetMessageId);
   const streamingTargetSwipeIndex = useAppStore((s) => s.streamingTargetSwipeIndex);
+  const lastCompletedGeneration = useAppStore((s) => s.lastCompletedGeneration);
   const lastError = useAppStore((s) => s.lastError);
   const impersonateDraft = useAppStore((s) => s.impersonateDraft);
 
@@ -104,6 +124,7 @@ export function ChatStage() {
   const allowIframeScripts = useM2Store((s) => s.allowIframeScripts);
   const reasoningAutoExpand = useM2Store((s) => s.reasoningAutoExpand);
   const hideReasoningBlock = useM2Store((s) => s.hideReasoningBlock);
+  const autoJumpToLatestTop = useM2Store((s) => s.autoJumpToLatestTop);
   const setBranchModalOpen = useM2Store((s) => s.setBranchModalOpen);
   const showToast = useM2Store((s) => s.showToast);
 
@@ -327,7 +348,8 @@ export function ChatStage() {
   const rowVirtualizer = useVirtualizer({
     count: messages.length,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => 220,
+    getItemKey: (index) => messages[index]?.id ?? index,
+    estimateSize: (index) => estimateMessageHeight(messages[index]),
     overscan: 6,
     gap: 12,
     paddingStart: 12,
@@ -336,12 +358,34 @@ export function ChatStage() {
 
   type ScrollTarget =
     | { mode: 'latest-top'; chatId: string; index: number; expiresAt: number }
+    | {
+        mode: 'continue-anchor';
+        chatId: string;
+        index: number;
+        offsetWithinItemPx: number;
+        expiresAt: number;
+      }
     | { mode: 'bottom'; chatId: string; expiresAt: number }
     | null;
 
   const scrollTargetRef = useRef<ScrollTarget>(null);
+  const stabilizeRafRef = useRef<number>(0);
   const lastOpenedChatIdRef = useRef<string | null>(null);
+  const lastHandledGenSeqRef = useRef<number>(0);
+  const continueAnchorRef = useRef<{ msgId: number; offsetPx: number } | null>(null);
   const wasNearBottomRef = useRef(true);
+
+  // Override TanStack Virtual's default upward-scroll skip: when an older AI message (e.g. plugin
+  // iframe / status bar / image) strictly ABOVE the viewport finishes expanding while the user is
+  // scrolling UP, always compensate `scrollTop` by `delta` so visible messages (especially short
+  // user messages) never jump downward.
+  rowVirtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
+    if (scrollTargetRef.current !== null) return false;
+    const offset = instance.scrollOffset ?? scrollParentRef.current?.scrollTop ?? 0;
+    const isFirstMeasure = !instance.itemSizeCache.has(item.key);
+    return isFirstMeasure ? item.start < offset : item.start + item.size <= offset + 2;
+  };
+
   const virtualTotalSize = rowVirtualizer.getTotalSize();
   const virtualItems = rowVirtualizer.getVirtualItems();
   const currentScrollTop = scrollParentRef.current?.scrollTop ?? 0;
@@ -353,6 +397,10 @@ export function ChatStage() {
 
   const cancelAutoScroll = () => {
     scrollTargetRef.current = null;
+    if (stabilizeRafRef.current) {
+      window.cancelAnimationFrame(stabilizeRafRef.current);
+      stabilizeRafRef.current = 0;
+    }
   };
 
   // Track whether the user is near the bottom + cancel auto-scroll lock on manual interaction
@@ -364,7 +412,7 @@ export function ChatStage() {
       wasNearBottomRef.current = dist <= 80;
     };
     const onManual = () => {
-      scrollTargetRef.current = null;
+      cancelAutoScroll();
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     el.addEventListener('wheel', onManual, { passive: true });
@@ -376,7 +424,7 @@ export function ChatStage() {
     };
   }, []);
 
-  // Align viewport to the exact TOP of the latest message (`messages.length - 1`) whenever entering a chat
+  // Align viewport precisely to a target (`latest-top`, `continue-anchor`, or `bottom`)
   const applyScrollTarget = (target: NonNullable<ScrollTarget>) => {
     const el = scrollParentRef.current;
     if (!el) return;
@@ -388,8 +436,17 @@ export function ChatStage() {
         const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
         el.scrollTop = Math.min(maxScroll, vItem.start);
       }
-      // Guarantee `@tanstack/react-virtual` and scroll controls synchronize immediately
-      // even when `scrollTop` is updated programmatically right after mount/navigation.
+      el.dispatchEvent(new Event('scroll'));
+    } else if (target.mode === 'continue-anchor') {
+      const targetIdx = Math.min(target.index, Math.max(0, messages.length - 1));
+      rowVirtualizer.scrollToIndex(targetIdx, { align: 'start', behavior: 'auto' });
+      const vItem = rowVirtualizer.getVirtualItems().find((v) => v.index === targetIdx);
+      if (vItem) {
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        // Keep ~48px of the preceding text above the continuation seam for smooth reading flow
+        const desiredTop = vItem.start + Math.max(0, target.offsetWithinItemPx - 48);
+        el.scrollTop = Math.min(maxScroll, desiredTop);
+      }
       el.dispatchEvent(new Event('scroll'));
     } else if (target.mode === 'bottom') {
       if (messages.length > 0) {
@@ -400,6 +457,52 @@ export function ChatStage() {
     }
   };
 
+  // Multi-frame stabilization: keeps target pinned while Markdown/HTML/plugin iframes settle height,
+  // and yields immediately if the user scrolls manually.
+  const startStabilizedScroll = (target: NonNullable<ScrollTarget>, maxFrames = 40) => {
+    cancelAutoScroll();
+    scrollTargetRef.current = target;
+    applyScrollTarget(target);
+
+    let frameCount = 0;
+    const stabilize = () => {
+      const cur = scrollTargetRef.current;
+      if (cur !== target) return;
+      applyScrollTarget(cur);
+      frameCount += 1;
+      if (performance.now() < cur.expiresAt && frameCount < maxFrames) {
+        stabilizeRafRef.current = window.requestAnimationFrame(stabilize);
+      } else {
+        stabilizeRafRef.current = 0;
+      }
+    };
+    stabilizeRafRef.current = window.requestAnimationFrame(stabilize);
+  };
+
+  // Snapshot the exact pixel bottom of `.mes_text` when `continue_append` starts so after Continue
+  // finishes we can jump directly to the seam where the newly continued paragraph begins.
+  useLayoutEffect(() => {
+    if (!isGenerating || streamingAction !== 'continue_append' || streamingTargetMessageId == null) {
+      return;
+    }
+    if (continueAnchorRef.current?.msgId === streamingTargetMessageId) {
+      return;
+    }
+    const targetIdx = messages.findIndex((m) => m.id === streamingTargetMessageId);
+    const chatEl = scrollParentRef.current;
+    if (targetIdx < 0 || !chatEl) return;
+    const articleEl = chatEl.querySelector<HTMLElement>(
+      `:scope > .mes[data-mesid="${targetIdx}"]`,
+    );
+    const mesTextEl = articleEl?.querySelector<HTMLElement>('.mes_text');
+    if (articleEl && mesTextEl) {
+      const artRect = articleEl.getBoundingClientRect();
+      const txtRect = mesTextEl.getBoundingClientRect();
+      const offsetPx = Math.max(0, Math.round(txtRect.bottom - artRect.top));
+      continueAnchorRef.current = { msgId: streamingTargetMessageId, offsetPx };
+    }
+  }, [isGenerating, streamingAction, streamingTargetMessageId, messages]);
+
   // Trigger "land at TOP of latest message" synchronously in useLayoutEffect BEFORE paint
   // so 200+ message chats jump straight to the latest message without transiently triggering
   // plugin iframe rendering on message #0..#10.
@@ -407,39 +510,96 @@ export function ChatStage() {
     const chatId = activeChat?.id ?? null;
     if (!chatId || messages.length === 0) {
       lastOpenedChatIdRef.current = chatId;
-      scrollTargetRef.current = null;
+      cancelAutoScroll();
       return undefined;
     }
     if (lastOpenedChatIdRef.current !== chatId) {
       lastOpenedChatIdRef.current = chatId;
-      const target: NonNullable<ScrollTarget> = {
-        mode: 'latest-top',
-        chatId,
-        index: messages.length - 1,
-        expiresAt: performance.now() + 2600,
-      };
-      scrollTargetRef.current = target;
-      applyScrollTarget(target);
-
-      // Multi-frame stabilization: as virtualized messages near the end measure their
-      // real Markdown/HTML/iframe heights, keep pinning precisely to the TOP of the latest message.
-      let rafId = 0;
-      let frameCount = 0;
-      const stabilize = () => {
-        const cur = scrollTargetRef.current;
-        if (!cur || cur.mode !== 'latest-top' || cur.chatId !== chatId) return;
-        applyScrollTarget(cur);
-        frameCount += 1;
-        if (performance.now() < cur.expiresAt && frameCount < 40) {
-          rafId = window.requestAnimationFrame(stabilize);
+      startStabilizedScroll(
+        {
+          mode: 'latest-top',
+          chatId,
+          index: messages.length - 1,
+          expiresAt: performance.now() + 2600,
+        },
+        40,
+      );
+      return () => {
+        if (stabilizeRafRef.current) {
+          window.cancelAnimationFrame(stabilizeRafRef.current);
+          stabilizeRafRef.current = 0;
         }
       };
-      rafId = window.requestAnimationFrame(stabilize);
-      return () => window.cancelAnimationFrame(rafId);
     }
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChat?.id, messages.length]);
+
+  // Post-generation auto-jump: after AI finishes generating, jump directly to the TOP of the newly
+  // generated reply (for normal/empty-send/regenerate) or to the exact start of the continued
+  // segment (for Continue), while yielding immediately if the user interacts manually.
+  useEffect(() => {
+    if (!lastCompletedGeneration || !activeChat) return;
+    if (lastCompletedGeneration.seq === lastHandledGenSeqRef.current) return;
+    lastHandledGenSeqRef.current = lastCompletedGeneration.seq;
+
+    if (!autoJumpToLatestTop) {
+      continueAnchorRef.current = null;
+      return;
+    }
+    if (lastCompletedGeneration.chatId !== activeChat.id) {
+      continueAnchorRef.current = null;
+      return;
+    }
+
+    const targetIdx = messages.findIndex((m) => m.id === lastCompletedGeneration.messageId);
+    if (targetIdx < 0) {
+      continueAnchorRef.current = null;
+      return;
+    }
+
+    if (lastCompletedGeneration.action === 'continue_append') {
+      const captured = continueAnchorRef.current;
+      continueAnchorRef.current = null;
+      let offsetWithinItemPx =
+        captured && captured.msgId === lastCompletedGeneration.messageId ? captured.offsetPx : 0;
+
+      if (offsetWithinItemPx <= 0 && lastCompletedGeneration.preContinueLength) {
+        const msg = messages[targetIdx];
+        const totalLen = Math.max(1, msg?.content.length ?? 1);
+        const ratio = Math.min(0.95, Math.max(0.05, lastCompletedGeneration.preContinueLength / totalLen));
+        const vItem = rowVirtualizer.getVirtualItems().find((v) => v.index === targetIdx);
+        const itemH = vItem?.size ?? estimateMessageHeight(msg);
+        offsetWithinItemPx = Math.round(itemH * ratio);
+      }
+
+      startStabilizedScroll(
+        {
+          mode: 'continue-anchor',
+          chatId: activeChat.id,
+          index: targetIdx,
+          offsetWithinItemPx,
+          expiresAt: performance.now() + 2400,
+        },
+        36,
+      );
+    } else if (
+      lastCompletedGeneration.action === 'append' ||
+      lastCompletedGeneration.action === 'regenerate_swipe'
+    ) {
+      continueAnchorRef.current = null;
+      startStabilizedScroll(
+        {
+          mode: 'latest-top',
+          chatId: activeChat.id,
+          index: targetIdx,
+          expiresAt: performance.now() + 2600,
+        },
+        40,
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastCompletedGeneration, activeChat?.id, autoJumpToLatestTop]);
 
   // Re-apply active stabilization target whenever dynamic virtualizer measurements change total height
   useEffect(() => {
@@ -476,28 +636,15 @@ export function ChatStage() {
 
   const handleJumpToBottom = () => {
     if (!activeChat) return;
-    const target: NonNullable<ScrollTarget> = {
-      mode: 'bottom',
-      chatId: activeChat.id,
-      expiresAt: performance.now() + 900,
-    };
-    scrollTargetRef.current = target;
     wasNearBottomRef.current = true;
-    applyScrollTarget(target);
-
-    let frames = 0;
-    const step = () => {
-      const cur = scrollTargetRef.current;
-      if (!cur || cur.mode !== 'bottom' || cur.chatId !== activeChat.id) return;
-      applyScrollTarget(cur);
-      frames += 1;
-      if (performance.now() < cur.expiresAt && frames < 16) {
-        window.requestAnimationFrame(step);
-      } else {
-        scrollTargetRef.current = null;
-      }
-    };
-    window.requestAnimationFrame(step);
+    startStabilizedScroll(
+      {
+        mode: 'bottom',
+        chatId: activeChat.id,
+        expiresAt: performance.now() + 900,
+      },
+      16,
+    );
   };
 
   const handleSend = async () => {

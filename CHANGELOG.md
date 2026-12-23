@@ -8,6 +8,29 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.5.8] - 2026-12-23
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 便携版)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | 34.10 MB | `0.5.8` | `C06EA1A7133594E5A33682D1E039509EAEAC304D6DC53833DBA885174AB08936` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.69 MB | `0.5.8` (`versionCode=5008`) | `B9A7B3D867FCE47E5073F1D98771944E76A2B85557F0EE5F46DA0DE316494EBA` |
+
+### ✨ 新增与改进 / Added & Improved
+- **AI 生成完毕自动定位至新内容开头**（[ChatStage.tsx](./frontend/src/components/ChatStage.tsx)、[appStore.ts](./frontend/src/stores/appStore.ts)、[DrawerPanel.tsx](./frontend/src/components/DrawerPanel.tsx)）
+  - 流式输出期间照常自动跟随到底部；普通发送、空发送或重新生成完成后，自动跳回最新 AI 回复楼层的顶部开头（紧贴在用户消息正下方），并带多帧高度稳定以适配状态栏/插件 iframe 展开。
+  - 「继续 (Continue)」续写完成后，自动跳至本次新续写段落的开头（顶部保留少量前文语境衔接），方便无缝接着阅读。
+  - 用户手动滚轮、触摸滑动或拖动滑块栏时立即让权取消自动定位；在「用户设置」中新增可持久化的开关「AI 生成完毕后自动跳到新回复开头」（默认开启）。
+
+### 🐛 修复 / Fixed
+- **彻底修复向上翻阅聊天记录时每逢用户消息楼层轻微跳动的问题**（[ChatStage.tsx](./frontend/src/components/ChatStage.tsx)、[theme.css](./frontend/src/styles/theme.css)）
+  - 虚拟列表新增基于角色/字数/富文本特征的动态初始高度估算与稳定 `getItemKey`（按数据库消息 ID 绑定缓存高度），消除未测量短用户消息（~95px）与原 220px 固定预估值之间的落差。
+  - 覆写 `@tanstack/virtual-core` 的 `shouldAdjustScrollPositionOnItemSizeChange`，使视口上方旧楼层（如插件 iframe / 状态栏 / 图片）在向上滚动期间异步撑开高度时也能稳定补偿 `scrollTop`。
+  - 在 `#chat` 启用 `overflow-anchor: none`，消除 Chromium / WebView2 原生滚动锚定与虚拟列表的二次冲突跳动。
+
+---
+
 ## [v0.5.7] - 2026-12-23
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
