@@ -8,6 +8,39 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.5.6] - 2026-12-23
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 便携版)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | 34.09 MB | `0.5.6` | `D6B18D6CBC911A516EC70F5995DBC98F0EC28EB4ABB19A7F4E6FE7196870CDC8` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.68 MB | `0.5.6` (`versionCode=5006`) | `6031FEB62D1E49A9022E684C81F2405EF9213C6875BFA65C27330F134F71C2DA` |
+
+> 升级说明：自 `v0.5.6` 起，Android `.apk`（`versionName` / 单调递增 `versionCode`）与 Windows `.exe` 版本号正式与 Git Release Tag 全面同步，从旧版 `0.1.0 (1000)` 覆盖安装至 `0.5.6 (5006)` 将被系统识别为正式版本升级并完整保留本地数据。
+
+### 🐛 修复 / Fixed
+- **彻底修复重新生成与继续生成时的楼层错位及开场白污染 Bug**
+  - 后端 [generate.rs](./crates/server/src/routes/generate.rs) 废弃反向盲搜 `last_assistant` 的逻辑，改为严格锚定物理末尾楼层 `chat.messages.last()` 的 `ResolvedGenerationAction` 状态机：
+    - 删除最新 AI 回复（此时末尾为用户楼层 `#1`）后再点「重新生成」或「继续」，自动在末尾**新增 AI 回复楼层 `#2`**（不注入误导性 `continue_nudge_prompt`，且完整保留 `#0` 开场白上下文），彻底杜绝新回复被塞进 `#0` 开场白的问题。
+    - 对仅包含 `#0` 开场白的新对话实施前后端双重保护：禁止覆盖开场白并给出明确提示；多备选开场白仅允许使用 `< / >` 循环切换。
+- **修复每个 Swipe 之间思考过程（Reasoning）串页覆盖的 Bug**
+  - 存储层 [repo.rs](./crates/storage/src/repo.rs) 复用消息 `extra_json` 按原版 SillyTavern `swipe_info[i].extra.reasoning` 规范为每条 Swipe 独立持久化思考过程；新增 Swipe 不再继承或覆写旧页思考过程，点击 `< / >` 切页时自动精准还原对应页的思考内容，并无损兼容 `.jsonl` 导出。
+- **修复中途点「停止生成 (Abort)」时前后端状态不同步与半截内容假消失**
+  - [appStore.ts](./frontend/src/stores/appStore.ts) 改为先通知后端优雅中止并等待带持久化结果的 `done` 事件（附 2 秒安全兜底重同步），确保中断后的半截回复或空重抽状态与 SQLite 100% 一致。
+
+### ✨ 新增与改进 / Added & Improved
+- **对齐原版 SillyTavern 的原地流式交互（重新生成 / 继续 / 代写 / 右滑 Swipe）**
+  - **原地重新生成**：点击「重新生成」或末尾 AI 楼层右上角 `>` 后，直接在原楼层原地切换为 `< N+1/N+1 >` 流式占位并隐藏旧文，思考过程与正文实时流式渲染在原楼层内，不再在下方冒出多余楼层；生成完成后单次提交并触发插件渲染事件，点击 `<` 可随时翻回旧文。
+  - **原地继续**：在末尾 AI 楼层正文下方原地流式拼接续写，并保留/追加原楼层思考过程，不再另起气泡或清空原思考内容。
+  - **代写 (`Impersonate`) 直出输入框**：流式文本实时直接输入底部 `#send_textarea`，不再在聊天流中冒充 AI 角色冒泡，中途停止亦保留已生成的半截草稿。
+  - **即时 Swipe / 编辑 / 隐藏更新**：末尾 AI 楼层常驻 `< 1/1 >` 支持直接点 `>` 新开候选回复；切页/编辑/隐藏改为本地即时替换楼层，消除整表重载闪烁。
+- **全端版本号自动同步与校验体系**
+  - 新增统一版本管理脚本 [scripts/bump-version.ps1](./scripts/bump-version.ps1)，一键同步 `Cargo.toml`、`src-tauri/tauri.conf.json`、`frontend/package.json` 与 Android `tauri.properties`（`versionName` + 递增 `versionCode`）。
+  - 接入 [scripts/build-win-exe.ps1](./scripts/build-win-exe.ps1) 与 [scripts/build-android-apk.ps1](./scripts/build-android-apk.ps1)，并在 Android 打包结束后自动调用 `aapt2 dump badging` 校验最终 APK 内嵌版本号。
+
+---
+
 ## [v0.5.5] - 2026-12-22
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases

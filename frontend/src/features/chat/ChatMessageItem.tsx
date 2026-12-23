@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
+import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   ChevronLeft,
   ChevronRight,
@@ -12,6 +14,7 @@ import {
   Check,
   X,
   GitBranch,
+  Loader2,
 } from 'lucide-react';
 import type { StoredMessage } from '@/api/client';
 import type { RegexScript } from '@/api/m2Client';
@@ -30,10 +33,21 @@ interface FallbackFrameMount {
   pre: HTMLPreElement;
 }
 
+export interface InPlaceStreamingOverlay {
+  kind: 'regenerate_swipe' | 'continue_append';
+  text: string;
+  reasoning: string;
+  swipeIndex?: number | null;
+}
+
 interface ChatMessageItemProps {
   message: StoredMessage;
   /** 0-based index in `activeChat.messages` — official SillyTavern `mesid` contract. */
   messageIndex: number;
+  isLastMessage: boolean;
+  isPristineGreeting: boolean;
+  isGenerating: boolean;
+  streamingOverlay?: InPlaceStreamingOverlay | null;
   depthFromNewest: number;
   avatarUrl?: string;
   charName: string;
@@ -52,6 +66,7 @@ interface ChatMessageItemProps {
   onToggleHidden: (id: number, hidden: boolean) => Promise<void>;
   onDelete: (id: number, mesIndex: number) => Promise<void>;
   onSwipe: (id: number, nextSwipeId: number, mesIndex: number) => Promise<void>;
+  onOverswipeRegenerate?: () => Promise<void>;
   onBranchHere: (mesIndex: number) => Promise<void>;
 }
 
@@ -74,6 +89,10 @@ function isPreClaimedByPlugin(pre: HTMLPreElement, mesTextEl: HTMLElement): bool
 export function ChatMessageItem({
   message,
   messageIndex,
+  isLastMessage,
+  isPristineGreeting,
+  isGenerating,
+  streamingOverlay,
   depthFromNewest,
   avatarUrl,
   charName,
@@ -92,11 +111,13 @@ export function ChatMessageItem({
   onToggleHidden,
   onDelete,
   onSwipe,
+  onOverswipeRegenerate,
   onBranchHere,
 }: ChatMessageItemProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(message.content);
   const [reasoningOpen, setReasoningOpen] = useState(reasoningAutoExpand);
+  const [streamReasoningOpen, setStreamReasoningOpen] = useState(true);
   const [fallbackFrames, setFallbackFrames] = useState<FallbackFrameMount[]>([]);
   const mesTextRef = useRef<HTMLDivElement>(null);
 
@@ -106,6 +127,38 @@ export function ChatMessageItem({
 
   const isUser = message.role === 'user';
   const swipeCount = Math.max(1, message.swipes.length);
+  const isRegenStreaming = streamingOverlay?.kind === 'regenerate_swipe';
+  const isContinueStreaming = streamingOverlay?.kind === 'continue_append';
+  const isThisStreaming = isRegenStreaming || isContinueStreaming;
+
+  // Reset live streaming reasoning toggle whenever a new in-place generation begins
+  useEffect(() => {
+    if (isThisStreaming) {
+      setStreamReasoningOpen(true);
+    }
+  }, [isThisStreaming]);
+
+  const canOverswipeGenerate =
+    !isUser &&
+    isLastMessage &&
+    !isPristineGreeting &&
+    !message.is_hidden &&
+    Boolean(onOverswipeRegenerate);
+  const canLoopPristineGreeting = !isUser && isPristineGreeting && swipeCount > 1;
+  const showSwipeControls =
+    !isUser && (isRegenStreaming || swipeCount > 1 || canOverswipeGenerate);
+
+  const displaySwipeTotal = isRegenStreaming
+    ? Math.max(swipeCount + 1, (streamingOverlay?.swipeIndex ?? swipeCount) + 1)
+    : swipeCount;
+  const displaySwipeCurrent = isRegenStreaming
+    ? displaySwipeTotal
+    : Math.min(swipeCount, message.swipe_id + 1);
+  const atRightEdge = message.swipe_id >= swipeCount - 1;
+  const rightDisabled =
+    isGenerating ||
+    isThisStreaming ||
+    (atRightEdge && !canOverswipeGenerate && !canLoopPristineGreeting);
 
   // Official SillyTavern display pipeline: Display Regex -> Showdown + DOMPurify + scoped <style>
   const formattedHtml = useMemo(() => {
@@ -138,7 +191,7 @@ export function ChatMessageItem({
   // DOM-isolated `.mes_text` commit + official lifecycle event emission + zero-plugin fallback
   useLayoutEffect(() => {
     const el = mesTextRef.current;
-    if (editing || !el) {
+    if (editing || isRegenStreaming || !el) {
       setFallbackFrames([]);
       return undefined;
     }
@@ -230,7 +283,7 @@ export function ChatMessageItem({
         m.host.remove();
       }
     };
-  }, [formattedHtml, editing, isUser, messageIndex, message.id]);
+  }, [formattedHtml, editing, isRegenStreaming, isUser, messageIndex, message.id]);
 
   return (
     <article
@@ -239,6 +292,7 @@ export function ChatMessageItem({
       style={virtualStyle}
       className={[
         'mes rst-virtual-mes group block w-full rounded-xl border p-3.5 transition-colors',
+        isThisStreaming ? 'border-[var(--rst-accent)]/60' : '',
         selected ? 'ring-2 ring-[var(--rst-accent)]' : '',
         message.is_hidden
           ? 'border-dashed border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] opacity-55'
@@ -290,6 +344,18 @@ export function ChatMessageItem({
           <span className="mesIDDisplay font-mono text-[11px] text-[var(--rst-muted)]">
             #{messageIndex}
           </span>
+          {isThisStreaming && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--rst-accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--rst-accent)]">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              {isRegenStreaming
+                ? zh
+                  ? '重新生成中…'
+                  : 'Regenerating…'
+                : zh
+                  ? '续写中…'
+                  : 'Continuing…'}
+            </span>
+          )}
           {message.is_hidden && (
             <span className="rounded bg-[var(--rst-bar-bg)] px-1.5 py-0.5 text-[10px] text-[var(--rst-muted)]">
               {zh ? '已隐藏(不发给AI)' : 'Hidden'}
@@ -301,24 +367,60 @@ export function ChatMessageItem({
           {/* Official SillyTavern `.extraMesButtons` anchor for third-party plugins (e.g. memory table) */}
           <div className="extraMesButtons flex items-center gap-1" />
 
-          {!isUser && swipeCount > 1 && (
+          {showSwipeControls && (
             <div className="mr-1 flex items-center gap-0.5 text-[11px] text-[var(--rst-muted)]">
               <button
                 type="button"
-                disabled={message.swipe_id <= 0}
+                title={zh ? '上一条候选回复' : 'Previous swipe'}
+                disabled={isGenerating || isThisStreaming || message.swipe_id <= 0}
                 onClick={() => void onSwipe(message.id, message.swipe_id - 1, messageIndex)}
                 className="rounded p-1 hover:bg-white/10 disabled:opacity-30"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
-              <span className="font-mono">
-                {message.swipe_id + 1}/{swipeCount}
+              <span
+                className={[
+                  'swipes-counter font-mono',
+                  isRegenStreaming ? 'font-semibold text-[var(--rst-accent)]' : '',
+                ].join(' ')}
+              >
+                {displaySwipeCurrent}/{displaySwipeTotal}
               </span>
               <button
                 type="button"
-                disabled={message.swipe_id >= swipeCount - 1}
-                onClick={() => void onSwipe(message.id, message.swipe_id + 1, messageIndex)}
-                className="rounded p-1 hover:bg-white/10 disabled:opacity-30"
+                title={
+                  atRightEdge
+                    ? canOverswipeGenerate
+                      ? zh
+                        ? '右滑生成一条新的候选回复 (Swipe)'
+                        : 'Generate new swipe'
+                      : canLoopPristineGreeting
+                        ? zh
+                          ? '循环切换备选开场白'
+                          : 'Cycle alternate greetings'
+                        : zh
+                          ? '已是最后一条候选回复'
+                          : 'No next swipe'
+                    : zh
+                      ? '下一条候选回复'
+                      : 'Next swipe'
+                }
+                disabled={rightDisabled}
+                onClick={() => {
+                  if (!atRightEdge) {
+                    void onSwipe(message.id, message.swipe_id + 1, messageIndex);
+                  } else if (canOverswipeGenerate && onOverswipeRegenerate) {
+                    void onOverswipeRegenerate();
+                  } else if (canLoopPristineGreeting) {
+                    void onSwipe(message.id, 0, messageIndex);
+                  }
+                }}
+                className={[
+                  'rounded p-1 hover:bg-white/10 disabled:opacity-30',
+                  atRightEdge && canOverswipeGenerate && !isGenerating
+                    ? 'text-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)]'
+                    : '',
+                ].join(' ')}
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
@@ -327,28 +429,31 @@ export function ChatMessageItem({
 
           <button
             type="button"
+            disabled={isThisStreaming}
             title={zh ? '从此楼层创建分支' : 'Branch from here'}
             onClick={() => void onBranchHere(message.mes_index)}
-            className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--rst-accent)]"
+            className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--rst-accent)] disabled:opacity-30"
           >
             <GitBranch className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
+            disabled={isThisStreaming}
             title={zh ? '编辑' : 'Edit'}
             onClick={() => {
               setDraft(message.content);
               setEditing(true);
             }}
-            className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]"
+            className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)] disabled:opacity-30"
           >
             <Edit3 className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
+            disabled={isThisStreaming}
             title={message.is_hidden ? (zh ? '取消隐藏' : 'Unhide') : zh ? '隐藏楼层' : 'Hide'}
             onClick={() => void onToggleHidden(message.id, !message.is_hidden)}
-            className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)]"
+            className="rounded p-1 text-[var(--rst-muted)] hover:bg-white/10 hover:text-[var(--SmartThemeBodyColor)] disabled:opacity-30"
           >
             {message.is_hidden ? (
               <Eye className="h-3.5 w-3.5" />
@@ -358,40 +463,78 @@ export function ChatMessageItem({
           </button>
           <button
             type="button"
+            disabled={isThisStreaming}
             title={zh ? '删除' : 'Delete'}
             onClick={() => void onDelete(message.id, messageIndex)}
-            className="rounded p-1 text-[var(--rst-muted)] hover:bg-red-500/20 hover:text-red-300"
+            className="rounded p-1 text-[var(--rst-muted)] hover:bg-red-500/20 hover:text-red-300 disabled:opacity-30"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Collapsible Reasoning block (official `.mes_reasoning_details` / `.mes_reasoning` classes) */}
-      {!hideReasoningBlock && message.reasoning && message.reasoning.trim().length > 0 && (
-        <div className="mes_reasoning_details mt-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)]">
-          <button
-            type="button"
-            onClick={() => setReasoningOpen((v) => !v)}
-            className="mes_reasoning_header flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-[var(--rst-muted)] hover:text-[var(--SmartThemeBodyColor)]"
-          >
-            <span>{zh ? '思考过程 (Reasoning)' : 'Reasoning'}</span>
-            {reasoningOpen ? (
-              <ChevronUp className="h-3.5 w-3.5" />
-            ) : (
-              <ChevronDown className="h-3.5 w-3.5" />
+      {/* Collapsible Reasoning block: during in-place regenerate, hide old swipe's reasoning and show live new reasoning */}
+      {isRegenStreaming ? (
+        !hideReasoningBlock && streamingOverlay?.reasoning && streamingOverlay.reasoning.trim().length > 0 && (
+          <div className="mes_reasoning_details mt-2 rounded-lg border border-[var(--rst-accent)]/40 bg-[var(--rst-bar-bg)]">
+            <button
+              type="button"
+              onClick={() => setStreamReasoningOpen((v) => !v)}
+              className="mes_reasoning_header flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-[var(--rst-accent)]"
+            >
+              <span>{zh ? '思考过程 (Reasoning · 生成中…)' : 'Reasoning (Streaming…)'}</span>
+              {streamReasoningOpen ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+            {streamReasoningOpen && (
+              <div className="mes_reasoning whitespace-pre-wrap break-words border-t border-[var(--SmartThemeBorderColor)] px-3 py-2 text-xs italic leading-relaxed text-[var(--SmartThemeEmColor)]">
+                {streamingOverlay.reasoning}
+              </div>
             )}
-          </button>
-          {reasoningOpen && (
-            <div className="mes_reasoning whitespace-pre-wrap break-words border-t border-[var(--SmartThemeBorderColor)] px-3 py-2 text-xs italic leading-relaxed text-[var(--SmartThemeEmColor)]">
-              {message.reasoning}
-            </div>
-          )}
-        </div>
+          </div>
+        )
+      ) : (
+        !hideReasoningBlock &&
+        message.reasoning &&
+        message.reasoning.trim().length > 0 && (
+          <div className="mes_reasoning_details mt-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)]">
+            <button
+              type="button"
+              onClick={() => setReasoningOpen((v) => !v)}
+              className="mes_reasoning_header flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-[var(--rst-muted)] hover:text-[var(--SmartThemeBodyColor)]"
+            >
+              <span>{zh ? '思考过程 (Reasoning)' : 'Reasoning'}</span>
+              {reasoningOpen ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+            {reasoningOpen && (
+              <div className="mes_reasoning whitespace-pre-wrap break-words border-t border-[var(--SmartThemeBorderColor)] px-3 py-2 text-xs italic leading-relaxed text-[var(--SmartThemeEmColor)]">
+                {message.reasoning}
+              </div>
+            )}
+          </div>
+        )
       )}
 
-      {/* Content / Inline Editor (`.mes_text` is DOM-isolated from React re-renders) */}
-      {editing ? (
+      {/* Content / Inline Editor / In-Place Streaming Overlay */}
+      {isRegenStreaming ? (
+        <div className="mes_text prose prose-invert mt-2 w-full max-w-none break-words text-sm leading-relaxed text-[var(--SmartThemeBodyColor)]">
+          <Markdown remarkPlugins={[remarkGfm]}>
+            {streamingOverlay?.text ||
+              (streamingOverlay?.reasoning
+                ? zh
+                  ? '*思考中…*'
+                  : '*Thinking…*'
+                : '▍')}
+          </Markdown>
+        </div>
+      ) : editing ? (
         <div className="mt-2 space-y-2">
           <textarea
             id="curEditTextarea"
@@ -421,10 +564,24 @@ export function ChatMessageItem({
           </div>
         </div>
       ) : (
-        <div
-          ref={mesTextRef}
-          className="mes_text mt-2 w-full max-w-none break-words text-sm leading-relaxed text-[var(--SmartThemeBodyColor)] [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--rst-accent)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--SmartThemeQuoteColor)] [&_code]:rounded [&_code]:bg-[var(--rst-bar-bg)] [&_code]:px-1 [&_code]:py-0.5 [&_em]:text-[var(--SmartThemeEmColor)] [&_p]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[var(--rst-bar-bg)] [&_pre]:p-3 [&_q]:text-[var(--SmartThemeQuoteColor)]"
-        />
+        <>
+          <div
+            ref={mesTextRef}
+            className="mes_text mt-2 w-full max-w-none break-words text-sm leading-relaxed text-[var(--SmartThemeBodyColor)] [&_blockquote]:border-l-2 [&_blockquote]:border-[var(--rst-accent)] [&_blockquote]:pl-3 [&_blockquote]:text-[var(--SmartThemeQuoteColor)] [&_code]:rounded [&_code]:bg-[var(--rst-bar-bg)] [&_code]:px-1 [&_code]:py-0.5 [&_em]:text-[var(--SmartThemeEmColor)] [&_p]:my-1.5 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-[var(--rst-bar-bg)] [&_pre]:p-3 [&_q]:text-[var(--SmartThemeQuoteColor)]"
+          />
+          {isContinueStreaming && (
+            <div className="rst-continue-stream mt-2 border-t border-dashed border-[var(--rst-accent)]/40 pt-2">
+              {!hideReasoningBlock && streamingOverlay?.reasoning && (
+                <div className="mes_reasoning mb-2 whitespace-pre-wrap break-words rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] p-2.5 text-xs italic leading-relaxed text-[var(--SmartThemeEmColor)]">
+                  {streamingOverlay.reasoning}
+                </div>
+              )}
+              <div className="prose prose-invert max-w-none break-words text-sm leading-relaxed text-[var(--SmartThemeBodyColor)]">
+                <Markdown remarkPlugins={[remarkGfm]}>{streamingOverlay?.text || '▍'}</Markdown>
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {/* Zero-plugin fallback frames portaled strictly into unclaimed `<pre>` slots */}

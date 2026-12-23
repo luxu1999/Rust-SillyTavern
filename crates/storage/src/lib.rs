@@ -180,4 +180,106 @@ mod tests {
             })
             .expect("FTS5 trigger and search should succeed");
     }
+
+    #[test]
+    fn per_swipe_reasoning_is_isolated_across_swipes_and_jsonl_export() {
+        let storage = Storage::open_in_memory().expect("in-memory db should open");
+        let chat = storage
+            .create_chat(
+                None,
+                "Swipe Reasoning Test",
+                "Player",
+                "Heroine",
+                vec!["Opening greeting without reasoning".to_string()],
+            )
+            .expect("create chat");
+        let greeting_id = chat.messages[0].id;
+        assert_eq!(chat.messages[0].reasoning, None);
+
+        // Append reply #2 with reasoning R1
+        let _u1 = storage
+            .append_message(&chat.id, "user", "Player", "Hello", None)
+            .expect("append user");
+        let a2 = storage
+            .append_message(
+                &chat.id,
+                "assistant",
+                "Heroine",
+                "Reply v1",
+                Some("Thinking for v1".to_string()),
+            )
+            .expect("append assistant");
+        assert_eq!(a2.reasoning.as_deref(), Some("Thinking for v1"));
+
+        // Push swipe v2 with reasoning R2
+        let pushed_v2 = storage
+            .update_message(
+                a2.id,
+                None,
+                Some(Some("Thinking for v2".to_string())),
+                None,
+                None,
+                Some("Reply v2".to_string()),
+            )
+            .expect("push v2")
+            .expect("msg exists");
+        assert_eq!(pushed_v2.swipe_id, 1);
+        assert_eq!(pushed_v2.content, "Reply v2");
+        assert_eq!(pushed_v2.reasoning.as_deref(), Some("Thinking for v2"));
+
+        // Push swipe v3 with NO reasoning (None) — must NOT inherit R2!
+        let pushed_v3 = storage
+            .update_message(
+                a2.id,
+                None,
+                Some(None),
+                None,
+                None,
+                Some("Reply v3".to_string()),
+            )
+            .expect("push v3")
+            .expect("msg exists");
+        assert_eq!(pushed_v3.swipe_id, 2);
+        assert_eq!(pushed_v3.content, "Reply v3");
+        assert_eq!(pushed_v3.reasoning, None);
+
+        // Switch back to swipe 0 -> must restore R1 exactly
+        let back_v1 = storage
+            .update_message(a2.id, None, None, None, Some(0), None)
+            .expect("switch to v1")
+            .expect("msg exists");
+        assert_eq!(back_v1.content, "Reply v1");
+        assert_eq!(back_v1.reasoning.as_deref(), Some("Thinking for v1"));
+
+        // Switch to swipe 1 -> must restore R2 exactly
+        let back_v2 = storage
+            .update_message(a2.id, None, None, None, Some(1), None)
+            .expect("switch to v2")
+            .expect("msg exists");
+        assert_eq!(back_v2.content, "Reply v2");
+        assert_eq!(back_v2.reasoning.as_deref(), Some("Thinking for v2"));
+
+        // Switch to swipe 2 -> must restore None
+        let back_v3 = storage
+            .update_message(a2.id, None, None, None, Some(2), None)
+            .expect("switch to v3")
+            .expect("msg exists");
+        assert_eq!(back_v3.content, "Reply v3");
+        assert_eq!(back_v3.reasoning, None);
+
+        // Greeting #0 remains untouched with no reasoning
+        let exported = storage
+            .export_parsed_chat(&chat.id)
+            .expect("export")
+            .expect("chat exists");
+        assert_eq!(exported.messages[0].reasoning_text(), None);
+        assert_eq!(
+            exported.messages[2]
+                .swipe_info
+                .as_ref()
+                .map(Vec::len),
+            Some(3)
+        );
+        assert!(greeting_id > 0);
+    }
 }

@@ -76,8 +76,12 @@ export function ChatStage() {
   const activePersonaId = useAppStore((s) => s.activePersonaId);
   const chats = useAppStore((s) => s.chats);
   const isGenerating = useAppStore((s) => s.isGenerating);
+  const isAborting = useAppStore((s) => s.isAborting);
   const streamingText = useAppStore((s) => s.streamingText);
   const streamingReasoning = useAppStore((s) => s.streamingReasoning);
+  const streamingAction = useAppStore((s) => s.streamingAction);
+  const streamingTargetMessageId = useAppStore((s) => s.streamingTargetMessageId);
+  const streamingTargetSwipeIndex = useAppStore((s) => s.streamingTargetSwipeIndex);
   const lastError = useAppStore((s) => s.lastError);
   const impersonateDraft = useAppStore((s) => s.impersonateDraft);
 
@@ -89,6 +93,7 @@ export function ChatStage() {
   const sendUserMessageAndGenerate = useAppStore((s) => s.sendUserMessageAndGenerate);
   const runGenerate = useAppStore((s) => s.runGenerate);
   const abortActiveGeneration = useAppStore((s) => s.abortActiveGeneration);
+  const replaceMessageInActiveChat = useAppStore((s) => s.replaceMessageInActiveChat);
   const clearImpersonateDraft = useAppStore((s) => s.clearImpersonateDraft);
   const clearError = useAppStore((s) => s.clearError);
   const openPromptInspector = useAppStore((s) => s.openPromptInspector);
@@ -194,9 +199,11 @@ export function ChatStage() {
   useEffect(() => {
     if (impersonateDraft !== null) {
       setDraft(impersonateDraft);
-      clearImpersonateDraft();
+      if (!isGenerating) {
+        clearImpersonateDraft();
+      }
     }
-  }, [impersonateDraft, clearImpersonateDraft]);
+  }, [impersonateDraft, isGenerating, clearImpersonateDraft]);
 
   // Smooth single-line auto-grow textarea (starts sleek on mobile and grows up to 128px)
   useEffect(() => {
@@ -445,14 +452,21 @@ export function ChatStage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [virtualTotalSize]);
 
-  // Smoothly follow live streaming output only if the user hasn't scrolled up to read history
+  // Smoothly follow live streaming output in `#chat` (never hijack scroll during `impersonate`)
   useEffect(() => {
     const el = scrollParentRef.current;
-    if (!el || !activeChat || (!isGenerating && !streamingText && !streamingReasoning)) return;
+    if (
+      !el ||
+      !activeChat ||
+      streamingAction === 'impersonate' ||
+      (!isGenerating && !streamingText && !streamingReasoning)
+    ) {
+      return;
+    }
     if (wasNearBottomRef.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [activeChat, isGenerating, streamingText, streamingReasoning]);
+  }, [activeChat, isGenerating, streamingAction, streamingText, streamingReasoning]);
 
   const handleJumpToBottom = () => {
     if (!activeChat) return;
@@ -640,14 +654,14 @@ export function ChatStage() {
   };
 
   const handleEditMessage = async (id: number, content: string, mesIndex: number) => {
-    await api.patchMessage(id, { content });
-    if (activeChat) await openChat(activeChat.id);
+    const updated = await api.patchMessage(id, { content });
+    replaceMessageInActiveChat(updated);
     void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_EDITED, mesIndex);
   };
 
   const handleToggleHidden = async (id: number, is_hidden: boolean) => {
-    await api.patchMessage(id, { is_hidden });
-    if (activeChat) await openChat(activeChat.id);
+    const updated = await api.patchMessage(id, { is_hidden });
+    replaceMessageInActiveChat(updated);
   };
 
   const handleDeleteMessage = async (id: number, mesIndex: number) => {
@@ -657,8 +671,8 @@ export function ChatStage() {
   };
 
   const handleSwipe = async (id: number, swipe_id: number, mesIndex: number) => {
-    await api.patchMessage(id, { swipe_id });
-    if (activeChat) await openChat(activeChat.id);
+    const updated = await api.patchMessage(id, { swipe_id });
+    replaceMessageInActiveChat(updated);
     void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_SWIPED, mesIndex);
   };
 
@@ -1406,7 +1420,7 @@ export function ChatStage() {
               <div
                 className="rst-chat-spacer pointer-events-none w-full"
                 style={{
-                  height: `${rowVirtualizer.getTotalSize() + (isGenerating ? 220 : 0)}px`,
+                  height: `${rowVirtualizer.getTotalSize() + (isGenerating && streamingAction === 'append' ? 220 : 0)}px`,
                 }}
                 aria-hidden="true"
               />
@@ -1414,6 +1428,19 @@ export function ChatStage() {
                 const msg = messages[vRow.index];
                 if (!msg) return null;
                 const depthFromNewest = Math.max(0, messages.length - 1 - vRow.index);
+                const isLastMessage = vRow.index === messages.length - 1;
+                const isPristineGreeting = messages.length === 1 && vRow.index === 0;
+                const inPlaceOverlay =
+                  isGenerating &&
+                  streamingTargetMessageId === msg.id &&
+                  (streamingAction === 'regenerate_swipe' || streamingAction === 'continue_append')
+                    ? {
+                        kind: streamingAction,
+                        text: streamingText,
+                        reasoning: streamingReasoning,
+                        swipeIndex: streamingTargetSwipeIndex,
+                      }
+                    : null;
                 const speakerAvatar = activeGroup
                   ? (() => {
                       const found = characters.find((c) => c.name === msg.name);
@@ -1427,6 +1454,10 @@ export function ChatStage() {
                     key={msg.id}
                     message={msg}
                     messageIndex={vRow.index}
+                    isLastMessage={isLastMessage}
+                    isPristineGreeting={isPristineGreeting}
+                    isGenerating={isGenerating}
+                    streamingOverlay={inPlaceOverlay}
                     depthFromNewest={depthFromNewest}
                     avatarUrl={speakerAvatar}
                     charName={activeGroup ? msg.name : charName}
@@ -1456,12 +1487,13 @@ export function ChatStage() {
                     onToggleHidden={handleToggleHidden}
                     onDelete={handleDeleteMessage}
                     onSwipe={handleSwipe}
+                    onOverswipeRegenerate={() => runGenerate('regenerate')}
                     onBranchHere={handleBranchHere}
                   />
                 );
               })}
 
-              {isGenerating && (
+              {isGenerating && streamingAction === 'append' && (
                 <article
                   style={{
                     position: 'absolute',
@@ -1471,26 +1503,41 @@ export function ChatStage() {
                     width: 'calc(100% - 24px)',
                     transform: `translateY(${rowVirtualizer.getTotalSize()}px)`,
                   }}
-                  className="mes rst-virtual-mes rst-streaming-mes flex gap-3 rounded-xl border border-[var(--rst-accent)]/50 bg-black/30 p-3.5"
+                  className="mes rst-virtual-mes rst-streaming-mes block w-full rounded-xl border border-[var(--rst-accent)]/50 bg-[var(--rst-card-bg)] p-3.5"
                 >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--rst-accent)]/50 bg-sky-500/20 text-xs font-bold text-sky-200">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold text-[var(--rst-accent)]">
-                      {charName}{' '}
-                      <span className="text-xs font-normal text-[var(--rst-muted)]">
-                        {zh ? '生成中…' : 'Streaming…'}
-                      </span>
-                    </div>
-                    {!hideReasoningBlock && streamingReasoning && (
-                      <div className="mes_reasoning mt-2 whitespace-pre-wrap rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/30 p-2.5 text-xs italic text-[var(--SmartThemeEmColor)]">
-                        {streamingReasoning}
+                  <div className="ch_name flex items-center gap-2.5">
+                    {avatarUrl ? (
+                      <img
+                        src={avatarUrl}
+                        alt={charName}
+                        className="h-9 w-9 shrink-0 rounded-full border border-[var(--rst-accent)]/50 object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--rst-accent)]/50 bg-[var(--rst-accent-soft)] text-xs font-bold text-[var(--rst-accent)]">
+                        <Loader2 className="h-4 w-4 animate-spin" />
                       </div>
                     )}
-                    <div className="mes_text prose prose-invert mt-1.5 max-w-none break-words text-sm leading-relaxed text-[var(--SmartThemeBodyColor)]">
-                      <Markdown remarkPlugins={[remarkGfm]}>{streamingText || '▍'}</Markdown>
+                    <span className="name_text truncate text-sm font-semibold text-[var(--SmartThemeBodyColor)]">
+                      {charName}
+                    </span>
+                    <span className="mesIDDisplay font-mono text-[11px] text-[var(--rst-muted)]">
+                      #{messages.length}
+                    </span>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--rst-accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--rst-accent)]">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      {zh ? '生成中…' : 'Streaming…'}
+                    </span>
+                  </div>
+                  {!hideReasoningBlock && streamingReasoning && (
+                    <div className="mes_reasoning mt-2 whitespace-pre-wrap break-words rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] p-2.5 text-xs italic leading-relaxed text-[var(--SmartThemeEmColor)]">
+                      {streamingReasoning}
                     </div>
+                  )}
+                  <div className="mes_text prose prose-invert mt-2 max-w-none break-words text-sm leading-relaxed text-[var(--SmartThemeBodyColor)]">
+                    <Markdown remarkPlugins={[remarkGfm]}>
+                      {streamingText ||
+                        (streamingReasoning ? (zh ? '*思考中…*' : '*Thinking…*') : '▍')}
+                    </Markdown>
                   </div>
                 </article>
               )}
@@ -1906,6 +1953,23 @@ export function ChatStage() {
           </div>
         )}
 
+        {/* Live Impersonate Streaming Strip — keeps user ghostwriting in `#send_textarea`, never polluting `#chat` */}
+        {isGenerating && streamingAction === 'impersonate' && (
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--rst-accent)]/40 bg-[var(--rst-accent-soft)] px-3 py-1 text-[11px] text-[var(--rst-accent)]">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              {zh
+                ? `正在以「${userName}」视角代写，内容实时填入下方输入框…`
+                : `Impersonating ${userName} directly into input box…`}
+            </span>
+            {!hideReasoningBlock && streamingReasoning && (
+              <span className="truncate text-[10px] opacity-80">
+                {zh ? '思考中…' : 'Thinking…'}
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Bottom Composer (#form_sheld) */}
         <form
           id="form_sheld"
@@ -2012,11 +2076,16 @@ export function ChatStage() {
             <button
               id="mes_stop"
               type="button"
-              title={t.stop}
+              disabled={isAborting}
+              title={isAborting ? (zh ? '正在安全停止…' : 'Stopping…') : t.stop}
               onClick={() => void abortActiveGeneration()}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-red-500/85 text-white transition hover:bg-red-500 sm:h-10 sm:w-10"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-red-500/85 text-white transition hover:bg-red-500 disabled:opacity-60 sm:h-10 sm:w-10"
             >
-              <Square className="h-3.5 w-3.5 fill-current sm:h-4 sm:w-4" />
+              {isAborting ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin sm:h-4 sm:w-4" />
+              ) : (
+                <Square className="h-3.5 w-3.5 fill-current sm:h-4 sm:w-4" />
+              )}
             </button>
           ) : (
             <button

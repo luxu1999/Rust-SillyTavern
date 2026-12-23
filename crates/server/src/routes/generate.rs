@@ -24,7 +24,7 @@ use rst_prompt::{
     AssembledPrompt, AuthorNoteConfig, ChatTurnInput, ImageAttachment, MacroContext,
     PromptAssemblyInput, PromptMessage, PromptRole, TokenizerKind, assemble_chat_prompt,
 };
-use rst_storage::{embed_text_local, flatten_vars_to_strings};
+use rst_storage::{StoredMessage, embed_text_local, flatten_vars_to_strings};
 
 use crate::AppState;
 use crate::routes::{ApiResult, api_err, internal_err};
@@ -236,13 +236,120 @@ fn resolve_llm_config(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ResolvedGenerationAction {
+    /// Append a brand-new assistant floor at the end of chat.
+    AppendNew,
+    /// In-place swipe (regenerate) on the physical tail assistant floor (`target_id`).
+    RegenerateSwipe {
+        target_id: i64,
+        target_index: usize,
+        existing_swipes: usize,
+    },
+    /// In-place continuation appended to the physical tail assistant floor (`target_id`).
+    ContinueAppend {
+        target_id: i64,
+        target_index: usize,
+        existing_content: String,
+        existing_reasoning: Option<String>,
+    },
+    /// User ghostwriting streamed straight into the composer input box (never persisted to chat).
+    Impersonate,
+}
+
+impl ResolvedGenerationAction {
+    fn as_wire_str(&self) -> &'static str {
+        match self {
+            Self::AppendNew => "append",
+            Self::RegenerateSwipe { .. } => "regenerate_swipe",
+            Self::ContinueAppend { .. } => "continue_append",
+            Self::Impersonate => "impersonate",
+        }
+    }
+
+    fn target_message_id(&self) -> Option<i64> {
+        match self {
+            Self::RegenerateSwipe { target_id, .. } | Self::ContinueAppend { target_id, .. } => {
+                Some(*target_id)
+            }
+            Self::AppendNew | Self::Impersonate => None,
+        }
+    }
+
+    fn target_message_index(&self) -> Option<usize> {
+        match self {
+            Self::RegenerateSwipe { target_index, .. }
+            | Self::ContinueAppend { target_index, .. } => Some(*target_index),
+            Self::AppendNew | Self::Impersonate => None,
+        }
+    }
+
+    fn target_swipe_index(&self) -> Option<usize> {
+        match self {
+            Self::RegenerateSwipe {
+                existing_swipes, ..
+            } => Some(*existing_swipes),
+            _ => None,
+        }
+    }
+}
+
+/// Strictly resolves generation behavior from the physical tail message (`messages.last()`)
+/// so we never jump across a user turn to overwrite an earlier assistant message or greeting `#0`.
+fn resolve_generation_action(
+    mode: &str,
+    messages: &[StoredMessage],
+) -> Result<ResolvedGenerationAction, String> {
+    match mode {
+        "impersonate" => Ok(ResolvedGenerationAction::Impersonate),
+        "regenerate" => {
+            let Some(tail) = messages.last() else {
+                return Ok(ResolvedGenerationAction::AppendNew);
+            };
+            if tail.role != "assistant" {
+                // Tail is a user (or system) message — e.g. right after deleting the last AI floor:
+                // generate a brand-new assistant floor below it instead of mutating an earlier floor.
+                return Ok(ResolvedGenerationAction::AppendNew);
+            }
+            if messages.len() == 1 {
+                // Pristine greeting-only chat (`#0`): forbid overwriting opening greeting.
+                return Err(
+                    "当前仅包含开场白 (#0)，已禁止覆盖开场白；如有多条备选开场白请点击 < / > 切换，或先发送消息后再重新生成。"
+                        .to_string(),
+                );
+            }
+            Ok(ResolvedGenerationAction::RegenerateSwipe {
+                target_id: tail.id,
+                target_index: messages.len() - 1,
+                existing_swipes: tail.swipes.len().max(1),
+            })
+        }
+        "continue" => {
+            let Some(tail) = messages.last() else {
+                return Ok(ResolvedGenerationAction::AppendNew);
+            };
+            if tail.role != "assistant" {
+                // Tail is a user (or system) message (e.g. user deleted an unsatisfactory AI reply
+                // and clicked Continue): generate a brand-new assistant reply floor cleanly.
+                return Ok(ResolvedGenerationAction::AppendNew);
+            }
+            Ok(ResolvedGenerationAction::ContinueAppend {
+                target_id: tail.id,
+                target_index: messages.len() - 1,
+                existing_content: tail.content.clone(),
+                existing_reasoning: tail.reasoning.clone(),
+            })
+        }
+        _ => Ok(ResolvedGenerationAction::AppendNew),
+    }
+}
+
 struct PreparedPromptBundle {
     assembled: AssembledPrompt,
     preset: ChatCompletionPreset,
     char_name: String,
     user_name: String,
-    last_assistant_id: Option<i64>,
-    last_assistant_content: String,
+    action: ResolvedGenerationAction,
 }
 
 fn build_prompt_bundle(
@@ -493,24 +600,17 @@ fn build_prompt_bundle(
         }
     }
 
-    let last_assistant = chat
-        .messages
-        .iter()
-        .rev()
-        .find(|m| m.role == "assistant")
-        .cloned();
+    let action = resolve_generation_action(&params.mode, &chat.messages)?;
 
-    // For `regenerate`, exclude the last assistant turn from prompt history so the model writes a fresh swipe.
+    // For in-place `RegenerateSwipe`, exclude ONLY the physical tail assistant floor from prompt history
+    // so the model writes a fresh swipe for that exact floor. When `regenerate` fell back to `AppendNew`
+    // (because the tail is a user turn), keep ALL messages (including `#0` greeting) intact.
     let mut history_turns: Vec<ChatTurnInput> = chat
         .messages
         .iter()
-        .filter(|m| {
-            if params.mode == "regenerate"
-                && let Some(ref last_a) = last_assistant
-            {
-                return m.id != last_a.id;
-            }
-            true
+        .filter(|m| match action {
+            ResolvedGenerationAction::RegenerateSwipe { target_id, .. } => m.id != target_id,
+            _ => true,
         })
         .map(|m| ChatTurnInput {
             role: match m.role.as_str() {
@@ -524,7 +624,7 @@ fn build_prompt_bundle(
         })
         .collect();
 
-    if params.mode == "continue" {
+    if matches!(action, ResolvedGenerationAction::ContinueAppend { .. }) {
         let nudge = preset
             .continue_nudge_prompt
             .clone()
@@ -536,7 +636,7 @@ fn build_prompt_bundle(
             content: nudge,
             is_hidden: false,
         });
-    } else if params.mode == "impersonate" {
+    } else if matches!(action, ResolvedGenerationAction::Impersonate) {
         let imp = preset
             .impersonation_prompt
             .clone()
@@ -776,8 +876,7 @@ fn build_prompt_bundle(
         preset,
         char_name,
         user_name,
-        last_assistant_id: last_assistant.as_ref().map(|m| m.id),
-        last_assistant_content: last_assistant.map(|m| m.content).unwrap_or_default(),
+        action,
     })
 }
 
@@ -891,6 +990,10 @@ pub async fn stream_generate(
             "trimmed_messages": bundle.assembled.trimmed_messages,
             "triggered_worldinfo": bundle.assembled.triggered_worldinfo.len(),
             "mode": mode,
+            "action": bundle.action.as_wire_str(),
+            "target_message_id": bundle.action.target_message_id(),
+            "target_message_index": bundle.action.target_message_index(),
+            "target_swipe_index": bundle.action.target_swipe_index(),
             "char_name": bundle.char_name,
             "user_name": bundle.user_name,
         });
@@ -967,9 +1070,11 @@ pub async fn stream_generate(
         drop(llm_rx);
         cleanup_active(&active_gens, &chat_id);
 
-        // Persist completed (or partial aborted) assistant output unless in `impersonate` mode.
+        // Persist completed (or partial aborted) assistant output unless in `Impersonate` mode.
         let mut persisted_msg = None;
-        if mode != "impersonate" && (!text_acc.is_empty() || !reasoning_acc.is_empty()) {
+        if !matches!(bundle.action, ResolvedGenerationAction::Impersonate)
+            && (!text_acc.is_empty() || !reasoning_acc.is_empty())
+        {
             let reasoning_opt = if reasoning_acc.is_empty() {
                 None
             } else {
@@ -978,31 +1083,44 @@ pub async fn stream_generate(
             let chat_id_save = chat_id.clone();
             let char_name_save = bundle.char_name.clone();
             let text_save = text_acc.clone();
-            let mode_save = mode.clone();
-            let last_id = bundle.last_assistant_id;
-            let last_content = bundle.last_assistant_content.clone();
+            let action_save = bundle.action.clone();
 
-            let res = tokio::task::spawn_blocking(move || match (mode_save.as_str(), last_id) {
-                ("regenerate", Some(msg_id)) => storage.update_message(
-                    msg_id,
-                    None,
-                    Some(reasoning_opt),
-                    None,
-                    None,
-                    Some(text_save),
-                ),
-                ("continue", Some(msg_id)) => {
-                    let merged = format!("{last_content}{text_save}");
-                    storage.update_message(
-                        msg_id,
-                        Some(merged),
+            let res = tokio::task::spawn_blocking(move || match action_save {
+                ResolvedGenerationAction::RegenerateSwipe { target_id, .. } => storage
+                    .update_message(
+                        target_id,
+                        None,
                         Some(reasoning_opt),
+                        None,
+                        None,
+                        Some(text_save),
+                    ),
+                ResolvedGenerationAction::ContinueAppend {
+                    target_id,
+                    existing_content,
+                    existing_reasoning,
+                    ..
+                } => {
+                    let merged = format!("{existing_content}{text_save}");
+                    let merged_reasoning = match (
+                        existing_reasoning.filter(|s| !s.is_empty()),
+                        reasoning_opt,
+                    ) {
+                        (Some(old_r), Some(new_r)) => Some(format!("{old_r}\n\n---\n\n{new_r}")),
+                        (Some(old_r), None) => Some(old_r),
+                        (None, Some(new_r)) => Some(new_r),
+                        (None, None) => None,
+                    };
+                    storage.update_message(
+                        target_id,
+                        Some(merged),
+                        Some(merged_reasoning),
                         None,
                         None,
                         None,
                     )
                 }
-                _ => storage
+                ResolvedGenerationAction::AppendNew => storage
                     .append_message(
                         &chat_id_save,
                         "assistant",
@@ -1011,6 +1129,7 @@ pub async fn stream_generate(
                         reasoning_opt,
                     )
                     .map(Some),
+                ResolvedGenerationAction::Impersonate => Ok(None),
             })
             .await;
 
@@ -1022,6 +1141,8 @@ pub async fn stream_generate(
         let done_payload = json!({
             "aborted": aborted,
             "mode": mode,
+            "action": bundle.action.as_wire_str(),
+            "target_message_id": bundle.action.target_message_id(),
             "text": text_acc,
             "reasoning": reasoning_acc,
             "tool_calls": tool_calls_acc,
@@ -1117,5 +1238,110 @@ pub async fn generate_raw_completion(
 fn cleanup_active(active: &crate::ActiveGenerations, chat_id: &str) {
     if let Ok(mut map) = active.lock() {
         map.remove(chat_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_msg(id: i64, mes_index: i64, role: &str, content: &str, reasoning: Option<&str>) -> StoredMessage {
+        StoredMessage {
+            id,
+            chat_id: "c1".to_string(),
+            mes_index,
+            role: role.to_string(),
+            name: if role == "user" { "魔王" } else { "世界之魂" }.to_string(),
+            content: content.to_string(),
+            reasoning: reasoning.map(ToString::to_string),
+            is_hidden: false,
+            swipes: vec![content.to_string()],
+            swipe_id: 0,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn regenerate_on_tail_assistant_swipes_in_place() {
+        let msgs = vec![
+            mk_msg(10, 0, "assistant", "开场白", None),
+            mk_msg(11, 1, "user", "魔王降临", None),
+            mk_msg(12, 2, "assistant", "第一版回复", Some("思考1")),
+        ];
+        let action = resolve_generation_action("regenerate", &msgs).expect("should resolve");
+        assert_eq!(
+            action,
+            ResolvedGenerationAction::RegenerateSwipe {
+                target_id: 12,
+                target_index: 2,
+                existing_swipes: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn regenerate_after_deleting_tail_assistant_appends_new_floor_never_overwriting_greeting() {
+        // User deleted #2 -> chat now ends with #1 user turn
+        let msgs = vec![
+            mk_msg(10, 0, "assistant", "开场白", None),
+            mk_msg(11, 1, "user", "魔王降临", None),
+        ];
+        let action = resolve_generation_action("regenerate", &msgs).expect("should resolve");
+        assert_eq!(action, ResolvedGenerationAction::AppendNew);
+    }
+
+    #[test]
+    fn regenerate_forbids_overwriting_pristine_opening_greeting() {
+        let msgs = vec![mk_msg(10, 0, "assistant", "开场白", None)];
+        let err = resolve_generation_action("regenerate", &msgs)
+            .expect_err("pristine greeting #0 must be protected");
+        assert!(err.contains("开场白"));
+    }
+
+    #[test]
+    fn continue_on_tail_assistant_appends_in_place_and_keeps_reasoning() {
+        let msgs = vec![
+            mk_msg(10, 0, "assistant", "开场白", None),
+            mk_msg(11, 1, "user", "魔王降临", None),
+            mk_msg(12, 2, "assistant", "前半段正文", Some("原思考")),
+        ];
+        let action = resolve_generation_action("continue", &msgs).expect("should resolve");
+        assert_eq!(
+            action,
+            ResolvedGenerationAction::ContinueAppend {
+                target_id: 12,
+                target_index: 2,
+                existing_content: "前半段正文".to_string(),
+                existing_reasoning: Some("原思考".to_string()),
+            }
+        );
+    }
+
+    #[test]
+    fn continue_after_deleting_tail_assistant_appends_new_floor_never_mutating_greeting() {
+        let msgs = vec![
+            mk_msg(10, 0, "assistant", "开场白", None),
+            mk_msg(11, 1, "user", "魔王降临", None),
+        ];
+        let action = resolve_generation_action("continue", &msgs).expect("should resolve");
+        assert_eq!(action, ResolvedGenerationAction::AppendNew);
+    }
+
+    #[test]
+    fn impersonate_and_empty_chat_resolve_cleanly() {
+        let msgs = vec![mk_msg(10, 0, "assistant", "开场白", None)];
+        assert_eq!(
+            resolve_generation_action("impersonate", &msgs).unwrap(),
+            ResolvedGenerationAction::Impersonate
+        );
+        assert_eq!(
+            resolve_generation_action("regenerate", &[]).unwrap(),
+            ResolvedGenerationAction::AppendNew
+        );
+        assert_eq!(
+            resolve_generation_action("continue", &[]).unwrap(),
+            ResolvedGenerationAction::AppendNew
+        );
     }
 }

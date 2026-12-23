@@ -12,13 +12,23 @@
 param(
     [string]$PreloadFrom = '',
     [switch]$BuildBoth,
-    [switch]$SkipFrontendBuild
+    [switch]$SkipFrontendBuild,
+    [string]$Version = '',
+    [switch]$BumpPatch
 )
 
 $ErrorActionPreference = 'Stop'
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $ProjectRoot
+
+if (-not [string]::IsNullOrWhiteSpace($Version)) {
+    & (Join-Path $PSScriptRoot 'bump-version.ps1') -Version $Version
+} elseif ($BumpPatch) {
+    & (Join-Path $PSScriptRoot 'bump-version.ps1') -Patch
+} else {
+    & (Join-Path $PSScriptRoot 'bump-version.ps1') -SyncOnly
+}
 
 . (Join-Path $PSScriptRoot 'use-android.ps1')
 
@@ -125,6 +135,18 @@ function Find-LatestBuiltApk() {
     return $apk
 }
 
+function Verify-ApkVersion([string]$ApkPath) {
+    if (-not $env:ANDROID_HOME) { return }
+    $aapt2 = Get-ChildItem -Path (Join-Path $env:ANDROID_HOME 'build-tools') -Recurse -Filter 'aapt2.exe' -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending |
+        Select-Object -First 1
+    if (-not $aapt2) { return }
+    $badging = & $aapt2.FullName dump badging $ApkPath 2>$null | Select-Object -First 1
+    if ($badging) {
+        Write-Host "  APK Manifest -> $badging" -ForegroundColor DarkCyan
+    }
+}
+
 try {
     if (-not $SkipFrontendBuild) {
         Write-Host "1/4 Building frontend production bundle..." -ForegroundColor Cyan
@@ -164,7 +186,11 @@ try {
     }
 
     Write-Host "4/4 Final Android APK artifacts:" -ForegroundColor Green
-    Get-ChildItem $DistDir -Filter '*.apk' | Select-Object FullName, @{N='MB';E={[math]::Round($_.Length/1MB,2)}}, LastWriteTime | Format-Table -AutoSize
+    $apks = Get-ChildItem $DistDir -Filter '*.apk'
+    $apks | Select-Object FullName, @{N='MB';E={[math]::Round($_.Length/1MB,2)}}, LastWriteTime | Format-Table -AutoSize
+    foreach ($apk in $apks) {
+        Verify-ApkVersion -ApkPath $apk.FullName
+    }
 } finally {
     # Always delete transient preload.zip from Android assets so user data never lingers in repo
     if (Test-Path $PreloadZipPath) {

@@ -15,6 +15,7 @@ export type ProviderKind =
 export type PromptRole = 'system' | 'user' | 'assistant';
 export type TokenizerKind = 'cl100k_base' | 'o200k_base' | 'char_estimate';
 export type GenerateMode = 'normal' | 'regenerate' | 'continue' | 'impersonate';
+export type StreamingAction = 'append' | 'regenerate_swipe' | 'continue_append' | 'impersonate';
 
 export interface SecretMask {
   id: string;
@@ -596,12 +597,20 @@ export const api = {
 };
 
 export interface StreamCallbacks {
-  onMeta?: (meta: Record<string, unknown>) => void;
+  onMeta?: (meta: {
+    action?: StreamingAction;
+    target_message_id?: number | null;
+    target_message_index?: number | null;
+    target_swipe_index?: number | null;
+    [key: string]: unknown;
+  }) => void;
   onToken?: (delta: string) => void;
   onReasoning?: (delta: string) => void;
   onDone?: (payload: {
     aborted: boolean;
     mode: GenerateMode;
+    action?: StreamingAction;
+    target_message_id?: number | null;
     text: string;
     reasoning: string;
     tool_calls?: ToolCallEvent[];
@@ -671,8 +680,12 @@ export async function streamGenerateChat(
           parsed as {
             aborted: boolean;
             mode: GenerateMode;
+            action?: StreamingAction;
+            target_message_id?: number | null;
             text: string;
             reasoning: string;
+            tool_calls?: ToolCallEvent[];
+            logprobs?: TokenLogprob[];
             message: StoredMessage | null;
           },
         );

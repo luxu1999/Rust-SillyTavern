@@ -1,9 +1,21 @@
 # Build a standalone portable Windows Release executable (`dist-win/Rust-SillyTavern.exe`)
 # with the entire React frontend embedded inside the binary.
+param(
+    [string]$Version = '',
+    [switch]$BumpPatch
+)
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $ProjectRoot
 try {
+    if (-not [string]::IsNullOrWhiteSpace($Version)) {
+        & (Join-Path $PSScriptRoot 'bump-version.ps1') -Version $Version
+    } elseif ($BumpPatch) {
+        & (Join-Path $PSScriptRoot 'bump-version.ps1') -Patch
+    } else {
+        & (Join-Path $PSScriptRoot 'bump-version.ps1') -SyncOnly
+    }
+
     . .\scripts\use-rust.ps1
 
     Write-Host "1/3 Building frontend bundle..." -ForegroundColor Cyan

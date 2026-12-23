@@ -931,14 +931,20 @@ impl Storage {
 
             if !initial_greetings.is_empty() {
                 let first = initial_greetings[0].clone();
+                let send_iso = Utc::now().to_rfc3339();
+                let swipe_info: Vec<Value> = initial_greetings
+                    .iter()
+                    .map(|_| make_swipe_info_entry(Some(&send_iso), None))
+                    .collect();
                 let line = ChatMessageLine {
                     name: character_name.to_string(),
                     is_user: false,
                     is_system: false,
-                    send_date: Some(Value::String(Utc::now().to_rfc3339())),
+                    send_date: Some(Value::String(send_iso)),
                     mes: first.clone(),
                     swipes: Some(initial_greetings.clone()),
                     swipe_id: Some(0),
+                    swipe_info: Some(swipe_info),
                     ..Default::default()
                 };
                 let swipes_json = serde_json::to_string(&initial_greetings)?;
@@ -1067,8 +1073,10 @@ impl Storage {
                     line.swipes = Some(swipes);
                     line.swipe_id = Some(swipe_id);
                 }
-                if let Some(r) = reasoning {
+                if let Some(r) = reasoning.filter(|s| !s.is_empty()) {
                     line.extra.insert("reasoning".to_string(), Value::String(r));
+                } else {
+                    line.extra.remove("reasoning");
                 }
                 messages.push(line);
             }
@@ -1201,16 +1209,22 @@ impl Storage {
                     |row| row.get(0),
                 )?;
 
+            let reasoning = reasoning.filter(|s| !s.is_empty());
             let swipes = vec![content.to_string()];
             let swipes_json = serde_json::to_string(&swipes)?;
+            let send_iso = Utc::now().to_rfc3339();
             let mut line = ChatMessageLine {
                 name: name.to_string(),
                 is_user: role == "user",
                 is_system: role == "system",
-                send_date: Some(Value::String(Utc::now().to_rfc3339())),
+                send_date: Some(Value::String(send_iso.clone())),
                 mes: content.to_string(),
                 swipes: Some(swipes.clone()),
                 swipe_id: Some(0),
+                swipe_info: Some(vec![make_swipe_info_entry(
+                    Some(&send_iso),
+                    reasoning.as_deref(),
+                )]),
                 ..Default::default()
             };
             if let Some(ref r) = reasoning {
@@ -1263,16 +1277,17 @@ impl Storage {
         &self,
         message_id: i64,
         content: Option<String>,
-        reasoning: Option<Option<String>>,
+        mut reasoning: Option<Option<String>>,
         is_hidden: Option<bool>,
         swipe_id: Option<usize>,
         push_swipe: Option<String>,
     ) -> StorageResult<Option<StoredMessage>> {
         let now = Utc::now().timestamp();
+        let now_iso = Utc::now().to_rfc3339();
         self.with_conn(|conn| {
             let row = conn
                 .query_row(
-                    "SELECT chat_id, mes_index, role, name, content, reasoning, is_hidden, swipes_json, swipe_id, created_at
+                    "SELECT chat_id, mes_index, role, name, content, reasoning, is_hidden, swipes_json, swipe_id, extra_json, created_at
                      FROM messages WHERE id = ?1",
                     params![message_id],
                     |row| {
@@ -1286,13 +1301,14 @@ impl Storage {
                             row.get::<_, i64>(6)? != 0,
                             row.get::<_, String>(7)?,
                             row.get::<_, i64>(8)? as usize,
-                            row.get::<_, i64>(9)?,
+                            row.get::<_, String>(9)?,
+                            row.get::<_, i64>(10)?,
                         ))
                     },
                 )
                 .optional()?;
 
-            let Some((chat_id, mes_index, role, name, mut cur_content, mut cur_reasoning, mut cur_hidden, swipes_raw, mut cur_swipe_id, created_at)) = row else {
+            let Some((chat_id, mes_index, role, name, mut cur_content, mut cur_reasoning, mut cur_hidden, swipes_raw, mut cur_swipe_id, extra_raw, created_at)) = row else {
                 return Ok(None);
             };
 
@@ -1301,15 +1317,45 @@ impl Storage {
                 .filter(|v: &Vec<String>| !v.is_empty())
                 .unwrap_or_else(|| vec![cur_content.clone()]);
 
+            let mut line: ChatMessageLine =
+                serde_json::from_str(&extra_raw).unwrap_or_default();
+            let mut swipe_info = line.swipe_info.take().unwrap_or_default();
+            let had_swipe_info = !swipe_info.is_empty();
+            while swipe_info.len() < swipes.len() {
+                swipe_info.push(make_swipe_info_entry(None, None));
+            }
+            if cur_swipe_id >= swipes.len() {
+                cur_swipe_id = swipes.len().saturating_sub(1);
+            }
+            // Backfill active swipe's reasoning before mutating/switching so legacy rows
+            // created prior to per-swipe `swipe_info` preserve their original reasoning cleanly.
+            if (!had_swipe_info || get_swipe_info_reasoning(&swipe_info[cur_swipe_id]).is_none())
+                && let Some(ref existing_r) = cur_reasoning
+                && !existing_r.is_empty()
+            {
+                set_swipe_info_reasoning(&mut swipe_info[cur_swipe_id], Some(existing_r));
+            }
+
             if let Some(new_swipe) = push_swipe {
                 swipes.push(new_swipe.clone());
                 cur_swipe_id = swipes.len() - 1;
                 cur_content = new_swipe;
+                // A newly pushed swipe owns its own reasoning slot and never inherits the prior swipe's reasoning.
+                cur_reasoning = reasoning
+                    .take()
+                    .flatten()
+                    .filter(|s| !s.is_empty());
+                swipe_info.push(make_swipe_info_entry(
+                    Some(&now_iso),
+                    cur_reasoning.as_deref(),
+                ));
             } else if let Some(target_idx) = swipe_id
                 && target_idx < swipes.len()
             {
                 cur_swipe_id = target_idx;
                 cur_content = swipes[target_idx].clone();
+                // Restore the exact reasoning stored for the target swipe (None if that swipe had none).
+                cur_reasoning = get_swipe_info_reasoning(&swipe_info[target_idx]);
             }
 
             if let Some(new_content) = content {
@@ -1318,26 +1364,53 @@ impl Storage {
                     swipes[cur_swipe_id] = new_content;
                 } else {
                     swipes.push(new_content);
+                    swipe_info.push(make_swipe_info_entry(
+                        Some(&now_iso),
+                        cur_reasoning.as_deref(),
+                    ));
                     cur_swipe_id = swipes.len() - 1;
                 }
             }
 
             if let Some(new_reasoning) = reasoning {
-                cur_reasoning = new_reasoning;
+                cur_reasoning = new_reasoning.filter(|s| !s.is_empty());
+                while swipe_info.len() <= cur_swipe_id {
+                    swipe_info.push(make_swipe_info_entry(None, None));
+                }
+                set_swipe_info_reasoning(
+                    &mut swipe_info[cur_swipe_id],
+                    cur_reasoning.as_deref(),
+                );
             }
             if let Some(new_hidden) = is_hidden {
                 cur_hidden = new_hidden;
             }
 
+            line.name = name.clone();
+            line.mes = cur_content.clone();
+            line.is_user = role == "user";
+            line.is_system = cur_hidden || role == "system";
+            line.swipes = Some(swipes.clone());
+            line.swipe_id = Some(cur_swipe_id);
+            line.swipe_info = Some(swipe_info);
+            if let Some(ref r) = cur_reasoning {
+                line.extra
+                    .insert("reasoning".to_string(), Value::String(r.clone()));
+            } else {
+                line.extra.remove("reasoning");
+            }
+
             let swipes_json = serde_json::to_string(&swipes)?;
+            let extra_json = serde_json::to_string(&line)?;
             conn.execute(
-                "UPDATE messages SET content = ?1, reasoning = ?2, is_hidden = ?3, swipes_json = ?4, swipe_id = ?5, updated_at = ?6 WHERE id = ?7",
+                "UPDATE messages SET content = ?1, reasoning = ?2, is_hidden = ?3, swipes_json = ?4, swipe_id = ?5, extra_json = ?6, updated_at = ?7 WHERE id = ?8",
                 params![
                     &cur_content,
                     &cur_reasoning,
                     i64::from(cur_hidden),
                     &swipes_json,
                     cur_swipe_id as i64,
+                    &extra_json,
                     now,
                     message_id
                 ],
@@ -1409,5 +1482,48 @@ impl Storage {
             }
             Ok(out)
         })
+    }
+}
+
+fn make_swipe_info_entry(send_date: Option<&str>, reasoning: Option<&str>) -> Value {
+    let mut extra = Map::new();
+    if let Some(r) = reasoning.filter(|s| !s.is_empty()) {
+        extra.insert("reasoning".to_string(), Value::String(r.to_string()));
+    }
+    let mut obj = Map::new();
+    if let Some(d) = send_date {
+        obj.insert("send_date".to_string(), Value::String(d.to_string()));
+    }
+    obj.insert("extra".to_string(), Value::Object(extra));
+    Value::Object(obj)
+}
+
+fn get_swipe_info_reasoning(entry: &Value) -> Option<String> {
+    entry
+        .get("extra")
+        .and_then(|e| e.get("reasoning"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+}
+
+fn set_swipe_info_reasoning(entry: &mut Value, reasoning: Option<&str>) {
+    if !entry.is_object() {
+        *entry = serde_json::json!({ "extra": {} });
+    }
+    if let Some(obj) = entry.as_object_mut() {
+        if !obj.get("extra").is_some_and(Value::is_object) {
+            obj.insert("extra".to_string(), Value::Object(Map::new()));
+        }
+        if let Some(extra) = obj.get_mut("extra").and_then(Value::as_object_mut) {
+            match reasoning.filter(|s| !s.is_empty()) {
+                Some(r) => {
+                    extra.insert("reasoning".to_string(), Value::String(r.to_string()));
+                }
+                None => {
+                    extra.remove("reasoning");
+                }
+            }
+        }
     }
 }

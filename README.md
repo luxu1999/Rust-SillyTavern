@@ -21,10 +21,10 @@
 
 > 仓库仅发布**纯净版安装包**（不含任何个人预设、世界书、角色卡、聊天记录或 API 密钥），开箱即用。完整版本变更见 [CHANGELOG.md](./CHANGELOG.md)。
 
-| 平台 / Platform | 安装包 / Binary | 大小 / Size | 说明 / Notes |
-| :--- | :--- | ---: | :--- |
-| **Windows (x64)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | 34.09 MB | 独立便携版，双击即用（无需 Node.js / Git） |
-| **Android (ARM64)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.66 MB | 纯净安装包，支持自适应全面屏与覆盖升级保留数据 |
+| 平台 / Platform | 安装包 / Binary | 版本 / Version | 大小 / Size | 说明 / Notes |
+| :--- | :--- | :--- | ---: | :--- |
+| **Windows (x64)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | `v0.5.6` | 34.09 MB | 独立便携版，双击即用（无需 Node.js / Git） |
+| **Android (ARM64)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | `v0.5.6` (`5006`) | 33.68 MB | 纯净安装包，版本号随发版递增，支持自适应全面屏与覆盖升级保留数据 |
 
 ---
 

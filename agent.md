@@ -366,7 +366,8 @@ D:\GAME\Rust-SillyTavern\
 
 1. **强制更新 `CHANGELOG.md`**：
    - 每次推送都必须在 [CHANGELOG.md](./CHANGELOG.md) 顶部清晰记录本次更新的日期、版本号/提交说明，并分类写明：**新增功能（Added）**、**修复问题（Fixed）**、**体验/性能优化（Improved）** 与 **使用/升级注意事项**。
-2. **安装包发布核验与版本标签**：
+2. **安装包发布核验与版本号同步**：
+   - 每次打包或发布新版本前，**必须先运行 `.\scripts\bump-version.ps1 <X.Y.Z>`（或 `-Patch`）**，统一同步更新 `Cargo.toml`、`src-tauri/tauri.conf.json`、`frontend/package.json` 以及 Android `tauri.properties`（`versionName` 与递增 `versionCode`），确保 `.apk` 安装界面、`.exe` 版本信息、`/api/health`、`CHANGELOG.md` 与 Git Tag 版本号完全一致。
    - 若本次更新重新打包了桌面端或安卓端，**仅允许推送纯净版** `dist-win/Rust-SillyTavern.exe` 与 `dist-android/Rust-SillyTavern-arm64.apk`；推送前必须确认 `*-preloaded.apk` 处于 `.gitignore` 忽略状态且纯净 `.apk` 内无任何 `preload.zip`、数据库或 API 密钥。
    - 同步刷新 `CHANGELOG.md` 中的安装包体积与 `SHA-256` 校验值、同步更新 `README.md` 顶部的预编译下载表，并打上递增的语义化 Git Tag（如 `v0.5.5` → `v0.5.6`）执行 `git push origin main --tags`。
 3. **私人云盘同步**：

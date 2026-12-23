@@ -13,8 +13,10 @@ import {
   type StoredCharacterSummary,
   type StoredChatDetail,
   type StoredChatSummary,
+  type StoredMessage,
   type StoredPresetSummary,
   type StoredWorldbookSummary,
+  type StreamingAction,
   type TokenizerKind,
 } from '@/api/client';
 import { m3Api } from '@/api/m3Client';
@@ -54,9 +56,13 @@ interface AppDataState {
 
   // Streaming & Prompt Inspector
   isGenerating: boolean;
+  isAborting: boolean;
   streamingText: string;
   streamingReasoning: string;
   streamingMode: GenerateMode | null;
+  streamingAction: StreamingAction | null;
+  streamingTargetMessageId: number | null;
+  streamingTargetSwipeIndex: number | null;
   lastError: string | null;
   impersonateDraft: string | null;
   promptPreview: AssembledPrompt | null;
@@ -89,6 +95,7 @@ interface AppDataState {
   sendUserMessageAndGenerate: (text: string) => Promise<void>;
   runGenerate: (mode: GenerateMode, speakerCharacterId?: string) => Promise<void>;
   abortActiveGeneration: () => Promise<void>;
+  replaceMessageInActiveChat: (updated: StoredMessage) => void;
   clearImpersonateDraft: () => void;
   clearError: () => void;
 
@@ -109,6 +116,14 @@ const DEFAULT_AUTHOR_NOTE: AuthorNoteConfig = {
 };
 
 let activeAbortController: AbortController | null = null;
+let abortFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearAbortFallbackTimer() {
+  if (abortFallbackTimer !== null) {
+    clearTimeout(abortFallbackTimer);
+    abortFallbackTimer = null;
+  }
+}
 
 function notifyAndroidKeepAlive(active: boolean, label?: string) {
   const bridge = (
@@ -146,9 +161,13 @@ export const useAppStore = create<AppDataState>((set, get) => ({
   connection: DEFAULT_CONNECTION,
 
   isGenerating: false,
+  isAborting: false,
   streamingText: '',
   streamingReasoning: '',
   streamingMode: null,
+  streamingAction: null,
+  streamingTargetMessageId: null,
+  streamingTargetSwipeIndex: null,
   lastError: null,
   impersonateDraft: null,
   promptPreview: null,
@@ -469,20 +488,69 @@ export const useAppStore = create<AppDataState>((set, get) => ({
     const chat = state.activeChat;
     if (!chat || state.isGenerating) return;
 
+    // Resolve exact target floor from the physical tail message (`messages[messages.length - 1]`),
+    // mirroring the backend state machine so in-place streaming starts immediately with zero flicker.
+    const msgs = chat.messages;
+    const lastMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
+    let initialAction: StreamingAction = 'append';
+    let targetMessageId: number | null = null;
+    let targetSwipeIndex: number | null = null;
+
+    if (mode === 'impersonate') {
+      initialAction = 'impersonate';
+    } else if (mode === 'regenerate') {
+      if (lastMsg && lastMsg.role === 'assistant') {
+        if (msgs.length === 1) {
+          const hasAltGreetings = (lastMsg.swipes?.length ?? 1) > 1;
+          useM2Store
+            .getState()
+            .showToast(
+              hasAltGreetings
+                ? '当前仅包含开场白 (#0)，已禁止覆盖；请点击消息右上角的 < / > 切换备选开场白，或先发送消息后再重新生成。'
+                : '当前仅包含开场白 (#0)，已禁止覆盖开场白；请先发送消息后再使用重新生成。',
+              'info',
+            );
+          return;
+        }
+        initialAction = 'regenerate_swipe';
+        targetMessageId = lastMsg.id;
+        targetSwipeIndex = Math.max(1, lastMsg.swipes?.length ?? 1);
+      } else {
+        // Tail is a user/system message (e.g. right after deleting the latest AI floor):
+        // generate a brand-new assistant reply floor below it instead of overwriting an earlier floor.
+        initialAction = 'append';
+      }
+    } else if (mode === 'continue') {
+      if (lastMsg && lastMsg.role === 'assistant') {
+        initialAction = 'continue_append';
+        targetMessageId = lastMsg.id;
+      } else {
+        // Tail is a user/system message (e.g. deleted unsatisfactory reply and clicked Continue):
+        // generate a fresh assistant reply floor cleanly.
+        initialAction = 'append';
+      }
+    }
+
     const m3State = useM3Store.getState();
     const imageAttachments = m3State.pendingImages;
     const textAttachments = m3State.pendingDocs;
     const activeGroupId = m3State.activeGroupId;
     const extensionPrompts = getActiveExtensionPrompts();
 
+    clearAbortFallbackTimer();
     activeAbortController?.abort();
     activeAbortController = new AbortController();
 
     set({
       isGenerating: true,
+      isAborting: false,
       streamingText: '',
       streamingReasoning: '',
       streamingMode: mode,
+      streamingAction: initialAction,
+      streamingTargetMessageId: targetMessageId,
+      streamingTargetSwipeIndex: targetSwipeIndex,
+      ...(initialAction === 'impersonate' ? { impersonateDraft: '' } : {}),
       lastError: null,
     });
     if (imageAttachments.length > 0 || textAttachments.length > 0) {
@@ -553,29 +621,75 @@ export const useAppStore = create<AppDataState>((set, get) => ({
         llm,
       },
       {
+        onMeta: (meta) => {
+          const serverAction = meta.action;
+          if (
+            serverAction === 'append' ||
+            serverAction === 'regenerate_swipe' ||
+            serverAction === 'continue_append' ||
+            serverAction === 'impersonate'
+          ) {
+            set({
+              streamingAction: serverAction,
+              streamingTargetMessageId:
+                typeof meta.target_message_id === 'number' ? meta.target_message_id : null,
+              streamingTargetSwipeIndex:
+                typeof meta.target_swipe_index === 'number' ? meta.target_swipe_index : null,
+            });
+          }
+        },
         onToken: (delta) => {
-          set((s) => ({ streamingText: s.streamingText + delta }));
+          set((s) => {
+            const nextText = s.streamingText + delta;
+            if (s.streamingAction === 'impersonate') {
+              return { streamingText: nextText, impersonateDraft: nextText };
+            }
+            return { streamingText: nextText };
+          });
         },
         onReasoning: (delta) => {
           set((s) => ({ streamingReasoning: s.streamingReasoning + delta }));
         },
         onDone: (payload) => {
+          clearAbortFallbackTimer();
+          activeAbortController = null;
           notifyAndroidKeepAlive(false);
-          if (payload.mode === 'impersonate') {
+          const resolvedAction = payload.action ?? get().streamingAction;
+          if (payload.mode === 'impersonate' || resolvedAction === 'impersonate') {
+            const finalDraft = payload.text || get().streamingText;
             set({
               isGenerating: false,
+              isAborting: false,
               streamingText: '',
               streamingReasoning: '',
               streamingMode: null,
-              impersonateDraft: payload.text,
+              streamingAction: null,
+              streamingTargetMessageId: null,
+              streamingTargetSwipeIndex: null,
+              impersonateDraft: finalDraft,
             });
-            void stEventSource.emit(ST_EVENT_TYPES.GENERATION_ENDED, 0);
+            void stEventSource.emit(ST_EVENT_TYPES.IMPERSONATE_READY, finalDraft);
+            void stEventSource.emit(
+              payload.aborted ? ST_EVENT_TYPES.GENERATION_STOPPED : ST_EVENT_TYPES.GENERATION_ENDED,
+              0,
+            );
             return;
           }
           if (payload.message) {
             const savedMsg = payload.message;
             set((s) => {
-              if (!s.activeChat) return { isGenerating: false };
+              if (!s.activeChat) {
+                return {
+                  isGenerating: false,
+                  isAborting: false,
+                  streamingText: '',
+                  streamingReasoning: '',
+                  streamingMode: null,
+                  streamingAction: null,
+                  streamingTargetMessageId: null,
+                  streamingTargetSwipeIndex: null,
+                };
+              }
               const exists = s.activeChat.messages.some((m) => m.id === savedMsg.id);
               const nextMessages = exists
                 ? s.activeChat.messages.map((m) => (m.id === savedMsg.id ? savedMsg : m))
@@ -583,43 +697,66 @@ export const useAppStore = create<AppDataState>((set, get) => ({
               return {
                 activeChat: { ...s.activeChat, messages: nextMessages },
                 isGenerating: false,
+                isAborting: false,
                 streamingText: '',
                 streamingReasoning: '',
                 streamingMode: null,
+                streamingAction: null,
+                streamingTargetMessageId: null,
+                streamingTargetSwipeIndex: null,
               };
             });
             void get().refreshChats();
             const m4After = useM4Store.getState();
             m4After.setLastDiagnostics(payload.logprobs ?? [], payload.tool_calls ?? []);
-            if (m4After.expressionsEnabled && savedMsg.content) {
+            if (!payload.aborted && m4After.expressionsEnabled && savedMsg.content) {
               void m4After.detectEmotionForText(savedMsg.content);
             }
-            if (m4After.ttsConfig.autoSpeak && savedMsg.content) {
+            if (!payload.aborted && m4After.ttsConfig.autoSpeak && savedMsg.content) {
               void m4After.speakText(savedMsg.content);
             }
             const savedArrayIndex = Math.max(
               0,
-              (get().activeChat?.messages.findIndex((m) => m.id === savedMsg.id) ?? 0),
+              get().activeChat?.messages.findIndex((m) => m.id === savedMsg.id) ?? 0,
             );
+            if (resolvedAction === 'regenerate_swipe') {
+              void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_SWIPED, savedArrayIndex);
+            }
             void stEventSource.emit(ST_EVENT_TYPES.MESSAGE_RECEIVED, savedArrayIndex);
-            void stEventSource.emit(ST_EVENT_TYPES.GENERATION_ENDED, savedArrayIndex);
+            void stEventSource.emit(
+              payload.aborted ? ST_EVENT_TYPES.GENERATION_STOPPED : ST_EVENT_TYPES.GENERATION_ENDED,
+              savedArrayIndex,
+            );
           } else {
             set({
               isGenerating: false,
+              isAborting: false,
               streamingText: '',
               streamingReasoning: '',
               streamingMode: null,
+              streamingAction: null,
+              streamingTargetMessageId: null,
+              streamingTargetSwipeIndex: null,
             });
-            void stEventSource.emit(ST_EVENT_TYPES.GENERATION_ENDED, 0);
+            void stEventSource.emit(
+              payload.aborted ? ST_EVENT_TYPES.GENERATION_STOPPED : ST_EVENT_TYPES.GENERATION_ENDED,
+              0,
+            );
           }
         },
         onError: (error) => {
+          clearAbortFallbackTimer();
+          activeAbortController = null;
           notifyAndroidKeepAlive(false);
           set({
             isGenerating: false,
+            isAborting: false,
             streamingText: '',
             streamingReasoning: '',
             streamingMode: null,
+            streamingAction: null,
+            streamingTargetMessageId: null,
+            streamingTargetSwipeIndex: null,
             lastError: error,
           });
           void stEventSource.emit(ST_EVENT_TYPES.GENERATION_ENDED, 0);
@@ -630,20 +767,72 @@ export const useAppStore = create<AppDataState>((set, get) => ({
   },
 
   abortActiveGeneration: async () => {
-    const chat = get().activeChat;
+    const state = get();
+    if (!state.isGenerating || state.isAborting) return;
+    const chat = state.activeChat;
+    const actionAtAbort = state.streamingAction;
+    const partialText = state.streamingText;
+
+    set({ isAborting: true });
+
+    // Ask backend to stop cleanly FIRST so it persists any partial text/reasoning and sends `done`
+    // over the still-open SSE stream, keeping frontend and SQLite 100% synchronized.
+    let backendSignaled = false;
     if (chat) {
       try {
-        await api.abortGeneration(chat.id);
+        const res = await api.abortGeneration(chat.id);
+        backendSignaled = Boolean(res.aborted);
       } catch {
-        // ignore network error on abort
+        backendSignaled = false;
       }
     }
-    activeAbortController?.abort();
-    activeAbortController = null;
-    notifyAndroidKeepAlive(false);
-    set({ isGenerating: false, streamingMode: null });
-    void stEventSource.emit(ST_EVENT_TYPES.GENERATION_STOPPED);
+
+    const forceFinalizeAbort = () => {
+      clearAbortFallbackTimer();
+      activeAbortController?.abort();
+      activeAbortController = null;
+      notifyAndroidKeepAlive(false);
+      const stillGenerating = get().isGenerating;
+      if (!stillGenerating) return;
+      set((s) => ({
+        isGenerating: false,
+        isAborting: false,
+        streamingText: '',
+        streamingReasoning: '',
+        streamingMode: null,
+        streamingAction: null,
+        streamingTargetMessageId: null,
+        streamingTargetSwipeIndex: null,
+        ...(actionAtAbort === 'impersonate' && (s.streamingText || partialText)
+          ? { impersonateDraft: s.streamingText || partialText }
+          : {}),
+      }));
+      void stEventSource.emit(ST_EVENT_TYPES.GENERATION_STOPPED);
+      if (chat && actionAtAbort !== 'impersonate') {
+        void get().openChat(chat.id);
+      }
+    };
+
+    if (!backendSignaled) {
+      forceFinalizeAbort();
+      return;
+    }
+
+    // Wait briefly for backend's graceful `done` event; fall back to hard-abort + resync if stalled.
+    clearAbortFallbackTimer();
+    abortFallbackTimer = setTimeout(forceFinalizeAbort, 2000);
   },
+
+  replaceMessageInActiveChat: (updated) =>
+    set((s) => {
+      if (!s.activeChat) return {};
+      return {
+        activeChat: {
+          ...s.activeChat,
+          messages: s.activeChat.messages.map((m) => (m.id === updated.id ? updated : m)),
+        },
+      };
+    }),
 
   clearImpersonateDraft: () => set({ impersonateDraft: null }),
   clearError: () => set({ lastError: null }),
