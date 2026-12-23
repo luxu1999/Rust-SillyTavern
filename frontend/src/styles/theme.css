@@ -230,3 +230,24 @@ body,
     line-height: 1.35 !important;
   }
 }
+
+/* Desktop `.exe` keeps exact hover-to-reveal behavior untouched; Android `.apk` / touchscreens
+   (which have no mouse hover) keep recent-chat delete actions clearly visible and easy to tap. */
+.rst-touch-visible-action {
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.group:hover .rst-touch-visible-action,
+.rst-touch-visible-action:focus-visible {
+  opacity: 1;
+}
+@media (hover: none), (pointer: coarse) {
+  .rst-touch-visible-action {
+    opacity: 0.9 !important;
+    align-self: center;
+  }
+}
+html.rst-android .rst-touch-visible-action {
+  opacity: 0.9 !important;
+  align-self: center;
+}

@@ -197,6 +197,12 @@ export function ChatStage() {
   }, [draft]);
 
   useEffect(() => {
+    if (/Android/i.test(navigator.userAgent)) {
+      document.documentElement.classList.add('rst-android');
+    }
+  }, []);
+
+  useEffect(() => {
     if (impersonateDraft !== null) {
       setDraft(impersonateDraft);
       if (!isGenerating) {
@@ -497,7 +503,16 @@ export function ChatStage() {
   const handleSend = async () => {
     const trimmed = draft.trim();
     const hasAttach = pendingImages.length > 0 || pendingDocs.length > 0;
-    if ((!trimmed && !hasAttach) || isGenerating) return;
+    if (isGenerating) return;
+    if (!trimmed && !hasAttach) {
+      // Official SillyTavern empty-send contract (`sendTextareaMessage` -> `Generate('normal')`):
+      // Inside an active chat, pressing Send with an empty box generates a new AI reply floor
+      // directly without inserting a blank user turn (e.g. right after deleting the last AI reply).
+      if (!activeChat) return;
+      wasNearBottomRef.current = true;
+      await runGenerate('normal');
+      return;
+    }
     setDraft('');
 
     // Execute STscript pipeline when input begins with `/`
@@ -1288,10 +1303,19 @@ export function ChatStage() {
                           type="button"
                           title={zh ? '删除对话' : 'Delete chat'}
                           onClick={async () => {
+                            if (
+                              !window.confirm(
+                                zh
+                                  ? `确定删除聊天「${chat.title}」吗？`
+                                  : `Delete chat "${chat.title}"?`,
+                              )
+                            ) {
+                              return;
+                            }
                             await api.deleteChat(chat.id);
                             await refreshChats();
                           }}
-                          className="rounded p-1 text-[var(--rst-muted)] opacity-0 hover:bg-red-500/20 hover:text-red-400 group-hover:opacity-100"
+                          className="rst-touch-visible-action relative z-10 shrink-0 rounded p-1.5 text-[var(--rst-muted)] hover:bg-red-500/20 hover:text-red-400"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

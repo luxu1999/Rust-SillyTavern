@@ -8,6 +8,23 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.5.7] - 2026-12-23
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 便携版)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | 34.09 MB | `0.5.7` | `97E560583440B8EC30C1DBD5D121722454FDD79E186C9EA11697D7FCAAA38E51` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.68 MB | `0.5.7` (`versionCode=5007`) | `8E45680C2EC6568ECEA8CBE33B49B7A22D004907CD6C6EEE9353EE44136E1AA4` |
+
+### 🐛 修复 / Fixed
+- **对齐原版酒馆「空输入框点发送」行为**（[ChatStage.tsx](./frontend/src/components/ChatStage.tsx)）
+  - 进入聊天后，即使底部输入框为空（例如刚删掉最新一条 AI 回复、当前末尾为用户消息，或想让 AI 直接续接下一轮回复），点击发送按钮（`✈️`）或按回车不再无反应，而是与原版 SillyTavern `sendTextareaMessage()` 一致，直接触发生成一条新的 AI 回复楼层（不插入空白用户楼层）。
+- **修复 Android `.apk` 首页「最近聊天」列表右侧删除按钮不可见的问题**（[theme.css](./frontend/src/styles/theme.css)、[ChatStage.tsx](./frontend/src/components/ChatStage.tsx)）
+  - 通过 `@media (hover: none), (pointer: coarse)` 与 `html.rst-android` 仅在移动端触屏设备上常显删除按钮、垂直居中避开主题装饰图标并增加删除确认弹窗防误触；Windows `.exe` 桌面端完全保留原有的鼠标悬停显现效果。
+
+---
+
 ## [v0.5.6] - 2026-12-23
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
