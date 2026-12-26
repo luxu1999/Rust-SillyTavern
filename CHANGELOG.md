@@ -8,6 +8,27 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.5.9] - 2026-12-26
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 便携版)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | 34.11 MB | `0.5.9` | `1D828620E07120E49FFD104207B1230F4D43964D487C3093A5D40CDA4FE3545A` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.70 MB | `0.5.9` (`versionCode=5009`) | `F2E971DC617FD09695790A30250CADA1C042E08A8CE9F778C2FFF6E510169F41` |
+
+### 🐛 修复 / Fixed
+- **修复预设面板「+ 新增条目」点击后看不到输入区域的交互 Bug**（[AiConfigPanel.tsx](./frontend/src/features/presets/AiConfigPanel.tsx)）
+  - 原先新增条目被静默追加至百余条 Prompt Manager 滚动列表最底部，导致点击后画面除出现「保存修改」外无任何可见变化。
+  - 现改为点击「+ 新增条目」后直接在按钮正下方弹出高亮的「✨ 新建提示词条目」内联编辑表单并自动聚焦条目名称，可直接配置名称、角色、注入位置/深度 `@D`/权重、插入列表顶部或末尾及正文内容，并提供「✓ 确认添加并保存」「仅加入列表」「取消」按钮，彻底杜绝空白条目堆积与漏保存。
+- **修复生成启动阶段 `GENERATION_STARTED` 事件晚于插件提示词快照的时序 Bug**（[appStore.ts](./frontend/src/stores/appStore.ts)）
+  - 调整为先 `await stEventSource.emit(ST_EVENT_TYPES.GENERATION_STARTED, mode)` 再读取 `getActiveExtensionPrompts()`，与原版 SillyTavern 生命周期完全对齐，确保监听 `GENERATION_STARTED` 动态调整提示词槽位的第三方插件（如 `st-continuity-guard`、`st-purge` 等）在本轮生成即刻生效。
+
+### 🔧 工程与仓库整理 / Chore
+- `.gitignore` 新增忽略同目录独立扩展子仓库 `/continuity-guard/`。
+
+---
+
 ## [v0.5.8] - 2026-12-23
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases

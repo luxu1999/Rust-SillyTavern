@@ -39,6 +39,16 @@ interface PendingPresetImport {
   regexCount: number;
 }
 
+interface DraftNewPrompt {
+  name: string;
+  role: string;
+  content: string;
+  injection_position: number;
+  injection_depth: number;
+  injection_order: number;
+  placement: 'bottom' | 'top';
+}
+
 export function AiConfigPanel() {
   const locale = useUiStore((s) => s.locale);
   const presets = useAppStore((s) => s.presets);
@@ -65,11 +75,18 @@ export function AiConfigPanel() {
   const [feedback, setFeedback] = useState<InlineFeedback | null>(null);
   const [expandedPromptId, setExpandedPromptId] = useState<string | null>(null);
   const [promptSearch, setPromptSearch] = useState('');
+  const [draftNewPrompt, setDraftNewPrompt] = useState<DraftNewPrompt | null>(null);
+  const [savingNewPrompt, setSavingNewPrompt] = useState(false);
+  const [pendingScrollPromptId, setPendingScrollPromptId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const newPromptNameRef = useRef<HTMLInputElement>(null);
+  const promptCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const zh = locale === 'zh-CN';
 
   useEffect(() => {
     setDirty(false);
+    setDraftNewPrompt(null);
+    setExpandedPromptId(null);
     if (!activePresetId) {
       setLoaded(null);
       return;
@@ -82,6 +99,24 @@ export function AiConfigPanel() {
       cancelled = true;
     };
   }, [activePresetId]);
+
+  useEffect(() => {
+    if (!draftNewPrompt) return;
+    const raf = window.requestAnimationFrame(() => {
+      newPromptNameRef.current?.focus();
+      newPromptNameRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [draftNewPrompt !== null]);
+
+  useEffect(() => {
+    if (!pendingScrollPromptId) return;
+    const target = promptCardRefs.current[pendingScrollPromptId];
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      setPendingScrollPromptId(null);
+    }
+  }, [pendingScrollPromptId, loaded]);
 
   const handleSelectFile = async (file: File | undefined) => {
     if (!file) return;
@@ -209,37 +244,94 @@ export function AiConfigPanel() {
 
   const handleAddPromptEntry = () => {
     if (!loaded) return;
+    setDraftNewPrompt((cur) =>
+      cur
+        ? null
+        : {
+            name: '',
+            role: 'system',
+            content: '',
+            injection_position: 1,
+            injection_depth: 1,
+            injection_order: 100,
+            placement: 'bottom',
+          },
+    );
+  };
+
+  const handleCommitNewPrompt = async (saveImmediately: boolean) => {
+    if (!loaded || !draftNewPrompt || savingNewPrompt) return;
+    const cleanName =
+      draftNewPrompt.name.trim() || (zh ? '新自定义提示词条目' : 'New Custom Prompt');
     const newId = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const newPrompt: PromptItem = {
       identifier: newId,
-      name: zh ? '新自定义提示词条目' : 'New Custom Prompt',
+      name: cleanName,
       enabled: true,
-      role: 'system',
-      content: '',
+      role: draftNewPrompt.role || 'system',
+      content: draftNewPrompt.content,
       system_prompt: false,
       marker: false,
-      injection_position: 0,
-      injection_depth: 4,
-      injection_order: 100,
+      injection_position: draftNewPrompt.injection_position,
+      injection_depth: Math.max(0, Number(draftNewPrompt.injection_depth) || 0),
+      injection_order: Math.max(0, Number(draftNewPrompt.injection_order) || 100),
     };
     const { group, order } = getActiveOrderList(loaded.preset);
-    const nextOrder = [...order, { identifier: newId, enabled: true }];
+    const orderEntry = { identifier: newId, enabled: true };
+    const nextOrder =
+      draftNewPrompt.placement === 'top' ? [orderEntry, ...order] : [...order, orderEntry];
     const nextGroups = group
       ? loaded.preset.prompt_order.map((g) =>
           g.character_id === group.character_id ? { ...g, order: nextOrder } : g,
         )
       : [{ character_id: 100001, order: nextOrder }];
+    const nextPreset: ChatCompletionPreset = {
+      ...loaded.preset,
+      prompts: [...loaded.preset.prompts, newPrompt],
+      prompt_order: nextGroups,
+    };
+
+    if (saveImmediately) {
+      setSavingNewPrompt(true);
+      try {
+        const saved = await api.updatePreset(loaded.id, loaded.name, nextPreset);
+        await refreshPresets();
+        setLoaded(saved);
+        setDirty(false);
+        setDraftNewPrompt(null);
+        setPromptSearch('');
+        setExpandedPromptId(newId);
+        setPendingScrollPromptId(newId);
+        const msg = zh
+          ? `已新增并保存条目「${cleanName}」`
+          : `Added & saved prompt "${cleanName}"`;
+        setFeedback({ kind: 'success', text: msg });
+        showToast(msg, 'success');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setFeedback({ kind: 'error', text: msg });
+        showToast(msg, 'error');
+      } finally {
+        setSavingNewPrompt(false);
+      }
+      return;
+    }
+
     setLoaded({
       ...loaded,
-      preset: {
-        ...loaded.preset,
-        prompts: [...loaded.preset.prompts, newPrompt],
-        prompt_order: nextGroups,
-      },
+      preset: nextPreset,
     });
-    setExpandedPromptId(newId);
+    setDraftNewPrompt(null);
     setPromptSearch('');
+    setExpandedPromptId(newId);
+    setPendingScrollPromptId(newId);
     setDirty(true);
+    showToast(
+      zh
+        ? `已将「${cleanName}」加入列表并自动展开，记得点击「保存修改」`
+        : `Added "${cleanName}" to list — click Save to persist`,
+      'info',
+    );
   };
 
   const handleDeletePromptEntry = (identifier: string) => {
@@ -929,7 +1021,7 @@ export function AiConfigPanel() {
       </div>
 
       {/* Prompt Manager List (with full inline viewer & editor) */}
-      {loaded && activeOrder.length > 0 && (
+      {loaded && (
         <div className="space-y-2 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -937,17 +1029,22 @@ export function AiConfigPanel() {
                 Prompt Manager ({activeOrder.filter((o) => o.enabled).length}/{activeOrder.length})
               </span>
               <span className="ml-2 text-[10px] text-[var(--rst-muted)]">
-                {zh ? '点击任意条目即可查看/编辑正文，改完点顶部「保存修改」' : 'Click any item to inspect or edit'}
+                {zh ? '点击任意条目即可查看/编辑正文，改完点「保存修改」' : 'Click any item to inspect or edit'}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={handleAddPromptEntry}
-                className="inline-flex items-center gap-1 rounded border border-[var(--rst-accent)]/60 bg-[var(--rst-accent-soft)] px-2 py-1 text-[11px] font-medium text-[var(--rst-accent)] hover:brightness-110"
+                className={[
+                  'inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium transition',
+                  draftNewPrompt
+                    ? 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] text-[var(--SmartThemeBodyColor)]'
+                    : 'border-[var(--rst-accent)]/60 bg-[var(--rst-accent-soft)] text-[var(--rst-accent)] hover:brightness-110',
+                ].join(' ')}
               >
-                <Plus className="h-3 w-3" />
-                {zh ? '新增条目' : 'Add Prompt'}
+                {draftNewPrompt ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                {draftNewPrompt ? (zh ? '收起新建' : 'Cancel New') : zh ? '新增条目' : 'Add Prompt'}
               </button>
               {dirty && (
                 <button
@@ -961,6 +1058,189 @@ export function AiConfigPanel() {
               )}
             </div>
           </div>
+
+          {/* Inline New Prompt Entry Composer — opens immediately under the button! */}
+          {draftNewPrompt && (
+            <div className="space-y-2.5 rounded-lg border-2 border-[var(--rst-accent)] bg-[var(--rst-bar-bg)] p-3 text-[11px] shadow-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--rst-accent)]">
+                  {zh ? '✨ 新建提示词条目' : '✨ New Prompt Entry'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDraftNewPrompt(null)}
+                  className="rounded p-0.5 text-[var(--rst-muted)] hover:text-[var(--SmartThemeBodyColor)]"
+                  title={zh ? '取消' : 'Cancel'}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <label className="block space-y-0.5">
+                  <span className="text-[10px] text-[var(--rst-muted)]">
+                    {zh ? '条目名称' : 'Entry Name'}
+                  </span>
+                  <input
+                    ref={newPromptNameRef}
+                    value={draftNewPrompt.name}
+                    onChange={(e) =>
+                      setDraftNewPrompt({ ...draftNewPrompt, name: e.target.value })
+                    }
+                    placeholder={zh ? '例如：角色自主博弈与多样化抉择' : 'e.g. Character Agency Rules'}
+                    className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1.5 text-[11px] text-[var(--SmartThemeBodyColor)] focus:border-[var(--rst-accent)] focus:outline-none"
+                  />
+                </label>
+
+                <label className="block space-y-0.5">
+                  <span className="text-[10px] text-[var(--rst-muted)]">
+                    {zh ? '角色 (Role)' : 'Role'}
+                  </span>
+                  <select
+                    value={draftNewPrompt.role}
+                    onChange={(e) =>
+                      setDraftNewPrompt({ ...draftNewPrompt, role: e.target.value })
+                    }
+                    className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1.5 text-[11px] text-[var(--SmartThemeBodyColor)] focus:border-[var(--rst-accent)] focus:outline-none"
+                  >
+                    <option value="system">System</option>
+                    <option value="user">User</option>
+                    <option value="assistant">Assistant</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <label className="block space-y-0.5">
+                  <span className="text-[10px] text-[var(--rst-muted)]">
+                    {zh ? '注入位置' : 'Position'}
+                  </span>
+                  <select
+                    value={draftNewPrompt.injection_position}
+                    onChange={(e) =>
+                      setDraftNewPrompt({
+                        ...draftNewPrompt,
+                        injection_position: Number(e.target.value),
+                      })
+                    }
+                    className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1 text-[11px] text-[var(--SmartThemeBodyColor)] focus:border-[var(--rst-accent)] focus:outline-none"
+                  >
+                    <option value={1}>{zh ? '聊天深度 (1 · @D)' : 'In-Chat (1)'}</option>
+                    <option value={0}>{zh ? '相对顺序 (0)' : 'Relative (0)'}</option>
+                  </select>
+                </label>
+
+                <label className="block space-y-0.5">
+                  <span className="text-[10px] text-[var(--rst-muted)]">
+                    {zh ? '深度 (@D)' : 'Depth'}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={999}
+                    disabled={draftNewPrompt.injection_position !== 1}
+                    value={draftNewPrompt.injection_depth}
+                    onChange={(e) =>
+                      setDraftNewPrompt({
+                        ...draftNewPrompt,
+                        injection_depth: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1 font-mono text-[11px] text-[var(--SmartThemeBodyColor)] disabled:opacity-40"
+                  />
+                </label>
+
+                <label className="block space-y-0.5">
+                  <span className="text-[10px] text-[var(--rst-muted)]">
+                    {zh ? '权重 (Order)' : 'Order'}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={9999}
+                    disabled={draftNewPrompt.injection_position !== 1}
+                    value={draftNewPrompt.injection_order}
+                    onChange={(e) =>
+                      setDraftNewPrompt({
+                        ...draftNewPrompt,
+                        injection_order: Math.max(0, Number(e.target.value) || 0),
+                      })
+                    }
+                    className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1 font-mono text-[11px] text-[var(--SmartThemeBodyColor)] disabled:opacity-40"
+                  />
+                </label>
+
+                <label className="block space-y-0.5">
+                  <span className="text-[10px] text-[var(--rst-muted)]">
+                    {zh ? '插入列表位置' : 'Insert At'}
+                  </span>
+                  <select
+                    value={draftNewPrompt.placement}
+                    onChange={(e) =>
+                      setDraftNewPrompt({
+                        ...draftNewPrompt,
+                        placement: e.target.value === 'top' ? 'top' : 'bottom',
+                      })
+                    }
+                    className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1 text-[11px] text-[var(--SmartThemeBodyColor)] focus:border-[var(--rst-accent)] focus:outline-none"
+                  >
+                    <option value="bottom">{zh ? '列表末尾' : 'Bottom'}</option>
+                    <option value="top">{zh ? '列表顶部' : 'Top'}</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-[var(--rst-muted)]">
+                  <span>{zh ? '提示词正文 (Content)' : 'Prompt Content'}</span>
+                  <span className="font-mono">
+                    {draftNewPrompt.content.length} {zh ? '字' : 'chars'}
+                  </span>
+                </div>
+                <textarea
+                  rows={5}
+                  value={draftNewPrompt.content}
+                  onChange={(e) =>
+                    setDraftNewPrompt({ ...draftNewPrompt, content: e.target.value })
+                  }
+                  placeholder={zh ? '在此输入或粘贴新增条目的提示词内容…' : 'Enter prompt content…'}
+                  className="w-full rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] p-2 font-mono text-[11px] leading-relaxed text-[var(--SmartThemeBodyColor)] focus:border-[var(--rst-accent)] focus:outline-none"
+                />
+              </label>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={savingNewPrompt}
+                  onClick={() => setDraftNewPrompt(null)}
+                  className="rounded border border-[var(--SmartThemeBorderColor)] px-2.5 py-1 text-[11px] text-[var(--SmartThemeBodyColor)] hover:bg-[var(--rst-card-bg)]"
+                >
+                  {zh ? '取消' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingNewPrompt}
+                  onClick={() => void handleCommitNewPrompt(false)}
+                  className="rounded border border-[var(--rst-accent)]/60 bg-[var(--rst-accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--rst-accent)] hover:brightness-110"
+                >
+                  {zh ? '仅加入列表' : 'Add to List'}
+                </button>
+                <button
+                  type="button"
+                  disabled={savingNewPrompt}
+                  onClick={() => void handleCommitNewPrompt(true)}
+                  className="inline-flex items-center gap-1 rounded bg-[var(--rst-accent)] px-3 py-1 text-[11px] font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                >
+                  {savingNewPrompt ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Check className="h-3 w-3" />
+                  )}
+                  {zh ? '确认添加并保存' : 'Add & Save'}
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--rst-muted)]" />
@@ -1003,6 +1283,9 @@ export function AiConfigPanel() {
                 return (
                   <div
                     key={`${entry.identifier}-${idx}`}
+                    ref={(el) => {
+                      promptCardRefs.current[entry.identifier] = el;
+                    }}
                     className={[
                       'rounded-lg border transition',
                       isExpanded

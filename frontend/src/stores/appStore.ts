@@ -546,7 +546,6 @@ export const useAppStore = create<AppDataState>((set, get) => ({
     const imageAttachments = m3State.pendingImages;
     const textAttachments = m3State.pendingDocs;
     const activeGroupId = m3State.activeGroupId;
-    const extensionPrompts = getActiveExtensionPrompts();
 
     clearAbortFallbackTimer();
     activeAbortController?.abort();
@@ -568,7 +567,10 @@ export const useAppStore = create<AppDataState>((set, get) => ({
       m3State.clearPendingAttachments();
     }
     notifyAndroidKeepAlive(true, 'Rust-SillyTavern 正在后台生成回复…');
-    void stEventSource.emit(ST_EVENT_TYPES.GENERATION_STARTED, mode);
+    // Emit GENERATION_STARTED *before* snapshotting extension prompts (matches Official SillyTavern
+    // lifecycle so plugins hooking GENERATION_STARTED update prompt slots for THIS exact turn).
+    await stEventSource.emit(ST_EVENT_TYPES.GENERATION_STARTED, mode);
+    const extensionPrompts = getActiveExtensionPrompts();
 
     const m4State = useM4Store.getState();
     const sAdv = m4State.advancedSamplers;

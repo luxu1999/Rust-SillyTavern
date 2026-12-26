@@ -23,8 +23,8 @@
 
 | 平台 / Platform | 安装包 / Binary | 版本 / Version | 大小 / Size | 说明 / Notes |
 | :--- | :--- | :--- | ---: | :--- |
-| **Windows (x64)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | `v0.5.8` | 34.10 MB | 独立便携版，双击即用（无需 Node.js / Git） |
-| **Android (ARM64)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | `v0.5.8` (`5008`) | 33.69 MB | 纯净安装包，版本号随发版递增，支持自适应全面屏与覆盖升级保留数据 |
+| **Windows (x64)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | `v0.5.9` | 34.11 MB | 独立便携版，双击即用（无需 Node.js / Git） |
+| **Android (ARM64)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | `v0.5.9` (`5009`) | 33.70 MB | 纯净安装包，版本号随发版递增，支持自适应全面屏与覆盖升级保留数据 |
 
 ---
 
