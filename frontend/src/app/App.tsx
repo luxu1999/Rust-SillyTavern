@@ -11,6 +11,7 @@ import { useM2Store } from '@/stores/m2Store';
 import { useM3Store } from '@/stores/m3Store';
 import { useM4Store } from '@/stores/m4Store';
 import { useUiStore } from '@/stores/uiStore';
+import { useUpdateStore } from '@/stores/updateStore';
 
 export function App() {
   const activeDrawer = useUiStore((s) => s.activeDrawer);
@@ -38,6 +39,10 @@ export function App() {
   const refreshSprites = useM4Store((s) => s.refreshSprites);
   const setSettingSearchOpen = useM4Store((s) => s.setSettingSearchOpen);
 
+  const autoCheckOnStartup = useUpdateStore((s) => s.autoCheckOnStartup);
+  const hasAutoCheckedOnce = useUpdateStore((s) => s.hasAutoCheckedOnce);
+  const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
+
   useEffect(() => {
     void refreshHealth();
     void bootstrapAll();
@@ -45,6 +50,26 @@ export function App() {
     void bootstrapM3();
     void bootstrapM4();
   }, [refreshHealth, bootstrapAll, bootstrapM2, bootstrapM3, bootstrapM4]);
+
+  // Silently scan GitHub for newer Rust-SillyTavern builds once on startup (non-blocking)
+  useEffect(() => {
+    if (!autoCheckOnStartup || hasAutoCheckedOnce) return undefined;
+    const timer = window.setTimeout(() => {
+      void checkForUpdates({ silent: true }).then((res) => {
+        if (!res || !res.has_update) return;
+        const ignored = useUpdateStore.getState().ignoredVersion;
+        if (ignored === res.latest_version) return;
+        const zh = useUiStore.getState().locale === 'zh-CN';
+        showToast(
+          zh
+            ? `发现新版本 v${res.latest_version}（当前 v${res.current_version}），可在「用户设置 → 软件更新」一键更新或暂不理会`
+            : `New version v${res.latest_version} available in User Settings`,
+          'info',
+        );
+      });
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [autoCheckOnStartup, hasAutoCheckedOnce, checkForUpdates, showToast]);
 
   useEffect(() => {
     void loadPresetRegex(activePresetId);

@@ -5,6 +5,7 @@ import { closeOpenPluginDrawers } from '@/compat/stShim';
 import { MESSAGES } from '@/i18n/messages';
 import { useM4Store } from '@/stores/m4Store';
 import { useUiStore } from '@/stores/uiStore';
+import { useUpdateStore } from '@/stores/updateStore';
 
 export function TopNavBar() {
   const locale = useUiStore((s) => s.locale);
@@ -13,6 +14,11 @@ export function TopNavBar() {
   const pinnedRight = useUiStore((s) => s.pinnedRight);
   const toggleDrawer = useUiStore((s) => s.toggleDrawer);
   const setSettingSearchOpen = useM4Store((s) => s.setSettingSearchOpen);
+  const updateCheck = useUpdateStore((s) => s.checkResult);
+  const ignoredVersion = useUpdateStore((s) => s.ignoredVersion);
+  const showUpdateDot = Boolean(
+    updateCheck?.has_update && updateCheck.latest_version !== ignoredVersion,
+  );
   const t = MESSAGES[locale];
   const zh = locale === 'zh-CN';
 
@@ -89,13 +95,19 @@ export function TopNavBar() {
           const isPinned = pinnedLeft === item.id || pinnedRight === item.id;
           const isOpen = activeDrawer === item.id || isPinned;
           const meta = t.drawers[item.id];
+          const hasAppUpdateBadge = item.id === 'user-settings' && showUpdateDot;
+          const btnTitle = hasAppUpdateBadge
+            ? zh
+              ? `${meta.title}（发现新版本 v${updateCheck?.latest_version}）`
+              : `${meta.title} (Update v${updateCheck?.latest_version} available)`
+            : meta.title;
 
           return (
             <div key={item.id} id={item.domId} className="drawer flex shrink-0 items-center">
               <button
                 type="button"
-                title={meta.title}
-                aria-label={meta.title}
+                title={btnTitle}
+                aria-label={btnTitle}
                 aria-pressed={isOpen}
                 onClick={() => {
                   closeOpenPluginDrawers();
@@ -110,7 +122,16 @@ export function TopNavBar() {
                 ].join(' ')}
               >
                 <Icon className="h-[18px] w-[18px] sm:h-[19px] sm:w-[19px]" strokeWidth={1.85} />
-                {isPinned && (
+                {hasAppUpdateBadge && (
+                  <span
+                    className="absolute right-1.5 top-1.5 flex h-2 w-2"
+                    aria-hidden="true"
+                  >
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500 ring-1 ring-[var(--SmartThemeBlurTintColor)]" />
+                  </span>
+                )}
+                {isPinned && !hasAppUpdateBadge && (
                   <span
                     className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--rst-accent)]"
                     aria-hidden="true"

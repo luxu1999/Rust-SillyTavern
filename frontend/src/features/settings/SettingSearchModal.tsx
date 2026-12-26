@@ -18,6 +18,7 @@ const SETTINGS_INDEX: readonly SettingEntry[] = [
   { titleZh: 'API 连接 / 密钥 / Connection Profiles / NovelAI / AI Horde', titleEn: 'API Connections & Profiles', keywords: 'api key openai claude gemini deepseek ollama novelai horde 火山 minimax 密钥 连接', drawer: 'api-connections' },
   { titleZh: 'Tokenizer 分词引擎设置', titleEn: 'Tokenizer Engine', keywords: 'tokenizer tiktoken cl100k o200k 分词', drawer: 'formatting' },
   { titleZh: '世界书导入与条目编辑 (World Info / Lorebook)', titleEn: 'World Info / Lorebook', keywords: 'world info lorebook 递归 互斥 世界书 条目', drawer: 'world-info' },
+  { titleZh: '软件版本检查与自动更新 (GitHub)', titleEn: 'Software Update & Auto-Check', keywords: 'update version upgrade github apk exe 检查更新 自动更新 版本 升级', drawer: 'user-settings' },
   { titleZh: '主题 JSON 导入 & Custom CSS', titleEn: 'Themes & Custom CSS', keywords: 'theme css smarttheme color 主题 配色 样式 月亮浅眠', drawer: 'user-settings' },
   { titleZh: 'PC ↔ Android 局域网 Wi-Fi 互传同步 & 迁移包', titleEn: 'LAN Wi-Fi Cross-Device Sync', keywords: 'lan wifi sync android mobile transfer 同步 局域网 互传 手机', drawer: 'user-settings' },
   { titleZh: '聊天记录快照备份与恢复', titleEn: 'Chat Backups', keywords: 'backup restore jsonl 备份 恢复 快照', drawer: 'user-settings' },

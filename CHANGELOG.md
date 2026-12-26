@@ -8,6 +8,29 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.6.0] - 2026-12-26
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 便携版)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | 34.38 MB | `0.6.0` | `3044A25C813D750AF4C891580E42B87595EADC6E98223EBA7CB660F7DA1B6567` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.84 MB | `0.6.0` (`versionCode=6000`) | `B3C374D92F2B5030F8BEA5D3ECBEDA714116B8D2F7754C0D2CE6B7C964641325` |
+
+### ✨ 新增 / Added
+- **🚀 应用内置「自动检查更新与一键升级」模块（支持 Windows `.exe` 与 Android `.apk`）**：
+  - **后端检查与安全下载引擎**（[app_update.rs](./crates/server/src/routes/app_update.rs)、[routes/mod.rs](./crates/server/src/routes/mod.rs)）：
+    - 新增 `/api/app/update/check`、`/api/app/update/status`、`/api/app/update/install`；自动经系统代理扫描 GitHub（`raw.githubusercontent.com` → `cdn.jsdelivr.net` → GitHub Tags 多源兜底），解析最新版本与 `CHANGELOG.md` 更新说明。
+    - 内置零依赖纯 Rust（`#![forbid(unsafe_code)]`）流式 SHA-256 校验器，下载前自动记录实时进度并严格比对官方 SHA-256，校验不通过自动中止，保护当前版本。
+    - **Windows 一键热替换重启**：自动生成静默替换脚本，等待当前进程退出后备份并替换新版 `.exe` 并自动重新启动。
+    - **Android 原生安装器调起**（[MainActivity.kt](./src-tauri/gen/android/app/src/main/java/com/rustsillytavern/app/MainActivity.kt)、[AndroidManifest.xml](./src-tauri/gen/android/app/src/main/AndroidManifest.xml)）：新增 `REQUEST_INSTALL_PACKAGES` 权限与 `__RST_ANDROID_UPDATER__` 桥接，通过 `FileProvider` 直接拉起系统「更新 Rust-SillyTavern」安装界面，无缝覆盖升级并保留全部本地数据。
+  - **启动自动扫描 + 美化版「用户设置 → 软件更新」面板**（[updateStore.ts](./frontend/src/stores/updateStore.ts)、[AppUpdateSection.tsx](./frontend/src/features/settings/AppUpdateSection.tsx)、[TopNavBar.tsx](./frontend/src/components/TopNavBar.tsx)、[App.tsx](./frontend/src/app/App.tsx)）：
+    - 每次打开软件默认自动后台扫描 GitHub 新版本（可随时开关）；无新版本时安静显示「当前已是最新版本」，不弹出多余按钮。
+    - 检测到新版本时仅在顶栏「用户设置」齿轮图标右上角显示柔和呼吸微红点与轻量可关闭提示，不打断聊天；点进「用户设置 → 软件版本与自动更新」可查看更新日志、**手动刷新检查更新**、点击 **「⬇️ 立即更新」**（带实时进度条与 MB 读数）或选择 **「暂不更新」** 放着不管。
+    - 全套卡片采用 `--SmartTheme*` / `--rst-*` 主题设计 Token，完美适配「月亮浅眠」等浅色暖调主题与暗色玻璃主题；同步接入 `Ctrl+K` 全局设置搜索。
+
+---
+
 ## [v0.5.9] - 2026-12-26
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases

@@ -13,6 +13,7 @@ import { PersonasPanel } from '@/features/personas/PersonasPanel';
 import { ExtensionsHubPanel } from '@/features/extensions/ExtensionsHubPanel';
 import { BackgroundsPanel } from '@/features/backgrounds/BackgroundsPanel';
 import { ThemeSettingsSection } from '@/features/settings/ThemeSettingsSection';
+import { AppUpdateSection } from '@/features/settings/AppUpdateSection';
 import { BackupsSection } from '@/features/settings/BackupsSection';
 import { LanSyncSection } from '@/features/settings/LanSyncSection';
 import { M4SettingsSections } from '@/features/settings/M4SettingsSections';
@@ -173,6 +174,7 @@ export function DrawerPanel({ drawerId, pinned = false, onClose }: DrawerPanelPr
 
         {drawerId === 'user-settings' && (
           <div className="space-y-4">
+            <AppUpdateSection />
             <ThemeSettingsSection />
             <LanSyncSection />
             <BackupsSection />

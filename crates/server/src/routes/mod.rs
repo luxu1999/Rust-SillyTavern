@@ -1,3 +1,4 @@
+pub mod app_update;
 pub mod assets_api;
 pub mod characters;
 pub mod chats;
@@ -276,6 +277,13 @@ pub fn api_router() -> Router<AppState> {
         .route("/data-maid/clean", post(m4_api::clean_data_maid))
         .route("/users", get(m4_api::list_users).post(m4_api::create_user))
         .route("/users/{id}", axum::routing::delete(m4_api::delete_user))
+        // App Self-Update (GitHub check + streaming download + SHA-256 verification)
+        .route("/app/update/check", post(app_update::check_app_update))
+        .route("/app/update/status", get(app_update::get_app_update_status))
+        .route(
+            "/app/update/install",
+            post(app_update::start_app_update_install),
+        )
         // M5-4: Cross-Device LAN Wi-Fi Sync & Migration Bundle
         .route("/sync/bundle", get(m5_sync::export_sync_bundle_api))
         .route("/sync/import", post(m5_sync::import_sync_bundle_api))

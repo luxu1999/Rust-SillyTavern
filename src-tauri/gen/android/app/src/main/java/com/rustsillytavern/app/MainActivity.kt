@@ -1,12 +1,15 @@
 package com.rustsillytavern.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.view.WindowManager
@@ -15,6 +18,7 @@ import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -40,6 +44,54 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setSystemBars(bgColorHex: String?, isLight: Boolean) {
       applySystemBarAppearance(bgColorHex, isLight)
+    }
+  }
+
+  inner class UpdaterJsBridge {
+    @JavascriptInterface
+    fun installApk(apkPath: String?): String {
+      if (apkPath.isNullOrBlank()) return "ERROR:empty_path"
+      val srcFile = File(apkPath)
+      if (!srcFile.exists() || !srcFile.isFile) return "ERROR:file_not_found"
+
+      return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+          runOnUiThread {
+            val settingsIntent = Intent(
+              Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+              Uri.parse("package:$packageName"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(settingsIntent)
+          }
+          return "NEED_PERMISSION"
+        }
+
+        // Copy verified APK into cacheDir/updates/ (explicitly exposed via FileProvider `<cache-path>`)
+        val updatesCache = File(cacheDir, "updates")
+        updatesCache.mkdirs()
+        val stagedApk = File(updatesCache, "Rust-SillyTavern-update.apk")
+        if (srcFile.canonicalPath != stagedApk.canonicalPath) {
+          srcFile.copyTo(stagedApk, overwrite = true)
+        }
+
+        val apkUri = FileProvider.getUriForFile(
+          this@MainActivity,
+          "$packageName.fileprovider",
+          stagedApk,
+        )
+        runOnUiThread {
+          val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+          startActivity(installIntent)
+        }
+        "OK"
+      } catch (e: Exception) {
+        Log.e("RustSillyTavern", "Failed to launch APK installer", e)
+        "ERROR:${e.message ?: "unknown"}"
+      }
     }
   }
 
@@ -254,6 +306,7 @@ class MainActivity : TauriActivity() {
     }
     webView.addJavascriptInterface(KeepAliveJsBridge(), "__RST_ANDROID_KEEPALIVE__")
     webView.addJavascriptInterface(SystemUiJsBridge(), "__RST_ANDROID_UI__")
+    webView.addJavascriptInterface(UpdaterJsBridge(), "__RST_ANDROID_UPDATER__")
     findViewById<View>(android.R.id.content)?.let { ViewCompat.requestApplyInsets(it) }
   }
 
