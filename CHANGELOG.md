@@ -8,6 +8,23 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.6.5] - 2026-12-26
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 标准安装向导)** | [`dist-win/Rust-SillyTavern-Setup.exe`](./dist-win/Rust-SillyTavern-Setup.exe) | 9.22 MB | `0.6.5` | `13303749F8A1B9D71AA932D2AE24FA1D8CE6C61197FDB468A5188CE486BF7E8D` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.90 MB | `0.6.5` (`versionCode=6005`) | `9529F3B112B5A06BDFC82EBDFFC8B1145C44F0F5289E5CC0C7F35923D759F735` |
+
+### ✨ 改进 / Improved
+- **代写（`Impersonate`）升级为完整上下文阅读 + 实时语境口吻自适应**（[generate.rs](./crates/server/src/routes/generate.rs)）：
+  - 移除原先「仅读最近 10 楼 / 单楼 900 字硬截断」限制，改为按当前预设真实上下文预算（`openai_max_context`，自适应 4K～128K tokens）倒序完整载入全部可见历史楼层（自动剔除 `<thinking>` / HTML / `<summary>` 干扰标签），并同步注入已启用的剧情摘要（Summary）与作者注（Author's Note）。
+  - 口吻模仿全面跟随当前这一幕的实时氛围、关系张力与玩家最近发言习惯动态切换（并随当前选中的用户人设与角色卡自动变更），同时继续严格保持「100 字以内、只写用户本人言行、纯净直出、不触发剧情审校插件」。
+- **加固 Windows NSIS 构建脚本**（[build-win-exe.ps1](./scripts/build-win-exe.ps1)）：自动探测 Windows SDK `rc.exe` 路径并在编译失败时立即抛出异常。
+
+---
+
 ## [v0.6.4] - 2026-12-26
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases

@@ -23,6 +23,7 @@ use rst_llm::{
 use rst_prompt::{
     AssembledPrompt, AuthorNoteConfig, ChatTurnInput, ImageAttachment, MacroContext,
     PromptAssemblyInput, PromptMessage, PromptRole, TokenizerKind, assemble_chat_prompt,
+    count_tokens,
 };
 use rst_storage::{StoredMessage, embed_text_local, flatten_vars_to_strings};
 
@@ -501,33 +502,45 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
     out
 }
 
-/// Builds a lightweight, isolated user-perspective Impersonate prompt that imitates the player's
-/// own speaking habits within ~100 characters — completely bypassing narrator/3000-word preset rules.
+/// Builds a full-context, user-perspective Impersonate prompt that reads the active conversation
+/// history within the preset's real context budget and adapts dynamically to the current scene's
+/// atmosphere and player tone — while staying strictly concise (<=100 chars) and bypassing
+/// 3000-word narrator presets, formatting tags, extension prompts, and quick word-count buttons.
+#[allow(clippy::too_many_arguments)]
 fn build_impersonate_assembled_prompt(
     chat_messages: &[StoredMessage],
     character: Option<&rst_assets::CharacterCard>,
     persona_desc: Option<&str>,
+    chat_summary: Option<&str>,
+    author_note: Option<&str>,
     char_name: &str,
     user_name: &str,
+    max_context_hint: usize,
+    tokenizer: TokenizerKind,
 ) -> AssembledPrompt {
+    // Honor the user's real preset context window (capped sensibly at 128k tokens for fast Impersonate
+    // latency while still reading dozens/hundreds of full floors on large-context cloud models).
+    let max_context = max_context_hint.clamp(4_096, 128_000);
+    let reply_reserve: usize = 600;
+
     let user_samples: Vec<String> = chat_messages
         .iter()
         .filter(|m| !m.is_hidden && m.role == "user")
         .map(|m| strip_markup_for_impersonate(&m.content))
         .filter(|s| !s.is_empty())
         .rev()
-        .take(6)
+        .take(10)
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
-        .map(|s| format!("- {}", truncate_chars(&s.replace('\n', " "), 140)))
+        .map(|s| format!("- {}", truncate_chars(&s.replace('\n', " "), 160)))
         .collect();
 
     let mut sys_parts = vec![format!(
-        "你是玩家「{user_name}」的发言代写助手。请完全站在玩家「{user_name}」的视角，结合前文最新剧情与玩家过往的说话习惯，代写一条可以直接放进输入框发送的简短回复。\n\
+        "你是玩家「{user_name}」的发言代写助手。请通读下方完整上下文剧情，完全站在玩家「{user_name}」的视角，贴合**当前这一幕的实时语境、氛围与玩家最近几轮的说话口吻**，代写一条可以直接放进输入框发送的简短回复。\n\
          必须严格遵守以下四条铁律：\n\
          1. **字数严格控制在 100 字以内**（建议 20~95 字），简明自然，绝不要写成几百上千字的长篇小说。\n\
-         2. **精准模仿玩家习惯**：严格贴合下方「玩家过往发言样本」的口吻、句式长短、人称与互动风格。\n\
+         2. **跟随当前上下文语境与口吻**：根据当前场景气氛（紧张对峙、日常闲聊、试探交易、情绪波动等）以及玩家近期的句式长短、人称、用词习惯灵活调整口吻，自然承接上一楼刚发生的事。\n\
          3. **只写「{user_name}」本人的言行或指令**：绝不要替其他角色（如 {char_name} 或任何 NPC）说话、做反应或替旁白继续往下推剧情。\n\
          4. **纯净文本直出**：严禁输出 `<scene_time>`、`<now_plot>`、`<summary>`、`<action>`、`<think>`、引号包裹整段、角色名前缀（如「{user_name}：」）或任何解释性元话语。"
     )];
@@ -535,7 +548,7 @@ fn build_impersonate_assembled_prompt(
     if let Some(p_desc) = persona_desc.map(str::trim).filter(|s| !s.is_empty()) {
         sys_parts.push(format!(
             "【玩家「{user_name}」人设简介】\n{}",
-            truncate_chars(p_desc, 480)
+            truncate_chars(p_desc, 600)
         ));
     }
 
@@ -548,70 +561,95 @@ fn build_impersonate_assembled_prompt(
         if !brief.is_empty() {
             sys_parts.push(format!(
                 "【当前故事背景概要（{char_name}）】\n{}",
-                truncate_chars(brief, 420)
+                truncate_chars(brief, 500)
             ));
         }
     }
 
+    if let Some(summary_text) = chat_summary.map(str::trim).filter(|s| !s.is_empty()) {
+        sys_parts.push(format!(
+            "【前情剧情摘要】\n{}",
+            truncate_chars(summary_text, 1200)
+        ));
+    }
+
+    if let Some(note_text) = author_note.map(str::trim).filter(|s| !s.is_empty()) {
+        sys_parts.push(format!(
+            "【当前作者注 / 场景基调】\n{}",
+            truncate_chars(note_text, 400)
+        ));
+    }
+
     if !user_samples.is_empty() {
         sys_parts.push(format!(
-            "【玩家「{user_name}」过往真实发言习惯样本（重点模仿口吻与篇幅）】\n{}",
+            "【玩家「{user_name}」近期真实发言风格参考（越靠后越代表当前实时口吻）】\n{}",
             user_samples.join("\n")
         ));
     }
 
-    let mut messages = vec![PromptMessage {
+    let head_sys = PromptMessage {
         role: PromptRole::System,
         content: sys_parts.join("\n\n"),
         name: None,
         images: Vec::new(),
-    }];
-
-    // Include up to last 10 visible turns (cleaned of narrator HTML/summary tags) for exact plot grounding
-    let recent_turns: Vec<&StoredMessage> = chat_messages
-        .iter()
-        .filter(|m| !m.is_hidden)
-        .rev()
-        .take(10)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-
-    for m in recent_turns {
-        let clean = strip_markup_for_impersonate(&m.content);
-        if clean.is_empty() {
-            continue;
-        }
-        let clipped = if clean.chars().count() > 900 {
-            let chars: Vec<char> = clean.chars().collect();
-            let head: String = chars[..300].iter().collect();
-            let tail: String = chars[chars.len() - 550..].iter().collect();
-            format!("{head}\n……\n{tail}")
-        } else {
-            clean
-        };
-        let role = match m.role.as_str() {
-            "user" => PromptRole::User,
-            "system" => PromptRole::System,
-            _ => PromptRole::Assistant,
-        };
-        messages.push(PromptMessage {
-            role,
-            content: clipped,
-            name: Some(m.name.clone()),
-            images: Vec::new(),
-        });
-    }
-
-    messages.push(PromptMessage {
+    };
+    let tail_sys = PromptMessage {
         role: PromptRole::System,
         content: format!(
-            "请站在玩家「{user_name}」的角度，直接输出下一句最符合其发言习惯的回复（严格 100 字以内，纯文本直出，不要写后续剧情或替他人反应）："
+            "请结合以上完整上下文与当前这一幕的实时语境，站在玩家「{user_name}」的角度，直接输出下一句最符合其当前口吻的回复（严格 100 字以内，纯文本直出，不要写后续剧情或替他人反应）："
         ),
         name: None,
         images: Vec::new(),
-    });
+    };
+
+    let fixed_tokens = count_tokens(&head_sys.content, tokenizer)
+        + count_tokens(&tail_sys.content, tokenizer)
+        + 16;
+    let history_budget = max_context.saturating_sub(reply_reserve + fixed_tokens);
+
+    // Collect visible cleaned turns from newest to oldest until the real context budget fills up
+    let visible_turns: Vec<(PromptRole, String, String)> = chat_messages
+        .iter()
+        .filter(|m| !m.is_hidden)
+        .filter_map(|m| {
+            let clean = strip_markup_for_impersonate(&m.content);
+            if clean.is_empty() {
+                return None;
+            }
+            let role = match m.role.as_str() {
+                "user" => PromptRole::User,
+                "system" => PromptRole::System,
+                _ => PromptRole::Assistant,
+            };
+            Some((role, m.name.clone(), clean))
+        })
+        .collect();
+
+    let mut chosen_rev: Vec<PromptMessage> = Vec::new();
+    let mut used_history_tokens: usize = 0;
+    let mut trimmed_messages: usize = 0;
+
+    for (idx_from_end, (role, name, clean)) in visible_turns.into_iter().rev().enumerate() {
+        let msg_tokens = count_tokens(&clean, tokenizer) + 6;
+        // Always include at least the latest 2 turns (even on tiny context windows), then fill up to budget
+        if idx_from_end >= 2 && used_history_tokens + msg_tokens > history_budget {
+            trimmed_messages += 1;
+            continue;
+        }
+        used_history_tokens += msg_tokens;
+        chosen_rev.push(PromptMessage {
+            role,
+            content: clean,
+            name: Some(name),
+            images: Vec::new(),
+        });
+    }
+    chosen_rev.reverse();
+
+    let mut messages = Vec::with_capacity(chosen_rev.len() + 2);
+    messages.push(head_sys);
+    messages.extend(chosen_rev);
+    messages.push(tail_sys);
 
     AssembledPrompt {
         messages,
@@ -620,10 +658,10 @@ fn build_impersonate_assembled_prompt(
         worldinfo_tokens: 0,
         worldinfo_budget: 0,
         worldinfo_skipped_by_budget: 0,
-        total_tokens: 0,
-        max_context: 16384,
+        total_tokens: fixed_tokens + used_history_tokens,
+        max_context: max_context as u32,
         max_tokens: 480,
-        trimmed_messages: 0,
+        trimmed_messages,
     }
 }
 
@@ -908,15 +946,32 @@ fn build_prompt_bundle(
             }
         });
 
-    // Dedicated lightweight Impersonate pipeline: strictly imitates user's own habits <= 100 chars,
-    // bypassing 3000-word narrator presets, formatting tags, extension prompts, and quick word-count buttons.
+    // Dedicated full-context Impersonate pipeline: reads current chat history within preset's real
+    // context budget and adapts to current-scene tone <= 100 chars, while bypassing 3000-word narrator
+    // presets, formatting tags, extension prompts, and quick word-count buttons.
     if matches!(action, ResolvedGenerationAction::Impersonate) {
+        let active_summary = state
+            .storage
+            .get_chat_summary(&params.chat_id)
+            .ok()
+            .filter(|s| s.enabled && !s.text.trim().is_empty())
+            .map(|s| s.text);
+        let active_note = params
+            .author_note
+            .as_ref()
+            .filter(|n| !n.content.trim().is_empty())
+            .map(|n| n.content.as_str());
+        let max_ctx_hint = preset.openai_max_context.unwrap_or(32_768) as usize;
         let assembled = build_impersonate_assembled_prompt(
             &chat.messages,
             character.as_ref(),
             persona.as_ref().map(|p| p.description.as_str()),
+            active_summary.as_deref(),
+            active_note,
             &char_name,
             &user_name,
+            max_ctx_hint,
+            params.tokenizer,
         );
         return Ok(PreparedPromptBundle {
             assembled,
@@ -1680,18 +1735,39 @@ mod tests {
     }
 
     #[test]
-    fn impersonate_prompt_is_concise_user_focused_and_strips_narrator_tags() {
-        let msgs = vec![
-            mk_msg(1, 0, "assistant", "<scene_time>2026-09-17T14:00|星期四|昼|晴</scene_time><now_plot>琴举剑对峙。</now_plot><summary>摘要</summary>", None),
-            mk_msg(2, 1, "user", "把剑放下，我给你三个选择。", None),
-        ];
-        let prompt = build_impersonate_assembled_prompt(&msgs, None, Some("冷酷魔王"), "世界之魂", "魔王");
+    fn impersonate_prompt_reads_full_context_within_budget_and_strips_narrator_tags() {
+        let mut msgs = Vec::new();
+        for i in 0..16 {
+            let role = if i % 2 == 0 { "assistant" } else { "user" };
+            let text = if role == "assistant" {
+                format!("<scene_time>2026-09-17T14:{i:02}|星期四|昼|晴</scene_time><now_plot>第{i}楼剧情推进。</now_plot><summary>摘要{i}</summary>")
+            } else {
+                format!("第{i}楼玩家发言：把剑放下，我给你三个选择。")
+            };
+            msgs.push(mk_msg(i as i64 + 1, i as i64, role, &text, None));
+        }
+        let prompt = build_impersonate_assembled_prompt(
+            &msgs,
+            None,
+            Some("冷酷旅人"),
+            Some("前情摘要：双方曾在城门立下赌约。"),
+            None,
+            "世界之魂",
+            "旅人",
+            65_536,
+            TokenizerKind::default(),
+        );
         assert!(prompt.messages[0].content.contains("100 字以内"));
-        assert!(prompt.messages[0].content.contains("把剑放下，我给你三个选择。"));
+        assert!(prompt.messages[0].content.contains("当前这一幕的实时语境"));
+        assert!(prompt.messages[0].content.contains("前情摘要：双方曾在城门立下赌约。"));
+        assert!(prompt.messages[0].content.contains("第15楼玩家发言"));
+        // All 16 turns fit comfortably inside 65,536 context (NOT capped at 10!)
+        assert_eq!(prompt.messages.len(), 16 + 2);
+        assert_eq!(prompt.trimmed_messages, 0);
         assert!(!prompt.messages[1].content.contains("<scene_time>"));
         assert!(!prompt.messages[1].content.contains("<summary>"));
         assert_eq!(
-            sanitize_impersonate_output("<now_plot>魔王：我没耐心等了。</now_plot>", "魔王"),
+            sanitize_impersonate_output("<now_plot>旅人：我没耐心等了。</now_plot>", "旅人"),
             "我没耐心等了。"
         );
     }

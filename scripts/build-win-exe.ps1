@@ -18,10 +18,22 @@ try {
 
     . .\scripts\use-rust.ps1
 
+    # Ensure Windows SDK rc.exe is discoverable by tauri-winres even in bare shells
+    if (-not (Get-Command rc.exe -ErrorAction SilentlyContinue)) {
+        $rcExe = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter 'rc.exe' -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\rc\.exe$' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+        if ($rcExe) {
+            $env:PATH = "$($rcExe.DirectoryName);$env:PATH"
+            $env:RC = $rcExe.FullName
+        }
+    }
+
     Write-Host "1/2 Building frontend & Windows NSIS Installer (tauri build --bundles nsis)..." -ForegroundColor Cyan
     $tauriBin = Join-Path $ProjectRoot 'frontend\node_modules\.bin\tauri.cmd'
     & $tauriBin build --bundles nsis
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($LASTEXITCODE -ne 0) { throw "tauri build --bundles nsis failed with exit code $LASTEXITCODE" }
 
     Write-Host "2/2 Exporting NSIS Setup installer to dist-win\Rust-SillyTavern-Setup.exe..." -ForegroundColor Cyan
     $nsisDir = Join-Path $ProjectRoot 'target\release\bundle\nsis'
