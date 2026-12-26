@@ -75,6 +75,13 @@ interface AppDataState {
   promptPreview: AssembledPrompt | null;
   promptInspectorOpen: boolean;
 
+  // Quick Word-Count Override Bar (strictly overrides preset word-count module when a slot is active)
+  wordCountPresets: [number, number, number];
+  activeWordCountSlot: 0 | 1 | 2 | null;
+  toggleWordCountSlot: (slot: 0 | 1 | 2) => void;
+  setWordCountPresets: (next: [number, number, number]) => void;
+  resetWordCountPresets: () => void;
+
   bootstrapAll: () => Promise<void>;
   refreshCharacters: () => Promise<void>;
   refreshWorldbooks: () => Promise<void>;
@@ -121,6 +128,51 @@ const DEFAULT_AUTHOR_NOTE: AuthorNoteConfig = {
   depth: 4,
   role: 'system',
 };
+
+const WORD_COUNT_STORAGE_KEY = 'rst_quick_word_count_v1';
+const DEFAULT_WORD_COUNT_PRESETS: [number, number, number] = [1000, 2000, 4000];
+
+function clampWordCount(n: number, fallback: number): number {
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(100, Math.min(20000, Math.round(n)));
+}
+
+function loadWordCountPrefs(): {
+  presets: [number, number, number];
+  activeSlot: 0 | 1 | 2 | null;
+} {
+  try {
+    const raw = localStorage.getItem(WORD_COUNT_STORAGE_KEY);
+    if (!raw) return { presets: [...DEFAULT_WORD_COUNT_PRESETS], activeSlot: null };
+    const parsed = JSON.parse(raw) as {
+      presets?: unknown;
+      activeSlot?: unknown;
+    };
+    const arr = Array.isArray(parsed.presets) ? parsed.presets : [];
+    const presets: [number, number, number] = [
+      clampWordCount(Number(arr[0]), DEFAULT_WORD_COUNT_PRESETS[0]),
+      clampWordCount(Number(arr[1]), DEFAULT_WORD_COUNT_PRESETS[1]),
+      clampWordCount(Number(arr[2]), DEFAULT_WORD_COUNT_PRESETS[2]),
+    ];
+    const slot =
+      parsed.activeSlot === 0 || parsed.activeSlot === 1 || parsed.activeSlot === 2
+        ? parsed.activeSlot
+        : null;
+    return { presets, activeSlot: slot };
+  } catch {
+    return { presets: [...DEFAULT_WORD_COUNT_PRESETS], activeSlot: null };
+  }
+}
+
+function saveWordCountPrefs(presets: [number, number, number], activeSlot: 0 | 1 | 2 | null) {
+  try {
+    localStorage.setItem(WORD_COUNT_STORAGE_KEY, JSON.stringify({ presets, activeSlot }));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+const initialWordCountPrefs = loadWordCountPrefs();
 
 let activeAbortController: AbortController | null = null;
 let abortFallbackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -181,6 +233,34 @@ export const useAppStore = create<AppDataState>((set, get) => ({
   impersonateDraft: null,
   promptPreview: null,
   promptInspectorOpen: false,
+
+  wordCountPresets: initialWordCountPrefs.presets,
+  activeWordCountSlot: initialWordCountPrefs.activeSlot,
+
+  toggleWordCountSlot: (slot) =>
+    set((s) => {
+      const nextSlot = s.activeWordCountSlot === slot ? null : slot;
+      saveWordCountPrefs(s.wordCountPresets, nextSlot);
+      return { activeWordCountSlot: nextSlot };
+    }),
+
+  setWordCountPresets: (next) =>
+    set((s) => {
+      const cleaned: [number, number, number] = [
+        clampWordCount(next[0], DEFAULT_WORD_COUNT_PRESETS[0]),
+        clampWordCount(next[1], DEFAULT_WORD_COUNT_PRESETS[1]),
+        clampWordCount(next[2], DEFAULT_WORD_COUNT_PRESETS[2]),
+      ];
+      saveWordCountPrefs(cleaned, s.activeWordCountSlot);
+      return { wordCountPresets: cleaned };
+    }),
+
+  resetWordCountPresets: () =>
+    set((s) => {
+      const defaults: [number, number, number] = [...DEFAULT_WORD_COUNT_PRESETS];
+      saveWordCountPrefs(defaults, s.activeWordCountSlot);
+      return { wordCountPresets: defaults };
+    }),
 
   bootstrapAll: async () => {
     try {
@@ -531,15 +611,9 @@ export const useAppStore = create<AppDataState>((set, get) => ({
         initialAction = 'append';
       }
     } else if (mode === 'continue') {
-      if (lastMsg && lastMsg.role === 'assistant') {
-        initialAction = 'continue_append';
-        targetMessageId = lastMsg.id;
-        preContinueLength = lastMsg.content.length;
-      } else {
-        // Tail is a user/system message (e.g. deleted unsatisfactory reply and clicked Continue):
-        // generate a fresh assistant reply floor cleanly.
-        initialAction = 'append';
-      }
+      // Continue writes seamlessly into a brand-new assistant floor (`#N` -> `#N+1`) directly below,
+      // preserving `#N` untouched and triggering full post-generation plugin audit on `#N+1`.
+      initialAction = 'append';
     }
 
     const m3State = useM3Store.getState();
@@ -614,6 +688,11 @@ export const useAppStore = create<AppDataState>((set, get) => ({
       auto_parse_think_tags: useM2Store.getState().autoParseThinkTags,
     };
 
+    const activeMinWords =
+      mode === 'impersonate' || state.activeWordCountSlot === null
+        ? null
+        : state.wordCountPresets[state.activeWordCountSlot] ?? null;
+
     await streamGenerateChat(
       {
         chat_id: chat.id,
@@ -631,6 +710,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
         rag: m4State.ragConfig.enabled ? m4State.ragConfig : null,
         tokenizer: state.tokenizer,
         mode,
+        min_word_count: activeMinWords,
         llm,
       },
       {
@@ -682,10 +762,11 @@ export const useAppStore = create<AppDataState>((set, get) => ({
               impersonateDraft: finalDraft,
             });
             void stEventSource.emit(ST_EVENT_TYPES.IMPERSONATE_READY, finalDraft);
-            void stEventSource.emit(
-              payload.aborted ? ST_EVENT_TYPES.GENERATION_STOPPED : ST_EVENT_TYPES.GENERATION_ENDED,
-              0,
-            );
+            // Do NOT emit chat-floor `GENERATION_ENDED` on Impersonate so post-chapter audit plugins
+            // (e.g. Continuity Guard) never mis-trigger on a user input draft!
+            if (payload.aborted) {
+              void stEventSource.emit(ST_EVENT_TYPES.GENERATION_STOPPED, 0);
+            }
             return;
           }
           if (payload.message) {
@@ -867,6 +948,8 @@ export const useAppStore = create<AppDataState>((set, get) => ({
     if (!s.activeChat) return;
     const m3 = useM3Store.getState();
     const m4 = useM4Store.getState();
+    const activeMinWords =
+      s.activeWordCountSlot === null ? null : s.wordCountPresets[s.activeWordCountSlot] ?? null;
     try {
       const preview = await api.previewPrompt({
         chat_id: s.activeChat.id,
@@ -883,6 +966,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
         rag: m4.ragConfig.enabled ? m4.ragConfig : null,
         tokenizer: s.tokenizer,
         mode: 'normal',
+        min_word_count: activeMinWords,
       });
       set({ promptPreview: preview, promptInspectorOpen: true, lastError: null });
     } catch (err) {

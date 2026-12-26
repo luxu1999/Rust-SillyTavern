@@ -105,6 +105,9 @@ pub struct PromptRequestParams {
     /// Generation mode: `normal` | `regenerate` | `continue` | `impersonate`
     #[serde(default = "default_mode")]
     pub mode: String,
+    /// Optional quick word-count override from the chat composer bar (takes strict precedence over preset).
+    #[serde(default)]
+    pub min_word_count: Option<u32>,
 }
 
 fn default_mode() -> String {
@@ -246,13 +249,8 @@ enum ResolvedGenerationAction {
         target_index: usize,
         existing_swipes: usize,
     },
-    /// In-place continuation appended to the physical tail assistant floor (`target_id`).
-    ContinueAppend {
-        target_id: i64,
-        target_index: usize,
-        existing_content: String,
-        existing_reasoning: Option<String>,
-    },
+    /// Continuation written into a brand-new assistant floor directly below the tail floor (`#N` -> `#N+1`).
+    ContinueNewFloor,
     /// User ghostwriting streamed straight into the composer input box (never persisted to chat).
     Impersonate,
 }
@@ -260,27 +258,23 @@ enum ResolvedGenerationAction {
 impl ResolvedGenerationAction {
     fn as_wire_str(&self) -> &'static str {
         match self {
-            Self::AppendNew => "append",
+            Self::AppendNew | Self::ContinueNewFloor => "append",
             Self::RegenerateSwipe { .. } => "regenerate_swipe",
-            Self::ContinueAppend { .. } => "continue_append",
             Self::Impersonate => "impersonate",
         }
     }
 
     fn target_message_id(&self) -> Option<i64> {
         match self {
-            Self::RegenerateSwipe { target_id, .. } | Self::ContinueAppend { target_id, .. } => {
-                Some(*target_id)
-            }
-            Self::AppendNew | Self::Impersonate => None,
+            Self::RegenerateSwipe { target_id, .. } => Some(*target_id),
+            Self::AppendNew | Self::ContinueNewFloor | Self::Impersonate => None,
         }
     }
 
     fn target_message_index(&self) -> Option<usize> {
         match self {
-            Self::RegenerateSwipe { target_index, .. }
-            | Self::ContinueAppend { target_index, .. } => Some(*target_index),
-            Self::AppendNew | Self::Impersonate => None,
+            Self::RegenerateSwipe { target_index, .. } => Some(*target_index),
+            Self::AppendNew | Self::ContinueNewFloor | Self::Impersonate => None,
         }
     }
 
@@ -333,14 +327,238 @@ fn resolve_generation_action(
                 // and clicked Continue): generate a brand-new assistant reply floor cleanly.
                 return Ok(ResolvedGenerationAction::AppendNew);
             }
-            Ok(ResolvedGenerationAction::ContinueAppend {
-                target_id: tail.id,
-                target_index: messages.len() - 1,
-                existing_content: tail.content.clone(),
-                existing_reasoning: tail.reasoning.clone(),
-            })
+            // Tail is an assistant message `#N`: continue seamlessly inside a brand-new floor `#N+1`!
+            Ok(ResolvedGenerationAction::ContinueNewFloor)
         }
         _ => Ok(ResolvedGenerationAction::AppendNew),
+    }
+}
+
+/// Strips non-narrative markup (`<think>`, `<summary>`, `<action>`, `<scene_time>`, HTML/CSS fences)
+/// so Impersonate reads clean story dialogue & events without picking up narrator formatting tags.
+fn strip_markup_for_impersonate(raw: &str) -> String {
+    let mut s = raw.to_string();
+    for pat in [
+        r"(?is)<(thinking|think|dice_calculation|review)\b[^>]*>[\s\S]*?</\1\s*>",
+        r"(?is)<summary\b[^>]*>[\s\S]*?</summary\s*>",
+        r"(?is)<action\b[^>]*>[\s\S]*?</action\s*>",
+        r"(?is)<scene_time\b[^>]*>[\s\S]*?</scene_time\s*>",
+        r"(?is)<style\b[^>]*>[\s\S]*?</style\s*>",
+        r"(?is)<script\b[^>]*>[\s\S]*?</script\s*>",
+        r"(?is)```[a-zA-Z0-9_-]*[\s\S]*?```",
+        r"(?is)<!--[\s\S]*?-->",
+        r"(?is)</?(now_plot|thought|audit_check)\b[^>]*>",
+    ] {
+        if let Ok(re) = regex::Regex::new(pat) {
+            s = re.replace_all(&s, "").into_owned();
+        }
+    }
+    s.trim().to_string()
+}
+
+/// Cleans accidental narrator tags or speaker-prefix boilerplate from a completed Impersonate draft.
+fn sanitize_impersonate_output(raw: &str, user_name: &str) -> String {
+    let mut cleaned = strip_markup_for_impersonate(raw);
+    let prefix_cn = format!("{user_name}：");
+    let prefix_en = format!("{user_name}:");
+    if let Some(rest) = cleaned.strip_prefix(&prefix_cn) {
+        cleaned = rest.trim().to_string();
+    } else if let Some(rest) = cleaned.strip_prefix(&prefix_en) {
+        cleaned = rest.trim().to_string();
+    }
+    cleaned.trim().to_string()
+}
+
+/// Overrides any preset-level word-count module in-memory for THIS generation only (never mutates DB),
+/// ensuring the chat composer's Quick Word-Count selection strictly takes precedence over the preset.
+fn apply_word_count_override_to_preset(preset: &mut ChatCompletionPreset, min_words: u32) -> usize {
+    let mut overridden = 0usize;
+    let setvar_re =
+        regex::Regex::new(r"(?is)\{\{\s*(setvar|setglobalvar)\s*::\s*([^:}]+?)\s*::[\s\S]*?\}\}")
+            .ok();
+
+    for p in &mut preset.prompts {
+        if p.marker.unwrap_or(false) {
+            continue;
+        }
+        let name_lower = p.name.to_ascii_lowercase();
+        let raw_body = p.content.as_deref().unwrap_or("");
+        let body_lower = raw_body.to_ascii_lowercase();
+        let name_is_word_count = name_lower.contains("字数")
+            || name_lower.contains("篇幅")
+            || name_lower.contains("word count")
+            || name_lower.contains("wordcount")
+            || name_lower.contains("response length");
+        let body_is_zishu_var = body_lower.contains("setvar::zishuyaoqiu")
+            || body_lower.contains("setglobalvar::zishuyaoqiu")
+            || (body_lower.contains("setvar::")
+                && (body_lower.contains("字数") || body_lower.contains("now_plot")));
+
+        if body_is_zishu_var
+            && let Some(ref re) = setvar_re
+        {
+            let replaced = re.replace_all(raw_body, |caps: &regex::Captures| {
+                let macro_kind = caps.get(1).map(|m| m.as_str()).unwrap_or("setvar");
+                let var_name = caps.get(2).map(|m| m.as_str().trim()).unwrap_or("zishuyaoqiu");
+                format!(
+                    "{{{{{macro_kind}::{var_name}:: \n- **每次回复的正文字数(只算now_plot内的)**: 不小于 {min_words}字 }}}}"
+                )
+            });
+            if replaced.as_ref() != raw_body {
+                p.content = Some(replaced.into_owned());
+                overridden += 1;
+                continue;
+            }
+        }
+
+        if name_is_word_count
+            && !p.system_prompt.unwrap_or(false)
+            && raw_body.chars().count() <= 800
+        {
+            p.content = Some(format!(
+                "- **每次回复的正文字数（若使用 <now_plot> 则仅计算 <now_plot> 内正文）**：不小于 {min_words} 字。"
+            ));
+            overridden += 1;
+        }
+    }
+    overridden
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    for (idx, ch) in s.chars().enumerate() {
+        if idx >= max_chars {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Builds a lightweight, isolated user-perspective Impersonate prompt that imitates the player's
+/// own speaking habits within ~100 characters — completely bypassing narrator/3000-word preset rules.
+fn build_impersonate_assembled_prompt(
+    chat_messages: &[StoredMessage],
+    character: Option<&rst_assets::CharacterCard>,
+    persona_desc: Option<&str>,
+    char_name: &str,
+    user_name: &str,
+) -> AssembledPrompt {
+    let user_samples: Vec<String> = chat_messages
+        .iter()
+        .filter(|m| !m.is_hidden && m.role == "user")
+        .map(|m| strip_markup_for_impersonate(&m.content))
+        .filter(|s| !s.is_empty())
+        .rev()
+        .take(6)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(|s| format!("- {}", truncate_chars(&s.replace('\n', " "), 140)))
+        .collect();
+
+    let mut sys_parts = vec![format!(
+        "你是玩家「{user_name}」的发言代写助手。请完全站在玩家「{user_name}」的视角，结合前文最新剧情与玩家过往的说话习惯，代写一条可以直接放进输入框发送的简短回复。\n\
+         必须严格遵守以下四条铁律：\n\
+         1. **字数严格控制在 100 字以内**（建议 20~95 字），简明自然，绝不要写成几百上千字的长篇小说。\n\
+         2. **精准模仿玩家习惯**：严格贴合下方「玩家过往发言样本」的口吻、句式长短、人称与互动风格。\n\
+         3. **只写「{user_name}」本人的言行或指令**：绝不要替其他角色（如 {char_name} 或任何 NPC）说话、做反应或替旁白继续往下推剧情。\n\
+         4. **纯净文本直出**：严禁输出 `<scene_time>`、`<now_plot>`、`<summary>`、`<action>`、`<think>`、引号包裹整段、角色名前缀（如「{user_name}：」）或任何解释性元话语。"
+    )];
+
+    if let Some(p_desc) = persona_desc.map(str::trim).filter(|s| !s.is_empty()) {
+        sys_parts.push(format!(
+            "【玩家「{user_name}」人设简介】\n{}",
+            truncate_chars(p_desc, 480)
+        ));
+    }
+
+    if let Some(card) = character {
+        let brief = if !card.data.scenario.trim().is_empty() {
+            card.data.scenario.trim()
+        } else {
+            card.data.description.trim()
+        };
+        if !brief.is_empty() {
+            sys_parts.push(format!(
+                "【当前故事背景概要（{char_name}）】\n{}",
+                truncate_chars(brief, 420)
+            ));
+        }
+    }
+
+    if !user_samples.is_empty() {
+        sys_parts.push(format!(
+            "【玩家「{user_name}」过往真实发言习惯样本（重点模仿口吻与篇幅）】\n{}",
+            user_samples.join("\n")
+        ));
+    }
+
+    let mut messages = vec![PromptMessage {
+        role: PromptRole::System,
+        content: sys_parts.join("\n\n"),
+        name: None,
+        images: Vec::new(),
+    }];
+
+    // Include up to last 10 visible turns (cleaned of narrator HTML/summary tags) for exact plot grounding
+    let recent_turns: Vec<&StoredMessage> = chat_messages
+        .iter()
+        .filter(|m| !m.is_hidden)
+        .rev()
+        .take(10)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+
+    for m in recent_turns {
+        let clean = strip_markup_for_impersonate(&m.content);
+        if clean.is_empty() {
+            continue;
+        }
+        let clipped = if clean.chars().count() > 900 {
+            let chars: Vec<char> = clean.chars().collect();
+            let head: String = chars[..300].iter().collect();
+            let tail: String = chars[chars.len() - 550..].iter().collect();
+            format!("{head}\n……\n{tail}")
+        } else {
+            clean
+        };
+        let role = match m.role.as_str() {
+            "user" => PromptRole::User,
+            "system" => PromptRole::System,
+            _ => PromptRole::Assistant,
+        };
+        messages.push(PromptMessage {
+            role,
+            content: clipped,
+            name: Some(m.name.clone()),
+            images: Vec::new(),
+        });
+    }
+
+    messages.push(PromptMessage {
+        role: PromptRole::System,
+        content: format!(
+            "请站在玩家「{user_name}」的角度，直接输出下一句最符合其发言习惯的回复（严格 100 字以内，纯文本直出，不要写后续剧情或替他人反应）："
+        ),
+        name: None,
+        images: Vec::new(),
+    });
+
+    AssembledPrompt {
+        messages,
+        sections: Vec::new(),
+        triggered_worldinfo: Vec::new(),
+        worldinfo_tokens: 0,
+        worldinfo_budget: 0,
+        worldinfo_skipped_by_budget: 0,
+        total_tokens: 0,
+        max_context: 16384,
+        max_tokens: 480,
+        trimmed_messages: 0,
     }
 }
 
@@ -362,7 +580,7 @@ fn build_prompt_bundle(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("chat {} not found", params.chat_id))?;
 
-    let preset = if let Some(ref pid) = params.preset_id {
+    let mut preset = if let Some(ref pid) = params.preset_id {
         state
             .storage
             .get_preset(pid)
@@ -602,56 +820,6 @@ fn build_prompt_bundle(
 
     let action = resolve_generation_action(&params.mode, &chat.messages)?;
 
-    // For in-place `RegenerateSwipe`, exclude ONLY the physical tail assistant floor from prompt history
-    // so the model writes a fresh swipe for that exact floor. When `regenerate` fell back to `AppendNew`
-    // (because the tail is a user turn), keep ALL messages (including `#0` greeting) intact.
-    let mut history_turns: Vec<ChatTurnInput> = chat
-        .messages
-        .iter()
-        .filter(|m| match action {
-            ResolvedGenerationAction::RegenerateSwipe { target_id, .. } => m.id != target_id,
-            _ => true,
-        })
-        .map(|m| ChatTurnInput {
-            role: match m.role.as_str() {
-                "user" => PromptRole::User,
-                "system" => PromptRole::System,
-                _ => PromptRole::Assistant,
-            },
-            name: m.name.clone(),
-            content: m.content.clone(),
-            is_hidden: m.is_hidden,
-        })
-        .collect();
-
-    if matches!(action, ResolvedGenerationAction::ContinueAppend { .. }) {
-        let nudge = preset
-            .continue_nudge_prompt
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "[Continue your last message without repeating it.]".to_string());
-        history_turns.push(ChatTurnInput {
-            role: PromptRole::System,
-            name: "System".to_string(),
-            content: nudge,
-            is_hidden: false,
-        });
-    } else if matches!(action, ResolvedGenerationAction::Impersonate) {
-        let imp = preset
-            .impersonation_prompt
-            .clone()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| {
-                "[Write the next reply from the perspective of {{user}}.]".to_string()
-            });
-        history_turns.push(ChatTurnInput {
-            role: PromptRole::System,
-            name: "System".to_string(),
-            content: imp,
-            is_hidden: false,
-        });
-    }
-
     let char_name = character
         .as_ref()
         .map(|c| c.data.name.clone())
@@ -674,6 +842,72 @@ fn build_prompt_bundle(
                 chat.header.user_name.clone()
             }
         });
+
+    // Dedicated lightweight Impersonate pipeline: strictly imitates user's own habits <= 100 chars,
+    // bypassing 3000-word narrator presets, formatting tags, extension prompts, and quick word-count buttons.
+    if matches!(action, ResolvedGenerationAction::Impersonate) {
+        let assembled = build_impersonate_assembled_prompt(
+            &chat.messages,
+            character.as_ref(),
+            persona.as_ref().map(|p| p.description.as_str()),
+            &char_name,
+            &user_name,
+        );
+        return Ok(PreparedPromptBundle {
+            assembled,
+            preset,
+            char_name,
+            user_name,
+            action,
+        });
+    }
+
+    // Layer 1 Quick Word-Count Override: rewrite preset word-count modules in-memory (strict priority over preset!)
+    let effective_min_words = params.min_word_count.filter(|&n| n >= 100);
+    if let Some(min_words) = effective_min_words {
+        apply_word_count_override_to_preset(&mut preset, min_words);
+    }
+
+    // For in-place `RegenerateSwipe`, exclude ONLY the physical tail assistant floor from prompt history
+    // so the model writes a fresh swipe for that exact floor. When `regenerate` fell back to `AppendNew`
+    // (because the tail is a user turn) or during `ContinueNewFloor`, keep ALL messages intact.
+    let mut history_turns: Vec<ChatTurnInput> = chat
+        .messages
+        .iter()
+        .filter(|m| match action {
+            ResolvedGenerationAction::RegenerateSwipe { target_id, .. } => m.id != target_id,
+            _ => true,
+        })
+        .map(|m| ChatTurnInput {
+            role: match m.role.as_str() {
+                "user" => PromptRole::User,
+                "system" => PromptRole::System,
+                _ => PromptRole::Assistant,
+            },
+            name: m.name.clone(),
+            content: m.content.clone(),
+            is_hidden: m.is_hidden,
+        })
+        .collect();
+
+    if matches!(action, ResolvedGenerationAction::ContinueNewFloor) {
+        let custom_nudge = preset
+            .continue_nudge_prompt
+            .clone()
+            .filter(|s| !s.trim().is_empty());
+        let nudge = match custom_nudge {
+            Some(c) => format!(
+                "[续写模式 · 新增下一楼层]\n{c}\n请紧接上一条回复的结尾自然推进后续剧情，不要重复上一条已写内容，并完整遵守当前预设的正文排版标签（如 <scene_time>、<now_plot>、<summary>）与篇幅要求。"
+            ),
+            None => "[续写模式 · 新增下一楼层] 请紧接上一条回复的结尾自然续写并继续推进后续剧情，不要重复上一条已经写过的段落或对话；同时完整遵守当前预设的正文排版标签（如 <scene_time>、<now_plot>、<summary>）与字数要求。".to_string(),
+        };
+        history_turns.push(ChatTurnInput {
+            role: PromptRole::System,
+            name: "System".to_string(),
+            content: nudge,
+            is_hidden: false,
+        });
+    }
 
     let wb_refs: Vec<(&str, &Worldbook)> = owned_wbs
         .iter()
@@ -871,6 +1105,29 @@ fn build_prompt_bundle(
         }
     }
 
+    // Layer 2 Quick Word-Count Override: highest-priority `@D0` system directive covering ALL presets
+    if let Some(min_words) = effective_min_words {
+        let directive = PromptMessage {
+            role: PromptRole::System,
+            content: format!(
+                "[篇幅字数覆盖指令（最高优先级，覆盖前文与预设中一切字数要求）]\n本次回复的正文总字数必须达到 {min_words} 字以上（若当前预设使用 <now_plot> 标签，则仅计算 <now_plot> 内的正文）。请充分展开场景氛围、细节描写、人物神态心理与自然对话推进，不要凑水字数，也不要提前草草收尾。"
+            ),
+            name: None,
+            images: Vec::new(),
+        };
+        // Insert just before a trailing assistant prefill if one exists, else at the very end
+        let insert_pos = if assembled
+            .messages
+            .last()
+            .is_some_and(|m| m.role == PromptRole::Assistant)
+        {
+            assembled.messages.len().saturating_sub(1)
+        } else {
+            assembled.messages.len()
+        };
+        assembled.messages.insert(insert_pos, directive);
+    }
+
     Ok(PreparedPromptBundle {
         assembled,
         preset,
@@ -967,7 +1224,20 @@ pub async fn stream_generate(
             .map_err(internal_err)?
             .map_err(|m| api_err(StatusCode::BAD_REQUEST, m))?;
 
-    let llm_cfg = resolve_llm_config(&state, &payload.llm, &bundle.preset);
+    let mut llm_cfg = resolve_llm_config(&state, &payload.llm, &bundle.preset);
+    // Apply action-specific token caps / floors:
+    // - Impersonate: keep output crisp & concise (allow headroom for reasoning models while instructing <=100 chars)
+    // - Quick Word-Count Override: raise `max_tokens` floor so high targets (e.g. 4000+) never truncate early
+    if matches!(bundle.action, ResolvedGenerationAction::Impersonate) {
+        llm_cfg.max_tokens = Some(llm_cfg.max_tokens.unwrap_or(600).min(600));
+    } else if let Some(min_words) = payload.prompt.min_word_count.filter(|&n| n >= 100) {
+        let safe_floor = ((min_words as f64 * 1.65) as u32)
+            .saturating_add(1600)
+            .min(16384);
+        if llm_cfg.max_tokens.unwrap_or(0) < safe_floor {
+            llm_cfg.max_tokens = Some(safe_floor);
+        }
+    }
     let wire_messages: Vec<PromptMessage> = bundle.assembled.messages.clone();
     let chat_id = payload.prompt.chat_id.clone();
     let mode = payload.prompt.mode.clone();
@@ -1095,32 +1365,8 @@ pub async fn stream_generate(
                         None,
                         Some(text_save),
                     ),
-                ResolvedGenerationAction::ContinueAppend {
-                    target_id,
-                    existing_content,
-                    existing_reasoning,
-                    ..
-                } => {
-                    let merged = format!("{existing_content}{text_save}");
-                    let merged_reasoning = match (
-                        existing_reasoning.filter(|s| !s.is_empty()),
-                        reasoning_opt,
-                    ) {
-                        (Some(old_r), Some(new_r)) => Some(format!("{old_r}\n\n---\n\n{new_r}")),
-                        (Some(old_r), None) => Some(old_r),
-                        (None, Some(new_r)) => Some(new_r),
-                        (None, None) => None,
-                    };
-                    storage.update_message(
-                        target_id,
-                        Some(merged),
-                        Some(merged_reasoning),
-                        None,
-                        None,
-                        None,
-                    )
-                }
-                ResolvedGenerationAction::AppendNew => storage
+                ResolvedGenerationAction::AppendNew
+                | ResolvedGenerationAction::ContinueNewFloor => storage
                     .append_message(
                         &chat_id_save,
                         "assistant",
@@ -1138,12 +1384,18 @@ pub async fn stream_generate(
             }
         }
 
+        let final_text = if matches!(bundle.action, ResolvedGenerationAction::Impersonate) {
+            sanitize_impersonate_output(&text_acc, &bundle.user_name)
+        } else {
+            text_acc
+        };
+
         let done_payload = json!({
             "aborted": aborted,
             "mode": mode,
             "action": bundle.action.as_wire_str(),
             "target_message_id": bundle.action.target_message_id(),
-            "text": text_acc,
+            "text": final_text,
             "reasoning": reasoning_acc,
             "tool_calls": tool_calls_acc,
             "logprobs": logprobs_acc,
@@ -1300,21 +1552,64 @@ mod tests {
     }
 
     #[test]
-    fn continue_on_tail_assistant_appends_in_place_and_keeps_reasoning() {
+    fn continue_on_tail_assistant_creates_new_floor_below() {
         let msgs = vec![
             mk_msg(10, 0, "assistant", "开场白", None),
             mk_msg(11, 1, "user", "魔王降临", None),
             mk_msg(12, 2, "assistant", "前半段正文", Some("原思考")),
         ];
         let action = resolve_generation_action("continue", &msgs).expect("should resolve");
+        assert_eq!(action, ResolvedGenerationAction::ContinueNewFloor);
+        assert_eq!(action.as_wire_str(), "append");
+        assert_eq!(action.target_message_id(), None);
+    }
+
+    #[test]
+    fn word_count_override_rewrites_setvar_zishuyaoqiu_and_standalone_modules() {
+        let mut preset = ChatCompletionPreset::from_json_str(
+            r#"{
+                "prompts": [
+                    {
+                        "identifier": "zishu",
+                        "name": "⚙️字数",
+                        "role": "system",
+                        "content": "{{setvar::zishuyaoqiu:: \n- **每次回复的正文字数(只算now_plot内的)**: 不小于 3000字 }}\n"
+                    },
+                    {
+                        "identifier": "plain_wc",
+                        "name": "字数要求",
+                        "role": "system",
+                        "content": "每次回复不少于 1500 字"
+                    }
+                ]
+            }"#,
+        )
+        .expect("preset");
+
+        let count = apply_word_count_override_to_preset(&mut preset, 4000);
+        assert_eq!(count, 2);
+        let p0 = preset.prompts[0].content.as_deref().unwrap_or("");
+        let p1 = preset.prompts[1].content.as_deref().unwrap_or("");
+        assert!(p0.contains("setvar::zishuyaoqiu"));
+        assert!(p0.contains("4000字"));
+        assert!(!p0.contains("3000字"));
+        assert!(p1.contains("4000"));
+    }
+
+    #[test]
+    fn impersonate_prompt_is_concise_user_focused_and_strips_narrator_tags() {
+        let msgs = vec![
+            mk_msg(1, 0, "assistant", "<scene_time>2026-09-17T14:00|星期四|昼|晴</scene_time><now_plot>琴举剑对峙。</now_plot><summary>摘要</summary>", None),
+            mk_msg(2, 1, "user", "把剑放下，我给你三个选择。", None),
+        ];
+        let prompt = build_impersonate_assembled_prompt(&msgs, None, Some("冷酷魔王"), "世界之魂", "魔王");
+        assert!(prompt.messages[0].content.contains("100 字以内"));
+        assert!(prompt.messages[0].content.contains("把剑放下，我给你三个选择。"));
+        assert!(!prompt.messages[1].content.contains("<scene_time>"));
+        assert!(!prompt.messages[1].content.contains("<summary>"));
         assert_eq!(
-            action,
-            ResolvedGenerationAction::ContinueAppend {
-                target_id: 12,
-                target_index: 2,
-                existing_content: "前半段正文".to_string(),
-                existing_reasoning: Some("原思考".to_string()),
-            }
+            sanitize_impersonate_output("<now_plot>魔王：我没耐心等了。</now_plot>", "魔王"),
+            "我没耐心等了。"
         );
     }
 

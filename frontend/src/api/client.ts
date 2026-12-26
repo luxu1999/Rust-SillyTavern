@@ -363,6 +363,7 @@ export interface PromptRequestPayload {
   rag?: RagQueryConfig | null;
   tokenizer: TokenizerKind;
   mode: GenerateMode;
+  min_word_count?: number | null;
 }
 
 function authHeaders(extra?: Record<string, string>): Record<string, string> {

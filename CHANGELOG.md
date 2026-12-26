@@ -8,6 +8,30 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.6.1] - 2026-12-26
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 便携版)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | 34.46 MB | `0.6.1` | `C3D7340AA9DD42EDB1CA544C3F15A6922FBF12D3F6B8D942B3727340953AA952` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.90 MB | `0.6.1` (`versionCode=6001`) | `596002DC334F90D2F78C55DB6EE36B74E512474032A8056D7C390AFA437BF097` |
+
+### ✨ 新增 / Added
+- **聊天框快捷字数选择胶囊栏（支持自定义三档 + 严格优先于预设字数模块）**（[ChatStage.tsx](./frontend/src/components/ChatStage.tsx)、[appStore.ts](./frontend/src/stores/appStore.ts)、[generate.rs](./crates/server/src/routes/generate.rs)）：
+  - 在底部聊天工具栏新增三档快捷字数选择按钮，默认 **`1000字+`** / **`2000字+`** / **`4000字+`**；点击高亮生效，再点一次已选按钮即可取消恢复预设默认；点击右侧齿轮可自由自定义三个档位的字数并本地持久化。
+  - **三层高优先级覆写逻辑（不篡改原预设文件）**：选中快捷字数后，后端本次组装 Prompt 时优先在内存中覆写预设字数模块（兼容 `{{setvar::zishuyaoqiu::...}}` 等变量型与独立字数条目），并在 `@D0` 注入最高优先级字数覆写指令兜底，同时自动抬升 `max_tokens` 安全下限防止高字数截断；代写模式强制忽略该字数按钮。
+  - **响应式排版优化**：Windows 桌面端单行竖线分区零增高；Android 手机端自动分为极紧凑两行，拇指一键盲点无需横向查找。
+
+### 🐛 修复 / Fixed
+- **重写代写（`Impersonate`）为专属轻量用户口吻通道并彻底隔绝剧情审校误触发**（[generate.rs](./crates/server/src/routes/generate.rs)、[appStore.ts](./frontend/src/stores/appStore.ts)）：
+  - 彻底绕开叙事预设的 3000 字/排版标签规则，自动抽取玩家最近 6 条真实发言习惯作为模仿样本，站在 `{{user}}` 视角输出 100 字以内的纯净可发送文案，并自动清理意外带出的叙事标签与角色前缀。
+  - 代写结束仅广播 `IMPERSONATE_READY`、不再广播聊天楼层 `GENERATION_ENDED`，彻底避免触发 `st-continuity-guard` 等审校插件。
+- **修复续写（`Continue`）楼层逻辑：在上一楼下方新增独立下一楼层并自动接受插件检查**（[generate.rs](./crates/server/src/routes/generate.rs)、[appStore.ts](./frontend/src/stores/appStore.ts)）：
+  - 当末尾为 `#102` 时点击「继续」，直接在下方新增 `#103` 流式续写（完整保留 `#102` 原文不动），写完自动跳至 `#103` 开头并照常触发 `st-continuity-guard` 对 `#103` 的全自动审校与修正。
+
+---
+
 ## [v0.6.0] - 2026-12-26
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases

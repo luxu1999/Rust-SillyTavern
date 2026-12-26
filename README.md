@@ -17,14 +17,22 @@
 
 ---
 
-## 📦 直接下载纯净版安装包 / Direct Prebuilt Downloads
+## 📦 一键直接下载纯净版安装包 / 1-Click Direct Downloads
 
-> 仓库仅发布**纯净版安装包**（不含任何个人预设、世界书、角色卡、聊天记录或 API 密钥），开箱即用。完整版本变更见 [CHANGELOG.md](./CHANGELOG.md)。
+> 仓库仅发布**纯净版安装包**（不含任何个人预设、世界书、角色卡、聊天记录或 API 密钥），开箱即用。点击下方按钮或链接即可**直接开始下载**，也可前往 [GitHub Releases 发布页](https://github.com/luxu1999/Rust-SillyTavern/releases/latest) 查看历史版本与更新记录（[CHANGELOG.md](./CHANGELOG.md)）。
 
-| 平台 / Platform | 安装包 / Binary | 版本 / Version | 大小 / Size | 说明 / Notes |
-| :--- | :--- | :--- | ---: | :--- |
-| **Windows (x64)** | [`dist-win/Rust-SillyTavern.exe`](./dist-win/Rust-SillyTavern.exe) | `v0.6.0` | 34.38 MB | 独立便携版，双击即用，支持应用内一键自动检查与热替换更新 |
-| **Android (ARM64)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | `v0.6.0` (`6000`) | 33.84 MB | 纯净安装包，支持启动自动检查更新、SHA-256 校验与一键调起覆盖升级保留数据 |
+<div align="center">
+
+[![Download Windows EXE](https://img.shields.io/badge/⬇️_点击直接下载_Windows_便携版_(.exe)-v0.6.1_(34.46_MB)-0078D6?style=for-the-badge&logo=windows)](https://github.com/luxu1999/Rust-SillyTavern/releases/latest/download/Rust-SillyTavern.exe)
+&nbsp;&nbsp;
+[![Download Android APK](https://img.shields.io/badge/⬇️_点击直接下载_Android_纯净版_(.apk)-v0.6.1_(33.90_MB)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/luxu1999/Rust-SillyTavern/releases/latest/download/Rust-SillyTavern-arm64.apk)
+
+</div>
+
+| 平台 / Platform | 一键直链下载 / Direct Download | 备用仓库直链 / Mirror | 版本 / Version | 大小 / Size | 说明 / Notes |
+| :--- | :--- | :--- | :--- | ---: | :--- |
+| **Windows (x64)** | [**⬇️ Rust-SillyTavern.exe**](https://github.com/luxu1999/Rust-SillyTavern/releases/latest/download/Rust-SillyTavern.exe) | [Raw 直链](https://github.com/luxu1999/Rust-SillyTavern/raw/main/dist-win/Rust-SillyTavern.exe) | `v0.6.1` | 34.46 MB | 独立便携版，双击即用，支持应用内一键自动检查与热替换更新 |
+| **Android (ARM64)** | [**⬇️ Rust-SillyTavern-arm64.apk**](https://github.com/luxu1999/Rust-SillyTavern/releases/latest/download/Rust-SillyTavern-arm64.apk) | [Raw 直链](https://github.com/luxu1999/Rust-SillyTavern/raw/main/dist-android/Rust-SillyTavern-arm64.apk) | `v0.6.1` (`6001`) | 33.90 MB | 纯净安装包，支持启动自动检查更新、SHA-256 校验与覆盖升级保留数据 |
 
 ---
 
