@@ -8,6 +8,22 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.6.4] - 2026-12-26
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 标准安装向导)** | [`dist-win/Rust-SillyTavern-Setup.exe`](./dist-win/Rust-SillyTavern-Setup.exe) | 9.24 MB | `0.6.4` | `9D3CDCC900EA68CEB1ABCDEE0F1FD48A2EF11E87B63BD81F95D9DC15EE1CF1CB` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.90 MB | `0.6.4` (`versionCode=6004`) | `16CE71FCBCEA65CF2E7CF7AE9573FBD2865CCA88A92B90BD27256D42C97EC8C7` |
+
+### ✨ 改进 / Improved
+- **升级快捷字数按钮 `@D0` 为「分段篇幅配额法」并优化思考模型 Token 安全下限（零额外 API 调用）**（[generate.rs](./crates/server/src/routes/generate.rs)）：
+  - 点亮快捷字数档位（含自定义档位）时，后端自动按目标字数动态拆分为 2～8 个连贯叙事小节（例如 `4000字+` 拆为 4 节 × 每节 ≥ 1000 字），明确仅统计 `<now_plot>` 纯叙事正文（排除思考链、摘要与 HTML 代码），并加入实时镜头描写约束与收尾前字数自检，大幅提升单次生成稳定达标率且不增加 API 费用。
+  - 优化思考模型 `max_tokens` 安全下限计算：开启思考过程时额外预留 `4000` tokens 思考空间（`4000字+` 抬升至 `12800` tokens，最高上限 `24576`），且绝不会压低用户已设置的更高 `Max Tokens`（如 `80000`）。
+
+---
+
 ## [v0.6.3] - 2026-12-26
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases

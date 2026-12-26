@@ -369,6 +369,71 @@ fn sanitize_impersonate_output(raw: &str, user_name: &str) -> String {
     cleaned.trim().to_string()
 }
 
+/// Builds a structured segment-quota `@D0` system directive that markedly improves single-pass
+/// compliance on long word-count targets (e.g. 2000+ / 4000+ chars) with zero extra LLM calls.
+fn build_word_count_d0_directive(min_words: u32) -> String {
+    let (segments, beats): (u32, String) = if min_words < 1200 {
+        let per = min_words.div_ceil(2);
+        (
+            2,
+            format!(
+                "  1) 承接场景与情绪细节（≥ {per} 字）：自然承接上一幕状态、环境氛围与人物微表情。\n\
+                   2) 核心对话与动作推进（≥ {per} 字）：完整展开角色反应、对话往来与收尾过渡。"
+            ),
+        )
+    } else if min_words < 2600 {
+        let per = min_words.div_ceil(3);
+        (
+            3,
+            format!(
+                "  1) 场景承接与氛围铺陈（≥ {per} 字）：紧接前文时空状态，刻画光影、空间与在场人物的初始反应。\n\
+                   2) 核心互动与心理交锋（≥ {per} 字）：逐句展开角色间的对话、试探、动作神态与内心权衡，禁止概括跳过。\n\
+                   3) 局势演进与自然留钩（≥ {per} 字）：呈现事件结果、人物心态/态度微妙变化与下一幕引子。"
+            ),
+        )
+    } else if min_words < 5500 {
+        let per = min_words.div_ceil(4);
+        (
+            4,
+            format!(
+                "  1) 开篇承接与环境细描（≥ {per} 字）：无缝衔接前文时间与地点，细致铺开感官氛围与现场细节。\n\
+                   2) 多方反应与微动作心理（≥ {per} 字）：逐一刻画在场不同角色的神态、肢体语言、隐藏情绪与立场分歧。\n\
+                   3) 核心冲突/对话深度展开（≥ {per} 字）：用完整的多轮实时对话与连续动作推进关键事件，严禁一笔带过或总结式跳时间。\n\
+                   4) 余波细节与状态收束（≥ {per} 字）：落笔事件余韵、角色关系或心态的细微转变，自然引出后续发展。"
+            ),
+        )
+    } else {
+        let segs = min_words.div_ceil(1200).clamp(5, 8);
+        let per = min_words.div_ceil(segs);
+        (
+            segs,
+            format!(
+                "  - 请将本章自然拆分为 {segs} 个连贯推进的叙事小节，每小节不少于 {per} 字，逐节写透场景、实时对话、动作神态与心理细节，绝不跳时间或概括收尾。"
+            ),
+        )
+    };
+
+    format!(
+        "[篇幅字数硬性覆盖指令（@D0 最高优先级，完全覆盖前文与预设中一切旧字数限制）]\n\
+         本次回复的**纯正文总字数**必须严格达到 **{min_words} 字以上**（若当前预设使用 `<now_plot>` 标签，则仅统计 `<now_plot>` 内的纯叙事正文；`<thinking>` 思考过程、`<scene_time>`、`<summary>`、HTML/CSS 渲染代码均不计入正文字数）。\n\
+         为确保一次生成稳定达标且绝不注水，请严格按「分段篇幅配额法」写作：\n\
+         - 请先在构思阶段把 {min_words} 字拆分为 {segments} 个连贯叙事小节：\n\
+         {beats}\n\
+         - **写作铁律**：全程采用「实时镜头描写（Show, don't tell）」，通过具体感官、细腻对话、微表情、内心独白与节奏停顿自然撑足篇幅；禁止用“过了一会儿/双方交谈一番”等总结句跳过过程，也禁止堆砌空洞套话凑字数。\n\
+         - **收尾前自检**：在结束正文或输出 `</now_plot>` / `END` 之前，务必自检当前正文字数是否已真正写满 {min_words} 字；若仍显偏短，请自然延展当前场景的后续细节或补充一轮具体互动，写足篇幅后再收束。"
+    )
+}
+
+/// Computes a reasoning-aware minimum `max_tokens` floor so high quick word-count targets
+/// never get truncated by small API defaults (while never lowering a larger user `max_tokens`).
+fn compute_word_count_max_tokens_floor(min_words: u32, show_thoughts: bool) -> u32 {
+    let narrative_budget = ((min_words as f64 * 1.75) as u32).saturating_add(1800);
+    let thinking_headroom = if show_thoughts { 4000 } else { 0 };
+    narrative_budget
+        .saturating_add(thinking_headroom)
+        .min(24_576)
+}
+
 /// Overrides any preset-level word-count module in-memory for THIS generation only (never mutates DB),
 /// ensuring the chat composer's Quick Word-Count selection strictly takes precedence over the preset.
 fn apply_word_count_override_to_preset(preset: &mut ChatCompletionPreset, min_words: u32) -> usize {
@@ -1105,13 +1170,11 @@ fn build_prompt_bundle(
         }
     }
 
-    // Layer 2 Quick Word-Count Override: highest-priority `@D0` system directive covering ALL presets
+    // Layer 2 Quick Word-Count Override: highest-priority `@D0` segment-quota directive covering ALL presets
     if let Some(min_words) = effective_min_words {
         let directive = PromptMessage {
             role: PromptRole::System,
-            content: format!(
-                "[篇幅字数覆盖指令（最高优先级，覆盖前文与预设中一切字数要求）]\n本次回复的正文总字数必须达到 {min_words} 字以上（若当前预设使用 <now_plot> 标签，则仅计算 <now_plot> 内的正文）。请充分展开场景氛围、细节描写、人物神态心理与自然对话推进，不要凑水字数，也不要提前草草收尾。"
-            ),
+            content: build_word_count_d0_directive(min_words),
             name: None,
             images: Vec::new(),
         };
@@ -1231,9 +1294,7 @@ pub async fn stream_generate(
     if matches!(bundle.action, ResolvedGenerationAction::Impersonate) {
         llm_cfg.max_tokens = Some(llm_cfg.max_tokens.unwrap_or(600).min(600));
     } else if let Some(min_words) = payload.prompt.min_word_count.filter(|&n| n >= 100) {
-        let safe_floor = ((min_words as f64 * 1.65) as u32)
-            .saturating_add(1600)
-            .min(16384);
+        let safe_floor = compute_word_count_max_tokens_floor(min_words, llm_cfg.show_thoughts);
         if llm_cfg.max_tokens.unwrap_or(0) < safe_floor {
             llm_cfg.max_tokens = Some(safe_floor);
         }
@@ -1594,6 +1655,28 @@ mod tests {
         assert!(p0.contains("4000字"));
         assert!(!p0.contains("3000字"));
         assert!(p1.contains("4000"));
+    }
+
+    #[test]
+    fn d0_word_count_directive_uses_segment_quotas_and_reasoning_token_floor() {
+        let d4000 = build_word_count_d0_directive(4000);
+        assert!(d4000.contains("4000 字以上"));
+        assert!(d4000.contains("4 个连贯叙事小节"));
+        assert!(d4000.contains("≥ 1000 字"));
+        assert!(d4000.contains("<now_plot>"));
+
+        let d2000 = build_word_count_d0_directive(2000);
+        assert!(d2000.contains("3 个连贯叙事小节"));
+
+        let d1000 = build_word_count_d0_directive(1000);
+        assert!(d1000.contains("2 个连贯叙事小节"));
+
+        let d8000 = build_word_count_d0_directive(8000);
+        assert!(d8000.contains("7 个连贯叙事小节"));
+
+        assert_eq!(compute_word_count_max_tokens_floor(4000, true), 12_800);
+        assert_eq!(compute_word_count_max_tokens_floor(4000, false), 8_800);
+        assert_eq!(compute_word_count_max_tokens_floor(20_000, true), 24_576);
     }
 
     #[test]

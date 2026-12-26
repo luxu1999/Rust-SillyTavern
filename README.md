@@ -23,16 +23,16 @@
 
 <div align="center">
 
-[![Download Windows Setup](https://img.shields.io/badge/⬇️_点击直接下载_Windows_安装包_(.exe)-v0.6.3_(9.22_MB)-0078D6?style=for-the-badge&logo=windows)](https://github.com/luxu1999/Rust-SillyTavern/releases/latest/download/Rust-SillyTavern-Setup.exe)
+[![Download Windows Setup](https://img.shields.io/badge/⬇️_点击直接下载_Windows_安装包_(.exe)-v0.6.4_(9.24_MB)-0078D6?style=for-the-badge&logo=windows)](https://github.com/luxu1999/Rust-SillyTavern/releases/latest/download/Rust-SillyTavern-Setup.exe)
 &nbsp;&nbsp;
-[![Download Android APK](https://img.shields.io/badge/⬇️_点击直接下载_Android_纯净版_(.apk)-v0.6.3_(33.91_MB)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/luxu1999/Rust-SillyTavern/releases/latest/download/Rust-SillyTavern-arm64.apk)
+[![Download Android APK](https://img.shields.io/badge/⬇️_点击直接下载_Android_纯净版_(.apk)-v0.6.4_(33.90_MB)-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/luxu1999/Rust-SillyTavern/releases/latest/download/Rust-SillyTavern-arm64.apk)
 
 </div>
 
 | 平台 / Platform | 一键直链下载 / Direct Download | 备用仓库直链 / Mirror | 版本 / Version | 大小 / Size | 说明 / Notes |
 | :--- | :--- | :--- | :--- | ---: | :--- |
-| **Windows (x64)** | [**⬇️ Rust-SillyTavern-Setup.exe**](https://github.com/luxu1999/Rust-SillyTavern/releases/latest/download/Rust-SillyTavern-Setup.exe) | [Raw 直链](https://github.com/luxu1999/Rust-SillyTavern/raw/main/dist-win/Rust-SillyTavern-Setup.exe) | `v0.6.3` | 9.22 MB | 标准 NSIS 安装向导（支持自选路径、桌面快捷方式与卸载），支持应用内一键检查与升级 |
-| **Android (ARM64)** | [**⬇️ Rust-SillyTavern-arm64.apk**](https://github.com/luxu1999/Rust-SillyTavern/releases/latest/download/Rust-SillyTavern-arm64.apk) | [Raw 直链](https://github.com/luxu1999/Rust-SillyTavern/raw/main/dist-android/Rust-SillyTavern-arm64.apk) | `v0.6.3` (`6003`) | 33.91 MB | 纯净安装包，支持启动自动检查更新、SHA-256 校验与覆盖升级保留数据 |
+| **Windows (x64)** | [**⬇️ Rust-SillyTavern-Setup.exe**](https://github.com/luxu1999/Rust-SillyTavern/releases/latest/download/Rust-SillyTavern-Setup.exe) | [Raw 直链](https://github.com/luxu1999/Rust-SillyTavern/raw/main/dist-win/Rust-SillyTavern-Setup.exe) | `v0.6.4` | 9.24 MB | 标准 NSIS 安装向导（支持自选路径、桌面快捷方式与卸载），支持应用内一键检查与升级 |
+| **Android (ARM64)** | [**⬇️ Rust-SillyTavern-arm64.apk**](https://github.com/luxu1999/Rust-SillyTavern/releases/latest/download/Rust-SillyTavern-arm64.apk) | [Raw 直链](https://github.com/luxu1999/Rust-SillyTavern/raw/main/dist-android/Rust-SillyTavern-arm64.apk) | `v0.6.4` (`6004`) | 33.90 MB | 纯净安装包，支持启动自动检查更新、SHA-256 校验与覆盖升级保留数据 |
 
 ---
 
