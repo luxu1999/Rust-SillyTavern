@@ -43,19 +43,6 @@ try {
                     Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $dstDir $f.Name) -Force
                 }
             }
-
-            # If local dist-win\Rust-SillyTavern.exe was locked by a running window, push newer target\release exe to Drive
-            $releaseExe = Join-Path $ProjectRoot 'target\release\rust-sillytavern.exe'
-            $driveWinDir = Join-Path $remoteUrl 'dist-win'
-            $driveExe = Join-Path $driveWinDir 'Rust-SillyTavern.exe'
-            if (Test-Path -LiteralPath $releaseExe) {
-                New-Item -ItemType Directory -Force -Path $driveWinDir | Out-Null
-                $shouldUpdate = (-not (Test-Path -LiteralPath $driveExe)) -or
-                    ((Get-Item -LiteralPath $releaseExe).LastWriteTimeUtc -gt (Get-Item -LiteralPath $driveExe).LastWriteTimeUtc)
-                if ($shouldUpdate) {
-                    Copy-Item -LiteralPath $releaseExe -Destination $driveExe -Force
-                }
-            }
             Write-Host "Synced dist-android/ and dist-win/ binaries to Google Drive." -ForegroundColor Cyan
         }
     }

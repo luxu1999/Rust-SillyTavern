@@ -1,5 +1,5 @@
-# Build a standalone portable Windows Release executable (`dist-win/Rust-SillyTavern.exe`)
-# with the entire React frontend embedded inside the binary.
+# Build a standard Windows NSIS Setup Installer (`dist-win/Rust-SillyTavern-Setup.exe`)
+# with the entire React frontend embedded inside the app binary.
 param(
     [string]$Version = '',
     [switch]$BumpPatch
@@ -18,21 +18,33 @@ try {
 
     . .\scripts\use-rust.ps1
 
-    Write-Host "1/3 Building frontend bundle..." -ForegroundColor Cyan
-    pnpm --dir frontend build
+    Write-Host "1/2 Building frontend & Windows NSIS Installer (tauri build --bundles nsis)..." -ForegroundColor Cyan
+    $tauriBin = Join-Path $ProjectRoot 'frontend\node_modules\.bin\tauri.cmd'
+    & $tauriBin build --bundles nsis
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    Write-Host "2/3 Compiling Windows Release binary (rust-sillytavern.exe)..." -ForegroundColor Cyan
-    cargo build --release -p rust-sillytavern
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Host "2/2 Exporting NSIS Setup installer to dist-win\Rust-SillyTavern-Setup.exe..." -ForegroundColor Cyan
+    $nsisDir = Join-Path $ProjectRoot 'target\release\bundle\nsis'
+    $setupFile = Get-ChildItem -LiteralPath $nsisDir -Filter '*-setup.exe' |
+        Sort-Object LastWriteTimeUtc -Descending |
+        Select-Object -First 1
+    if (-not $setupFile) {
+        throw "NSIS installer (*-setup.exe) not found in $nsisDir"
+    }
 
-    Write-Host "3/3 Exporting portable binary to dist-win\Rust-SillyTavern.exe..." -ForegroundColor Cyan
     $outDir = Join-Path $ProjectRoot 'dist-win'
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-    Copy-Item -LiteralPath (Join-Path $ProjectRoot 'target\release\rust-sillytavern.exe') `
-              -Destination (Join-Path $outDir 'Rust-SillyTavern.exe') -Force
 
-    Get-Item (Join-Path $outDir 'Rust-SillyTavern.exe') | Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
+    # Remove legacy portable exe so dist-win cleanly publishes the standard NSIS setup wizard
+    $legacyPortable = Join-Path $outDir 'Rust-SillyTavern.exe'
+    if (Test-Path -LiteralPath $legacyPortable) {
+        Remove-Item -LiteralPath $legacyPortable -Force
+    }
+
+    $destPath = Join-Path $outDir 'Rust-SillyTavern-Setup.exe'
+    Copy-Item -LiteralPath $setupFile.FullName -Destination $destPath -Force
+
+    Get-Item -LiteralPath $destPath | Select-Object FullName, Length, LastWriteTime | Format-Table -AutoSize
 } finally {
     Pop-Location
 }

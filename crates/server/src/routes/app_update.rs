@@ -89,8 +89,8 @@ fn current_platform_info() -> (&'static str, &'static str, &'static str) {
     {
         (
             "windows",
-            "Rust-SillyTavern.exe",
-            "dist-win/Rust-SillyTavern.exe",
+            "Rust-SillyTavern-Setup.exe",
+            "dist-win/Rust-SillyTavern-Setup.exe",
         )
     }
     #[cfg(target_os = "android")]
@@ -105,8 +105,8 @@ fn current_platform_info() -> (&'static str, &'static str, &'static str) {
     {
         (
             "other",
-            "Rust-SillyTavern.exe",
-            "dist-win/Rust-SillyTavern.exe",
+            "Rust-SillyTavern-Setup.exe",
+            "dist-win/Rust-SillyTavern-Setup.exe",
         )
     }
 }
@@ -491,7 +491,7 @@ pub async fn check_app_update(
     };
 
     let download_url = format!(
-        "https://raw.githubusercontent.com/{GITHUB_OWNER}/{GITHUB_REPO}/{GITHUB_BRANCH}/{binary_rel_path}"
+        "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest/download/{binary_name}"
     );
 
     Ok(Json(AppUpdateCheckResult {
@@ -545,33 +545,56 @@ fn spawn_windows_self_replace(
     let pid = std::process::id();
     let script_path = updates_dir.join("apply-update.cmd");
     let src = downloaded_exe.to_string_lossy();
-    let dst = current_exe.to_string_lossy();
-    let bak = format!("{dst}.old.bak");
+    let is_installer = downloaded_exe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.to_ascii_lowercase().contains("setup"));
 
-    let script = format!(
-        "@echo off\r\n\
-         chcp 65001 >nul\r\n\
-         set \"PID={pid}\"\r\n\
-         set \"SRC={src}\"\r\n\
-         set \"DST={dst}\"\r\n\
-         set \"BAK={bak}\"\r\n\
-         for /L %%i in (1,1,30) do (\r\n\
-           tasklist /FI \"PID eq %PID%\" 2>nul | find \"%PID%\" >nul\r\n\
-           if errorlevel 1 goto :apply\r\n\
-           ping 127.0.0.1 -n 2 >nul\r\n\
-         )\r\n\
-         :apply\r\n\
-         if exist \"%BAK%\" del /F /Q \"%BAK%\" >nul 2>&1\r\n\
-         move /Y \"%DST%\" \"%BAK%\" >nul 2>&1\r\n\
-         copy /Y \"%SRC%\" \"%DST%\" >nul 2>&1\r\n\
-         if errorlevel 1 (\r\n\
-           if exist \"%BAK%\" move /Y \"%BAK%\" \"%DST%\" >nul 2>&1\r\n\
-           exit /b 1\r\n\
-         )\r\n\
-         del /F /Q \"%BAK%\" >nul 2>&1\r\n\
-         start \"\" \"%DST%\"\r\n\
-         del /F /Q \"%~f0\" >nul 2>&1\r\n"
-    );
+    let script = if is_installer {
+        // Standard NSIS installer wizard: wait for our PID to exit cleanly, then launch Setup wizard
+        format!(
+            "@echo off\r\n\
+             chcp 65001 >nul\r\n\
+             set \"PID={pid}\"\r\n\
+             set \"INSTALLER={src}\"\r\n\
+             for /L %%i in (1,1,30) do (\r\n\
+               tasklist /FI \"PID eq %PID%\" 2>nul | find \"%PID%\" >nul\r\n\
+               if errorlevel 1 goto :launch\r\n\
+               ping 127.0.0.1 -n 2 >nul\r\n\
+             )\r\n\
+             :launch\r\n\
+             start \"\" \"%INSTALLER%\"\r\n\
+             del /F /Q \"%~f0\" >nul 2>&1\r\n"
+        )
+    } else {
+        // Legacy portable `.exe` in-place replacement
+        let dst = current_exe.to_string_lossy();
+        let bak = format!("{dst}.old.bak");
+        format!(
+            "@echo off\r\n\
+             chcp 65001 >nul\r\n\
+             set \"PID={pid}\"\r\n\
+             set \"SRC={src}\"\r\n\
+             set \"DST={dst}\"\r\n\
+             set \"BAK={bak}\"\r\n\
+             for /L %%i in (1,1,30) do (\r\n\
+               tasklist /FI \"PID eq %PID%\" 2>nul | find \"%PID%\" >nul\r\n\
+               if errorlevel 1 goto :apply\r\n\
+               ping 127.0.0.1 -n 2 >nul\r\n\
+             )\r\n\
+             :apply\r\n\
+             if exist \"%BAK%\" del /F /Q \"%BAK%\" >nul 2>&1\r\n\
+             move /Y \"%DST%\" \"%BAK%\" >nul 2>&1\r\n\
+             copy /Y \"%SRC%\" \"%DST%\" >nul 2>&1\r\n\
+             if errorlevel 1 (\r\n\
+               if exist \"%BAK%\" move /Y \"%BAK%\" \"%DST%\" >nul 2>&1\r\n\
+               exit /b 1\r\n\
+             )\r\n\
+             del /F /Q \"%BAK%\" >nul 2>&1\r\n\
+             start \"\" \"%DST%\"\r\n\
+             del /F /Q \"%~f0\" >nul 2>&1\r\n"
+        )
+    };
 
     std::fs::write(&script_path, script).map_err(|e| format!("无法写入更新脚本: {e}"))?;
 
@@ -580,7 +603,7 @@ fn spawn_windows_self_replace(
         .args(["/C", &script_path.to_string_lossy()])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|e| format!("无法启动替换脚本: {e}"))?;
+        .map_err(|e| format!("无法启动更新程序: {e}"))?;
 
     Ok(true)
 }
@@ -615,12 +638,18 @@ pub async fn start_app_update_install(
             download_candidates.push(trimmed.to_string());
         }
     }
+    let default_release = format!(
+        "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest/download/{binary_name}"
+    );
     let default_raw = format!(
         "https://raw.githubusercontent.com/{GITHUB_OWNER}/{GITHUB_REPO}/{GITHUB_BRANCH}/{binary_rel_path}"
     );
     let default_github_raw = format!(
         "https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/raw/{GITHUB_BRANCH}/{binary_rel_path}"
     );
+    if !download_candidates.contains(&default_release) {
+        download_candidates.push(default_release);
+    }
     if !download_candidates.contains(&default_raw) {
         download_candidates.push(default_raw);
     }
@@ -825,7 +854,7 @@ pub async fn start_app_update_install(
                         p.phase = "applying".to_string();
                         p.downloaded_path = Some(final_str.clone());
                         p.message = format!(
-                            "校验通过！正在自动替换为 v{target_version} 并重新启动…"
+                            "校验通过！正在启动 v{target_version} 安装向导，请按提示完成升级…"
                         );
                     });
                     // Allow frontend polling to observe `applying` state before exiting cleanly

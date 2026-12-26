@@ -169,6 +169,7 @@ export function ChatStage() {
   const extMenuSlotRef = useRef<HTMLDivElement>(null);
   const wordCountPopoverRef = useRef<HTMLDivElement>(null);
   const wordCountGearBtnRef = useRef<HTMLButtonElement>(null);
+  const wordCountMobileGearBtnRef = useRef<HTMLButtonElement>(null);
 
   const [draft, setDraft] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -267,7 +268,8 @@ export function ChatStage() {
       if (!target) return;
       if (
         wordCountPopoverRef.current?.contains(target) ||
-        wordCountGearBtnRef.current?.contains(target)
+        wordCountGearBtnRef.current?.contains(target) ||
+        wordCountMobileGearBtnRef.current?.contains(target)
       ) {
         return;
       }
@@ -2033,14 +2035,100 @@ export function ChatStage() {
             </div>
           )}
 
+        {/* Floating Custom Word-Count Popover (mounted inside #send_form so #qr--bar overflow never clips it) */}
+        {wordCountEditorOpen && (
+          <div
+            ref={wordCountPopoverRef}
+            className="rst-glass absolute bottom-full left-2 right-2 z-30 mb-1.5 rounded-xl border border-[var(--SmartThemeBorderColor)] p-3.5 shadow-2xl sm:left-auto sm:right-3 sm:w-80"
+          >
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--SmartThemeBodyColor)]">
+                {zh ? '自定义三档快捷字数' : 'Customize Quick Word Counts'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setWordCountEditorOpen(false)}
+                className="rounded-md p-1 text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)] hover:text-[var(--SmartThemeBodyColor)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {([0, 1, 2] as const).map((slot) => (
+                <label key={slot} className="block space-y-1">
+                  <span className="text-[11px] text-[var(--rst-muted)]">
+                    {zh ? `档位 ${slot + 1}` : `Slot ${slot + 1}`}
+                  </span>
+                  <input
+                    type="number"
+                    min={100}
+                    max={20000}
+                    step={100}
+                    value={wordCountDrafts[slot]}
+                    onChange={(e) => {
+                      const next: [string, string, string] = [...wordCountDrafts] as [
+                        string,
+                        string,
+                        string,
+                      ];
+                      next[slot] = e.target.value;
+                      setWordCountDrafts(next);
+                    }}
+                    className="w-full rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2.5 py-1.5 font-mono text-xs text-[var(--SmartThemeBodyColor)] focus:border-[var(--rst-accent)] focus:outline-none"
+                  />
+                </label>
+              ))}
+            </div>
+            <p className="mt-2.5 text-[11px] leading-relaxed text-[var(--rst-muted)]">
+              {zh
+                ? '选中任一档位时，本栏字数优先级高于预设内字数模块（并自动抬升输出上限防截断）；再点一次已选按钮即可恢复预设默认。代写不受此字数影响。'
+                : 'When selected, overrides any preset word-count rule and raises max_tokens floor; click again to clear. Impersonate always stays concise.'}
+            </p>
+            <div className="mt-3 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  resetWordCountPresets();
+                  setWordCountDrafts(['1000', '2000', '4000']);
+                  showToast(zh ? '已恢复默认档位（1000 / 2000 / 4000 字以上）' : 'Restored defaults', 'info');
+                }}
+                className="rounded-lg border border-[var(--SmartThemeBorderColor)] px-3 py-1.5 text-xs text-[var(--rst-muted)] hover:border-[var(--rst-accent)] hover:text-[var(--SmartThemeBodyColor)]"
+              >
+                {zh ? '恢复默认' : 'Reset'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const parsed: [number, number, number] = [
+                    Number(wordCountDrafts[0]) || 1000,
+                    Number(wordCountDrafts[1]) || 2000,
+                    Number(wordCountDrafts[2]) || 4000,
+                  ];
+                  setWordCountPresets(parsed);
+                  setWordCountEditorOpen(false);
+                  showToast(
+                    zh
+                      ? `已保存快捷字数档位：${parsed.map((n) => `${Math.max(100, Math.min(20000, Math.round(n)))}字+`).join(' / ')}`
+                      : 'Saved quick word-count presets',
+                    'success',
+                  );
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-[var(--rst-accent)] px-3.5 py-1.5 text-xs font-semibold text-white hover:brightness-110"
+              >
+                <Check className="h-3.5 w-3.5" /> {zh ? '保存' : 'Save'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Action & Quick Reply Bar (#qr--bar) — hidden on Home screen when no QR buttons exist */}
         {(activeChat || activeQrButtons.length > 0) && (
         <div
           id="qr--bar"
-          className="relative flex flex-col gap-1 border-t border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-2 py-1 text-[11px] sm:flex-row sm:flex-wrap sm:items-center sm:gap-1.5 sm:px-3 sm:py-1.5 sm:text-xs"
+          className="relative flex flex-col gap-1.5 border-t border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-2 py-1.5 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:gap-1.5 sm:px-3 sm:py-1.5"
         >
-          {/* Row 1 (Mobile) / Left group (Desktop): Action Controls */}
-          <div className="rst-no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto sm:flex-wrap sm:gap-1.5">
+          {/* Row 1 (Mobile: full-width 4-col tactile grid) / Left group (Desktop) */}
+          <div className="grid w-full grid-cols-4 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-1.5">
             <button
               type="button"
               disabled={!activeChat || messages.length === 0}
@@ -2055,35 +2143,39 @@ export function ChatStage() {
                   }
                 }
               }}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-0.5 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35 sm:py-1"
+              className="inline-flex min-h-[34px] items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-1.5 text-[11.5px] font-medium text-[var(--SmartThemeEmColor)] shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition active:scale-[0.98] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35 sm:min-h-0 sm:rounded-md sm:bg-white/[0.04] sm:px-2 sm:py-1 sm:text-xs sm:font-normal sm:shadow-none"
             >
-              <Volume2 className="h-3 w-3" /> {zh ? '朗读' : 'TTS'}
+              <Volume2 className="h-3.5 w-3.5 shrink-0 sm:h-3 sm:w-3" />
+              <span>{zh ? '朗读' : 'TTS'}</span>
             </button>
             <button
               type="button"
               disabled={!activeChat || isGenerating}
               onClick={() => void runGenerate('regenerate')}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-0.5 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35 sm:py-1"
+              className="inline-flex min-h-[34px] items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-1.5 text-[11.5px] font-medium text-[var(--SmartThemeEmColor)] shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition active:scale-[0.98] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35 sm:min-h-0 sm:rounded-md sm:bg-white/[0.04] sm:px-2 sm:py-1 sm:text-xs sm:font-normal sm:shadow-none"
             >
-              <RotateCcw className="h-3 w-3" /> {zh ? '重新生成' : 'Regen'}
+              <RotateCcw className="h-3.5 w-3.5 shrink-0 sm:h-3 sm:w-3" />
+              <span>{zh ? '重新生成' : 'Regen'}</span>
             </button>
             <button
               type="button"
               disabled={!activeChat || isGenerating}
               title={zh ? '在下方新增下一楼层并无缝续写剧情' : 'Continue into a new floor below'}
               onClick={() => void runGenerate('continue')}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-0.5 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35 sm:py-1"
+              className="inline-flex min-h-[34px] items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-1.5 text-[11.5px] font-medium text-[var(--SmartThemeEmColor)] shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition active:scale-[0.98] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35 sm:min-h-0 sm:rounded-md sm:bg-white/[0.04] sm:px-2 sm:py-1 sm:text-xs sm:font-normal sm:shadow-none"
             >
-              <FastForward className="h-3 w-3" /> {zh ? '继续' : 'Continue'}
+              <FastForward className="h-3.5 w-3.5 shrink-0 sm:h-3 sm:w-3" />
+              <span>{zh ? '继续' : 'Continue'}</span>
             </button>
             <button
               type="button"
               disabled={!activeChat || isGenerating}
               title={zh ? '模仿你的发言习惯代写一条100字以内回复填入输入框' : 'Draft a concise user reply (<=100 chars)'}
               onClick={() => void runGenerate('impersonate')}
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--SmartThemeBorderColor)] bg-white/[0.04] px-2 py-0.5 text-[var(--SmartThemeEmColor)] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35 sm:py-1"
+              className="inline-flex min-h-[34px] items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-1.5 text-[11.5px] font-medium text-[var(--SmartThemeEmColor)] shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition active:scale-[0.98] hover:border-[var(--rst-accent)] hover:bg-[var(--rst-accent-soft)] disabled:opacity-35 sm:min-h-0 sm:rounded-md sm:bg-white/[0.04] sm:px-2 sm:py-1 sm:text-xs sm:font-normal sm:shadow-none"
             >
-              <UserPen className="h-3 w-3" /> {zh ? '代写' : 'Impersonate'}
+              <UserPen className="h-3.5 w-3.5 shrink-0 sm:h-3 sm:w-3" />
+              <span>{zh ? '代写' : 'Impersonate'}</span>
             </button>
           </div>
 
@@ -2093,15 +2185,12 @@ export function ChatStage() {
             aria-hidden="true"
           />
 
-          {/* Row 2 (Mobile) / Right group (Desktop): Quick Word-Count Segmented Pills + Custom Gear + Quick Replies */}
-          <div className="rst-no-scrollbar flex flex-nowrap items-center gap-1 overflow-x-auto sm:flex-wrap sm:gap-1.5">
-            <span className="shrink-0 text-[10px] font-medium text-[var(--rst-muted)] sm:hidden">
-              {zh ? '字数' : 'Len'}
-            </span>
+          {/* Row 2 (Mobile: full-width pill bar + dedicated gear button) / Right group (Desktop) */}
+          <div className="flex w-full items-center gap-1.5 sm:w-auto sm:flex-wrap">
             <div
               role="group"
               aria-label={zh ? '快捷字数选择（优先级高于预设）' : 'Quick minimum word count override'}
-              className="inline-flex shrink-0 items-center overflow-hidden rounded-md border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)]"
+              className="flex flex-1 items-center gap-1 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] p-0.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:flex-none sm:gap-0 sm:overflow-hidden sm:rounded-md sm:p-0 sm:shadow-none"
             >
               {([0, 1, 2] as const).map((slot) => {
                 const count = wordCountPresets[slot];
@@ -2122,18 +2211,18 @@ export function ChatStage() {
                     }
                     onClick={() => toggleWordCountSlot(slot)}
                     className={[
-                      'whitespace-nowrap px-2 py-0.5 font-mono text-[10.5px] transition sm:px-2.5 sm:py-1 sm:text-[11px]',
-                      slot > 0 ? 'border-l border-[var(--SmartThemeBorderColor)]/70' : '',
+                      'flex min-h-[30px] flex-1 items-center justify-center whitespace-nowrap rounded-md px-2 font-mono text-xs transition active:scale-[0.98] sm:min-h-0 sm:flex-none sm:rounded-none sm:px-2.5 sm:py-1 sm:text-[11px]',
+                      slot > 0 ? 'sm:border-l sm:border-[var(--SmartThemeBorderColor)]/70' : '',
                       active
-                        ? 'bg-[var(--rst-accent)] font-semibold text-white'
-                        : 'text-[var(--SmartThemeEmColor)] hover:bg-[var(--rst-accent-soft)] hover:text-[var(--rst-accent)]',
+                        ? 'bg-[var(--rst-accent)] font-semibold text-white shadow-xs sm:shadow-none'
+                        : 'font-medium text-[var(--SmartThemeEmColor)] hover:bg-[var(--rst-accent-soft)] hover:text-[var(--rst-accent)] sm:font-normal',
                     ].join(' ')}
                   >
-                    {count}
-                    <span className="hidden sm:inline">{zh ? '字' : ''}</span>+
+                    {count}{zh ? '字' : ''}+
                   </button>
                 );
               })}
+              {/* Desktop inline gear button */}
               <button
                 ref={wordCountGearBtnRef}
                 type="button"
@@ -2150,7 +2239,7 @@ export function ChatStage() {
                   setWordCountEditorOpen((v) => !v);
                 }}
                 className={[
-                  'border-l border-[var(--SmartThemeBorderColor)]/70 px-1.5 py-0.5 transition sm:px-2 sm:py-1',
+                  'hidden border-l border-[var(--SmartThemeBorderColor)]/70 px-2 py-1 transition sm:inline-flex sm:items-center sm:justify-center',
                   wordCountEditorOpen
                     ? 'bg-[var(--rst-accent-soft)] text-[var(--rst-accent)]'
                     : 'text-[var(--rst-muted)] hover:bg-[var(--rst-accent-soft)] hover:text-[var(--rst-accent)]',
@@ -2160,108 +2249,53 @@ export function ChatStage() {
               </button>
             </div>
 
+            {/* Mobile dedicated touch-friendly customizer button */}
+            <button
+              ref={wordCountMobileGearBtnRef}
+              type="button"
+              title={zh ? '自定义三档快捷字数' : 'Customize quick word-count presets'}
+              aria-expanded={wordCountEditorOpen}
+              onClick={() => {
+                if (!wordCountEditorOpen) {
+                  setWordCountDrafts([
+                    String(wordCountPresets[0]),
+                    String(wordCountPresets[1]),
+                    String(wordCountPresets[2]),
+                  ]);
+                }
+                setWordCountEditorOpen((v) => !v);
+              }}
+              className={[
+                'flex h-[36px] w-[36px] shrink-0 items-center justify-center rounded-lg border shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition active:scale-[0.96] sm:hidden',
+                wordCountEditorOpen
+                  ? 'border-[var(--rst-accent)] bg-[var(--rst-accent-soft)] text-[var(--rst-accent)]'
+                  : 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] text-[var(--rst-muted)]',
+              ].join(' ')}
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+            </button>
+
             {activeWordCountSlot !== null && (
               <span className="hidden shrink-0 text-[10px] font-medium text-[var(--rst-accent)] md:inline">
                 {zh ? '已优先覆盖预设' : 'Overrides preset'}
               </span>
             )}
-
-            {activeQrButtons.map((qr) => (
-              <button
-                key={qr.id}
-                type="button"
-                title={qr.message}
-                onClick={() => void handleRunQr(qr.message)}
-                className="shrink-0 whitespace-nowrap rounded-md border border-[var(--rst-accent)]/40 bg-[var(--rst-accent-soft)] px-2 py-0.5 text-[var(--SmartThemeBodyColor)] hover:brightness-110 sm:px-2.5 sm:py-1"
-              >
-                {qr.label}
-              </button>
-            ))}
           </div>
 
-          {/* Floating Custom Word-Count Popover */}
-          {wordCountEditorOpen && (
-            <div
-              ref={wordCountPopoverRef}
-              className="rst-glass absolute bottom-full left-2 right-2 z-30 mb-1.5 rounded-xl border border-[var(--SmartThemeBorderColor)] p-3 shadow-2xl sm:left-auto sm:right-3 sm:w-80"
-            >
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[var(--SmartThemeBodyColor)]">
-                  {zh ? '自定义三档快捷字数' : 'Customize Quick Word Counts'}
-                </span>
+          {/* Optional Quick Replies strip (only rendered when user enables QR sets) */}
+          {activeQrButtons.length > 0 && (
+            <div className="rst-no-scrollbar flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto sm:w-auto sm:flex-wrap">
+              {activeQrButtons.map((qr) => (
                 <button
+                  key={qr.id}
                   type="button"
-                  onClick={() => setWordCountEditorOpen(false)}
-                  className="rounded p-0.5 text-[var(--rst-muted)] hover:text-[var(--SmartThemeBodyColor)]"
+                  title={qr.message}
+                  onClick={() => void handleRunQr(qr.message)}
+                  className="shrink-0 whitespace-nowrap rounded-lg border border-[var(--rst-accent)]/40 bg-[var(--rst-accent-soft)] px-2.5 py-1.5 text-xs text-[var(--SmartThemeBodyColor)] hover:brightness-110 sm:rounded-md sm:py-1"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  {qr.label}
                 </button>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {([0, 1, 2] as const).map((slot) => (
-                  <label key={slot} className="block space-y-1">
-                    <span className="text-[10px] text-[var(--rst-muted)]">
-                      {zh ? `档位 ${slot + 1}` : `Slot ${slot + 1}`}
-                    </span>
-                    <input
-                      type="number"
-                      min={100}
-                      max={20000}
-                      step={100}
-                      value={wordCountDrafts[slot]}
-                      onChange={(e) => {
-                        const next: [string, string, string] = [...wordCountDrafts] as [
-                          string,
-                          string,
-                          string,
-                        ];
-                        next[slot] = e.target.value;
-                        setWordCountDrafts(next);
-                      }}
-                      className="w-full rounded-md border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1 font-mono text-xs text-[var(--SmartThemeBodyColor)] focus:border-[var(--rst-accent)] focus:outline-none"
-                    />
-                  </label>
-                ))}
-              </div>
-              <p className="mt-2 text-[10px] leading-relaxed text-[var(--rst-muted)]">
-                {zh
-                  ? '选中任一档位时，本栏字数优先级高于预设内字数模块（并自动抬升输出上限防截断）；再点一次已选按钮即可恢复预设默认。代写不受此字数影响。'
-                  : 'When selected, overrides any preset word-count rule and raises max_tokens floor; click again to clear. Impersonate always stays concise.'}
-              </p>
-              <div className="mt-2.5 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetWordCountPresets();
-                    setWordCountDrafts(['1000', '2000', '4000']);
-                    showToast(zh ? '已恢复默认档位（1000 / 2000 / 4000 字以上）' : 'Restored defaults', 'info');
-                  }}
-                  className="rounded-md border border-[var(--SmartThemeBorderColor)] px-2 py-1 text-[11px] text-[var(--rst-muted)] hover:border-[var(--rst-accent)] hover:text-[var(--SmartThemeBodyColor)]"
-                >
-                  {zh ? '恢复默认' : 'Reset'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const parsed: [number, number, number] = [
-                      Number(wordCountDrafts[0]) || 1000,
-                      Number(wordCountDrafts[1]) || 2000,
-                      Number(wordCountDrafts[2]) || 4000,
-                    ];
-                    setWordCountPresets(parsed);
-                    setWordCountEditorOpen(false);
-                    showToast(
-                      zh
-                        ? `已保存快捷字数档位：${parsed.map((n) => `${Math.max(100, Math.min(20000, Math.round(n)))}字+`).join(' / ')}`
-                        : 'Saved quick word-count presets',
-                      'success',
-                    );
-                  }}
-                  className="inline-flex items-center gap-1 rounded-md bg-[var(--rst-accent)] px-3 py-1 text-[11px] font-semibold text-white hover:brightness-110"
-                >
-                  <Check className="h-3 w-3" /> {zh ? '保存' : 'Save'}
-                </button>
-              </div>
+              ))}
             </div>
           )}
         </div>

@@ -8,6 +8,28 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.6.2] - 2026-12-26
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 标准安装向导)** | [`dist-win/Rust-SillyTavern-Setup.exe`](./dist-win/Rust-SillyTavern-Setup.exe) | 9.23 MB | `0.6.2` | `0B047A35534221543048BCD030DFC9A21E9F38E2C339DA0A5CC9B74436BAC042` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.91 MB | `0.6.2` (`versionCode=6002`) | `11E3FAFB870C743DF93B3E4A4D3FE38274D28E8AF2587D10FF04CDDAA25F8DE1` |
+
+### ✨ 改进 / Improved
+- **Windows 全面切换为标准 NSIS 图形安装向导（`Rust-SillyTavern-Setup.exe`）**（[tauri.conf.json](./src-tauri/tauri.conf.json)、[build-win-exe.ps1](./scripts/build-win-exe.ps1)、[app_update.rs](./crates/server/src/routes/app_update.rs)）：
+  - 支持中英文安装向导、自定义安装路径、自动创建桌面快捷方式与开始菜单入口，并提供系统级卸载程序；启用 LZMA 高压缩，安装包体积由 `34.46 MB` 缩减至 **`9.23 MB`**。
+  - 同步升级应用内自动更新模块：优先从 GitHub Releases 直链下载 `Rust-SillyTavern-Setup.exe`，完成 SHA-256 校验后自动退出当前进程并拉起标准安装向导平滑升级（所有本地数据安全保存在用户 `AppData` 目录，升级零丢失）。
+
+### 🐛 修复 / Fixed
+- **彻底修复手机端底部功能栏与快捷字数选择栏的挤压、裁切与难点击问题**（[theme.css](./frontend/src/styles/theme.css)、[ChatStage.tsx](./frontend/src/components/ChatStage.tsx)）：
+  - 根因修复：移除了移动端样式对 `#qr--bar` 的 `max-height: 36px !important` 强裁切与 `align-items: center` 居中挤压，避免上下边框被截断、按钮缩成极细小条。
+  - 移动端重构为两行宽敞对齐布局：第一行 `朗读 / 重新生成 / 继续 / 代写` 铺满整行 4 等宽圆角大按钮（高 `34px`）；第二行 `1000字+ / 2000字+ / 4000字+` 铺满整行均分胶囊栏 + 右侧独立 `36×36px` 自定义齿轮按钮，单手拇指轻松点击不易误触。
+  - 将快捷字数自定义弹窗移至 `#send_form` 顶层容器，避免被任何主题样式的 `overflow` 属性裁切，并修复手机端齿轮按钮点击外部关闭逻辑。
+
+---
+
 ## [v0.6.1] - 2026-12-26
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
