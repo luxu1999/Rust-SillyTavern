@@ -28,10 +28,10 @@ src-tauri/gen/android/local.properties
 *.msi
 *.nsis
 
-# Release binaries: track ONLY clean portable Windows .exe & clean Android ARM64 .apk;
+# Release binaries: track ONLY clean Windows NSIS setup installer & clean Android ARM64 .apk;
 # NEVER commit preloaded APKs containing local user presets/worldbooks/plugins.
 dist-win/*
-!dist-win/Rust-SillyTavern.exe
+!dist-win/Rust-SillyTavern-Setup.exe
 dist-android/*
 !dist-android/Rust-SillyTavern-arm64.apk
 *-preloaded.apk
