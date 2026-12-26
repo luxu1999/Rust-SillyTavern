@@ -40,6 +40,7 @@ dist-android/*
 data/
 user-data/
 /测试/
+/新建文件夹/
 /purge/
 /continuity-guard/
 src-tauri/gen/android/app/src/main/assets/preload.zip
