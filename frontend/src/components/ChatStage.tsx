@@ -40,6 +40,8 @@ import {
   Star,
   UserRound,
   ImagePlus,
+  ChevronUp,
+  ChevronDown,
 } from 'lucide-react';
 import { api, type SearchHit, type StoredMessage } from '@/api/client';
 import { m2Api, type RegexScript } from '@/api/m2Client';
@@ -154,6 +156,7 @@ export function ChatStage() {
 
   const [listeningStt, setListeningStt] = useState(false);
   const [activeBottomMenu, setActiveBottomMenu] = useState<'none' | 'options' | 'extensions'>('none');
+  const [mobileWordCountOpen, setMobileWordCountOpen] = useState(false);
   const [wordCountEditorOpen, setWordCountEditorOpen] = useState(false);
   const [wordCountDrafts, setWordCountDrafts] = useState<[string, string, string]>([
     String(wordCountPresets[0]),
@@ -2039,7 +2042,7 @@ export function ChatStage() {
         {wordCountEditorOpen && (
           <div
             ref={wordCountPopoverRef}
-            className="rst-glass absolute bottom-full left-2 right-2 z-30 mb-1.5 rounded-xl border border-[var(--SmartThemeBorderColor)] p-3.5 shadow-2xl sm:left-auto sm:right-3 sm:w-80"
+            className="rst-glass absolute bottom-full left-2 right-2 z-30 mb-7 rounded-xl border border-[var(--SmartThemeBorderColor)] p-3.5 shadow-2xl sm:left-auto sm:right-3 sm:mb-1.5 sm:w-80"
           >
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[var(--SmartThemeBodyColor)]">
@@ -2127,8 +2130,50 @@ export function ChatStage() {
           id="qr--bar"
           className="relative flex flex-col gap-1.5 border-t border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] px-2 py-1.5 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:gap-1.5 sm:px-3 sm:py-1.5"
         >
-          {/* Row 1 (Mobile: full-width 4-col tactile grid) / Left group (Desktop) */}
-          <div className="grid w-full grid-cols-4 gap-1.5 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-1.5">
+          {/* Mobile-only compact fold tab anchored directly above the 「朗读」 button */}
+          {activeChat && (
+            <button
+              type="button"
+              aria-expanded={mobileWordCountOpen}
+              title={
+                mobileWordCountOpen
+                  ? zh
+                    ? '收起快捷字数栏'
+                    : 'Hide word-count bar'
+                  : zh
+                    ? '展开快捷字数栏'
+                    : 'Show word-count bar'
+              }
+              onClick={() => {
+                setMobileWordCountOpen((open) => {
+                  if (open) setWordCountEditorOpen(false);
+                  return !open;
+                });
+              }}
+              className={[
+                'absolute bottom-full left-2 z-10 inline-flex h-[22px] items-center gap-1 rounded-t-lg border border-b-0 px-2.5 text-[10.5px] font-medium shadow-[0_-1px_4px_rgba(0,0,0,0.06)] transition active:scale-[0.97] sm:hidden',
+                activeWordCountSlot !== null
+                  ? 'border-[var(--rst-accent)]/60 bg-[var(--rst-bar-bg)] text-[var(--rst-accent)]'
+                  : 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-bar-bg)] text-[var(--rst-muted)]',
+              ].join(' ')}
+            >
+              {mobileWordCountOpen ? (
+                <ChevronDown className="h-3 w-3 shrink-0" />
+              ) : (
+                <ChevronUp className="h-3 w-3 shrink-0" />
+              )}
+              <span>
+                {activeWordCountSlot !== null
+                  ? `${wordCountPresets[activeWordCountSlot]}${zh ? '字' : ''}+`
+                  : zh
+                    ? '字数'
+                    : 'Words'}
+              </span>
+            </button>
+          )}
+
+          {/* Action Controls: bottom row on mobile (order-2), left group on desktop (sm:order-1) */}
+          <div className="order-2 grid w-full grid-cols-4 gap-1.5 sm:order-1 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-1.5">
             <button
               type="button"
               disabled={!activeChat || messages.length === 0}
@@ -2181,12 +2226,17 @@ export function ChatStage() {
 
           {/* Subtle vertical divider on desktop */}
           <span
-            className="hidden h-4 w-px shrink-0 bg-[var(--SmartThemeBorderColor)] sm:inline-block"
+            className="hidden h-4 w-px shrink-0 bg-[var(--SmartThemeBorderColor)] sm:order-2 sm:inline-block"
             aria-hidden="true"
           />
 
-          {/* Row 2 (Mobile: full-width pill bar + dedicated gear button) / Right group (Desktop) */}
-          <div className="flex w-full items-center gap-1.5 sm:w-auto sm:flex-wrap">
+          {/* Quick Word-Count Bar: collapsible top drawer on mobile (order-1, collapsed by default), always inline on desktop (sm:order-3 sm:flex) */}
+          <div
+            className={[
+              mobileWordCountOpen ? 'flex' : 'hidden',
+              'order-1 w-full items-center gap-1.5 sm:order-3 sm:flex sm:w-auto sm:flex-wrap',
+            ].join(' ')}
+          >
             <div
               role="group"
               aria-label={zh ? '快捷字数选择（优先级高于预设）' : 'Quick minimum word count override'}
@@ -2284,7 +2334,7 @@ export function ChatStage() {
 
           {/* Optional Quick Replies strip (only rendered when user enables QR sets) */}
           {activeQrButtons.length > 0 && (
-            <div className="rst-no-scrollbar flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto sm:w-auto sm:flex-wrap">
+            <div className="rst-no-scrollbar order-3 flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto sm:order-4 sm:w-auto sm:flex-wrap">
               {activeQrButtons.map((qr) => (
                 <button
                   key={qr.id}

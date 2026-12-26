@@ -8,6 +8,23 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.6.3] - 2026-12-26
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 标准安装向导)** | [`dist-win/Rust-SillyTavern-Setup.exe`](./dist-win/Rust-SillyTavern-Setup.exe) | 9.22 MB | `0.6.3` | `0CEF89A14350FDBCC9ECE8432C75AE7D42D76463FD7C62F8C5D4EFCCA51D3DF1` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.91 MB | `0.6.3` (`versionCode=6003`) | `D3A4BAF6AD0A1971F9324C3A2E74E8A849E25C3DE3132BC955FE4C6F3F1EF597` |
+
+### ✨ 改进 / Improved
+- **移动端快捷字数栏升级为默认折叠抽屉标签（紧贴「朗读」按钮正上方）**（[ChatStage.tsx](./frontend/src/components/ChatStage.tsx)）：
+  - 在手机端「朗读」按钮正上方新增小巧精致的折叠拉耳标签（默认收起，不占底部栏额外高度），未展开时底部仅保留清爽的一行 `朗读 / 重新生成 / 继续 / 代写` 按钮。
+  - 点击小标签即可展开铺满整行的 `1000字+ / 2000字+ / 4000字+` 分段选择栏与独立 `⚙` 自定义按钮（且不顶动下方操作栏与输入框位置）；再次点击即可收起，若已选中字数档位，收起后小标签仍会以主题色高亮显示当前字数（如 `2000字+`）方便一眼确认。
+  - Windows 桌面端保持原有单行常驻排版不变。
+
+---
+
 ## [v0.6.2] - 2026-12-26
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
