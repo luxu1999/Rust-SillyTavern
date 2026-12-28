@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Upload,
   Download,
@@ -17,6 +18,7 @@ import {
   Search,
   Copy,
   Edit3,
+  GripVertical,
 } from 'lucide-react';
 import {
   api,
@@ -49,6 +51,23 @@ interface DraftNewPrompt {
   placement: 'bottom' | 'top';
 }
 
+interface PromptDragState {
+  identifier: string;
+  label: string;
+  enabled: boolean;
+  isMarker: boolean;
+  isInChat: boolean;
+  depth: number;
+  charLen: number;
+  fromIdx: number;
+  targetIdx: number;
+  rectLeft: number;
+  rectWidth: number;
+  rectHeight: number;
+  grabOffsetY: number;
+  clientY: number;
+}
+
 export function AiConfigPanel() {
   const locale = useUiStore((s) => s.locale);
   const presets = useAppStore((s) => s.presets);
@@ -78,10 +97,19 @@ export function AiConfigPanel() {
   const [draftNewPrompt, setDraftNewPrompt] = useState<DraftNewPrompt | null>(null);
   const [savingNewPrompt, setSavingNewPrompt] = useState(false);
   const [pendingScrollPromptId, setPendingScrollPromptId] = useState<string | null>(null);
+  const [holdingPromptId, setHoldingPromptId] = useState<string | null>(null);
+  const [dragState, setDragState] = useState<PromptDragState | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const newPromptNameRef = useRef<HTMLInputElement>(null);
+  const promptListRef = useRef<HTMLDivElement>(null);
   const promptCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const dragStateRef = useRef<PromptDragState | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const holdOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressClickUntilRef = useRef<number>(0);
   const zh = locale === 'zh-CN';
+
+  dragStateRef.current = dragState;
 
   useEffect(() => {
     setDirty(false);
@@ -117,6 +145,180 @@ export function AiConfigPanel() {
       setPendingScrollPromptId(null);
     }
   }, [pendingScrollPromptId, loaded]);
+
+  const cancelPendingHold = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    holdOriginRef.current = null;
+    setHoldingPromptId(null);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Cancel pending long-press if user starts scrolling before hold threshold completes
+  useEffect(() => {
+    if (!holdingPromptId) return;
+    const handlePreMove = (clientX: number, clientY: number) => {
+      const origin = holdOriginRef.current;
+      if (!origin) return;
+      if (Math.hypot(clientX - origin.x, clientY - origin.y) > 8) {
+        cancelPendingHold();
+      }
+    };
+    const onPointerMove = (e: PointerEvent) => handlePreMove(e.clientX, e.clientY);
+    const onTouchMove = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (t) handlePreMove(t.clientX, t.clientY);
+    };
+    const onEnd = () => cancelPendingHold();
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('pointerup', onEnd, { passive: true });
+    window.addEventListener('pointercancel', onEnd, { passive: true });
+    window.addEventListener('touchend', onEnd, { passive: true });
+    window.addEventListener('touchcancel', onEnd, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      window.removeEventListener('touchend', onEnd);
+      window.removeEventListener('touchcancel', onEnd);
+    };
+  }, [holdingPromptId]);
+
+  // Active drag tracking: compute live target index, edge auto-scroll, and commit reorder on release
+  useEffect(() => {
+    if (!dragState) return;
+
+    const computeTargetIdx = (clientY: number, cur: PromptDragState): number => {
+      if (!loaded) return cur.targetIdx;
+      const order = getActiveOrderList(loaded.preset).order;
+      const others = order
+        .map((o, idx) => ({ id: o.identifier, idx }))
+        .filter((o) => o.idx !== cur.fromIdx);
+
+      let insertPos = others.length;
+      for (let i = 0; i < others.length; i++) {
+        const el = promptCardRefs.current[others[i].id];
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (clientY < r.top + r.height / 2) {
+          insertPos = i;
+          break;
+        }
+      }
+      return insertPos;
+    };
+
+    const updateDragY = (clientY: number) => {
+      const cur = dragStateRef.current;
+      if (!cur) return;
+      const nextTarget = computeTargetIdx(clientY, cur);
+      if (nextTarget !== cur.targetIdx && typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        try {
+          navigator.vibrate(8);
+        } catch {
+          // ignore unsupported vibration
+        }
+      }
+      setDragState((prev) =>
+        prev ? { ...prev, clientY, targetIdx: nextTarget } : null,
+      );
+    };
+
+    const finishDrag = (commit: boolean) => {
+      const finalDrag = dragStateRef.current;
+      setDragState(null);
+      suppressClickUntilRef.current = Date.now() + 250;
+      if (commit && finalDrag && finalDrag.fromIdx !== finalDrag.targetIdx) {
+        const from = finalDrag.fromIdx;
+        const to = finalDrag.targetIdx;
+        mutateOrder((arr) => {
+          if (from < 0 || from >= arr.length) return arr;
+          const copy = [...arr];
+          const [moved] = copy.splice(from, 1);
+          const clampedTo = Math.max(0, Math.min(copy.length, to));
+          copy.splice(clampedTo, 0, moved);
+          return copy;
+        });
+        showToast(
+          zh
+            ? `已将「${finalDrag.label}」移至第 ${to + 1} 位，记得点击「保存修改」`
+            : `Moved "${finalDrag.label}" to #${to + 1} — click Save to persist`,
+          'info',
+        );
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      e.preventDefault();
+      updateDragY(e.clientY);
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      const t = e.touches[0];
+      if (t) updateDragY(t.clientY);
+    };
+    const onPointerUp = () => finishDrag(true);
+    const onTouchEnd = () => finishDrag(true);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') finishDrag(false);
+    };
+
+    // Smooth auto-scroll when dragging near top/bottom edges of the prompt list
+    let rafId = 0;
+    const autoScrollStep = () => {
+      const cur = dragStateRef.current;
+      const box = promptListRef.current;
+      if (cur && box) {
+        const rect = box.getBoundingClientRect();
+        const edge = 52;
+        let delta = 0;
+        if (cur.clientY < rect.top + edge) {
+          const ratio = Math.min(1, (rect.top + edge - cur.clientY) / edge);
+          delta = -Math.ceil(4 + ratio * 12);
+        } else if (cur.clientY > rect.bottom - edge) {
+          const ratio = Math.min(1, (cur.clientY - (rect.bottom - edge)) / edge);
+          delta = Math.ceil(4 + ratio * 12);
+        }
+        if (delta !== 0) {
+          const before = box.scrollTop;
+          box.scrollTop += delta;
+          if (box.scrollTop !== before) {
+            updateDragY(cur.clientY);
+          }
+        }
+      }
+      rafId = window.requestAnimationFrame(autoScrollStep);
+    };
+    rafId = window.requestAnimationFrame(autoScrollStep);
+
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('touchend', onTouchEnd);
+    window.addEventListener('touchcancel', onTouchEnd);
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [dragState !== null, loaded, zh]);
 
   const handleSelectFile = async (file: File | undefined) => {
     if (!file) return;
@@ -358,6 +560,7 @@ export function AiConfigPanel() {
   const promptMap = new Map((loaded?.preset.prompts ?? []).map((p) => [p.identifier, p]));
   const activeOrder = loaded ? getActiveOrderList(loaded.preset).order : [];
   const promptQueryLower = promptSearch.trim().toLowerCase();
+  const canDragReorder = promptQueryLower.length === 0 && activeOrder.length > 1;
   const visibleOrderItems = activeOrder
     .map((entry, idx) => ({ entry, idx, item: promptMap.get(entry.identifier) }))
     .filter(({ entry, item }) => {
@@ -370,6 +573,83 @@ export function AiConfigPanel() {
         body.includes(promptQueryLower)
       );
     });
+
+  // When actively dragging, compute the live preview sequence with the dragged card at `targetIdx`
+  const renderedOrderItems = (() => {
+    if (!dragState || !canDragReorder) return visibleOrderItems;
+    const withoutDragged = visibleOrderItems.filter((x) => x.idx !== dragState.fromIdx);
+    const draggedEntry = visibleOrderItems.find((x) => x.idx === dragState.fromIdx);
+    if (!draggedEntry) return visibleOrderItems;
+    const insertAt = Math.max(0, Math.min(withoutDragged.length, dragState.targetIdx));
+    const next = [...withoutDragged];
+    next.splice(insertAt, 0, draggedEntry);
+    return next;
+  })();
+
+  const startLongPressDrag = (
+    ev: React.PointerEvent<HTMLElement>,
+    entryIdx: number,
+    entryId: string,
+    label: string,
+    enabled: boolean,
+    isMarker: boolean,
+    isInChat: boolean,
+    depth: number,
+    charLen: number,
+    isHandle: boolean,
+  ) => {
+    if (!canDragReorder) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    // Do not hijack checkbox or interactive control buttons unless grabbing the drag handle directly
+    if (!isHandle) {
+      const targetEl = ev.target as HTMLElement | null;
+      if (targetEl?.closest('input, select, textarea, a, [data-no-drag="true"]')) {
+        return;
+      }
+    }
+
+    cancelPendingHold();
+    const startX = ev.clientX;
+    const startY = ev.clientY;
+    holdOriginRef.current = { x: startX, y: startY };
+    setHoldingPromptId(entryId);
+
+    const delayMs = isHandle ? 140 : 300;
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      holdOriginRef.current = null;
+      setHoldingPromptId(null);
+
+      const cardEl = promptCardRefs.current[entryId];
+      if (!cardEl) return;
+      const rect = cardEl.getBoundingClientRect();
+      // Collapse expanded card while dragging so the lifted item stays compact and easy to position
+      setExpandedPromptId((cur) => (cur === entryId ? null : cur));
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+        try {
+          navigator.vibrate(18);
+        } catch {
+          // ignore unsupported vibration
+        }
+      }
+      setDragState({
+        identifier: entryId,
+        label,
+        enabled,
+        isMarker,
+        isInChat,
+        depth,
+        charLen,
+        fromIdx: entryIdx,
+        targetIdx: entryIdx,
+        rectLeft: rect.left,
+        rectWidth: rect.width,
+        rectHeight: Math.min(rect.height, 44),
+        grabOffsetY: Math.max(8, Math.min(rect.height - 8, startY - rect.top)),
+        clientY: startY,
+      });
+    }, delayMs);
+  };
 
   const MARKER_HINTS_ZH: Record<string, string> = {
     worldInfoBefore: '动态占位符：自动插入设置为「角色定义前」的已触发世界书条目。',
@@ -1029,7 +1309,9 @@ export function AiConfigPanel() {
                 Prompt Manager ({activeOrder.filter((o) => o.enabled).length}/{activeOrder.length})
               </span>
               <span className="ml-2 text-[10px] text-[var(--rst-muted)]">
-                {zh ? '点击任意条目即可查看/编辑正文，改完点「保存修改」' : 'Click any item to inspect or edit'}
+                {zh
+                  ? '点击条目查看/编辑；长按任意条目（或拖左侧 ⋮⋮）即可放大拖动排序'
+                  : 'Click to edit; long-press any item (or grip ⋮⋮) to lift & drag reorder'}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -1265,20 +1547,43 @@ export function AiConfigPanel() {
             )}
           </div>
 
-          <div className="max-h-[34rem] space-y-1.5 overflow-y-auto pr-1">
-            {visibleOrderItems.length === 0 ? (
+          <div
+            ref={promptListRef}
+            className={[
+              'max-h-[34rem] space-y-1.5 overflow-y-auto pr-1',
+              dragState ? 'select-none' : '',
+            ].join(' ')}
+          >
+            {renderedOrderItems.length === 0 ? (
               <div className="rounded-lg border border-dashed border-[var(--SmartThemeBorderColor)] p-4 text-center text-[11px] text-[var(--rst-muted)]">
                 {zh ? '没有匹配的提示词条目。' : 'No matching prompt entries.'}
               </div>
             ) : (
-              visibleOrderItems.map(({ entry, idx, item }) => {
+              renderedOrderItems.map(({ entry, idx, item }) => {
                 const label = item?.name || entry.identifier;
                 const isMarker = Boolean(item?.marker);
-                const isExpanded = expandedPromptId === entry.identifier;
+                const isExpanded = expandedPromptId === entry.identifier && !dragState;
                 const rawContent = item?.content ?? '';
                 const charLen = rawContent.trim().length;
                 const isInChat = item?.injection_position === 1;
+                const depthVal = item?.injection_depth ?? 4;
                 const roleLabel = (item?.role || 'system').toUpperCase();
+                const isBeingDragged = dragState?.fromIdx === idx;
+                const isHolding = holdingPromptId === entry.identifier && !dragState;
+
+                if (isBeingDragged && dragState) {
+                  return (
+                    <div
+                      key={`${entry.identifier}-${idx}`}
+                      style={{ height: `${dragState.rectHeight}px` }}
+                      className="flex items-center justify-center rounded-lg border-2 border-dashed border-[var(--rst-accent)]/70 bg-[var(--rst-accent-soft)]/50 px-3 text-[11px] font-medium text-[var(--rst-accent)] transition-all duration-150"
+                    >
+                      {zh
+                        ? `松手放置到第 ${dragState.targetIdx + 1} 位`
+                        : `Drop here (#${dragState.targetIdx + 1})`}
+                    </div>
+                  );
+                }
 
                 return (
                   <div
@@ -1287,14 +1592,63 @@ export function AiConfigPanel() {
                       promptCardRefs.current[entry.identifier] = el;
                     }}
                     className={[
-                      'rounded-lg border transition',
-                      isExpanded
-                        ? 'border-[var(--rst-accent)] bg-[var(--rst-bar-bg)]'
-                        : 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)]',
+                      'rounded-lg border transition-all duration-150',
+                      isHolding
+                        ? 'rst-drag-holding border-[var(--rst-accent)]/80 bg-[var(--rst-bar-bg)] shadow-md'
+                        : isExpanded
+                          ? 'border-[var(--rst-accent)] bg-[var(--rst-bar-bg)]'
+                          : 'border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)]',
                     ].join(' ')}
                   >
-                    <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+                    <div
+                      onPointerDown={(ev) =>
+                        startLongPressDrag(
+                          ev,
+                          idx,
+                          entry.identifier,
+                          label,
+                          entry.enabled,
+                          isMarker,
+                          isInChat,
+                          depthVal,
+                          charLen,
+                          false,
+                        )
+                      }
+                      onContextMenu={(ev) => {
+                        if (holdingPromptId === entry.identifier || dragState) {
+                          ev.preventDefault();
+                        }
+                      }}
+                      className="flex touch-pan-y select-none items-center justify-between gap-2 px-2 py-1.5"
+                    >
                       <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        {canDragReorder && (
+                          <span
+                            role="button"
+                            tabIndex={-1}
+                            aria-label={zh ? '长按拖动排序' : 'Hold to drag reorder'}
+                            title={zh ? '按住上下拖动排序' : 'Hold & drag to reorder'}
+                            onPointerDown={(ev) => {
+                              ev.stopPropagation();
+                              startLongPressDrag(
+                                ev,
+                                idx,
+                                entry.identifier,
+                                label,
+                                entry.enabled,
+                                isMarker,
+                                isInChat,
+                                depthVal,
+                                charLen,
+                                true,
+                              );
+                            }}
+                            className="flex h-6 w-4 shrink-0 cursor-grab touch-none items-center justify-center rounded text-[var(--rst-muted)] hover:bg-[var(--rst-card-bg)] hover:text-[var(--rst-accent)] active:cursor-grabbing"
+                          >
+                            <GripVertical className="h-3.5 w-3.5" />
+                          </span>
+                        )}
                         <input
                           type="checkbox"
                           checked={entry.enabled}
@@ -1306,11 +1660,12 @@ export function AiConfigPanel() {
                         />
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            if (Date.now() < suppressClickUntilRef.current) return;
                             setExpandedPromptId((cur) =>
                               cur === entry.identifier ? null : entry.identifier,
-                            )
-                          }
+                            );
+                          }}
                           className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                         >
                           {isExpanded ? (
@@ -1331,7 +1686,7 @@ export function AiConfigPanel() {
                         </button>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-1" data-no-drag="true">
                         {isMarker ? (
                           <span className="rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-1.5 py-0.2 text-[10px] text-[var(--rst-muted)]">
                             {zh ? '占位符' : 'Marker'}
@@ -1340,7 +1695,7 @@ export function AiConfigPanel() {
                           <>
                             {isInChat && (
                               <span className="rounded border border-[var(--rst-accent)]/40 bg-[var(--rst-accent-soft)] px-1 py-0.2 font-mono text-[10px] text-[var(--rst-accent)]">
-                                @D{item?.injection_depth ?? 4}
+                                @D{depthVal}
                               </span>
                             )}
                             <span className="rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-1.5 py-0.2 font-mono text-[10px] text-[var(--rst-muted)]">
@@ -1351,6 +1706,7 @@ export function AiConfigPanel() {
 
                         <button
                           type="button"
+                          data-no-drag="true"
                           title={zh ? '查看 / 编辑内容' : 'Inspect / Edit'}
                           onClick={() =>
                             setExpandedPromptId((cur) =>
@@ -1369,6 +1725,7 @@ export function AiConfigPanel() {
 
                         <button
                           type="button"
+                          data-no-drag="true"
                           disabled={idx === 0}
                           title={zh ? '上移' : 'Move Up'}
                           onClick={() =>
@@ -1385,6 +1742,7 @@ export function AiConfigPanel() {
                         </button>
                         <button
                           type="button"
+                          data-no-drag="true"
                           disabled={idx === activeOrder.length - 1}
                           title={zh ? '下移' : 'Move Down'}
                           onClick={() =>
@@ -1576,6 +1934,64 @@ export function AiConfigPanel() {
           </div>
         </div>
       )}
+
+      {/* Lifted floating card rendered via portal so ancestor drawer transforms never offset fixed coords */}
+      {dragState &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            style={{
+              position: 'fixed',
+              left: `${dragState.rectLeft}px`,
+              top: `${dragState.clientY - dragState.grabOffsetY}px`,
+              width: `${dragState.rectWidth}px`,
+              zIndex: 9999,
+            }}
+            className="rst-drag-floating pointer-events-none rounded-lg border-2 border-[var(--rst-accent)] bg-[var(--rst-bar-bg)] px-2.5 py-2 text-xs ring-2 ring-[var(--rst-accent)]/35"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                <GripVertical className="h-3.5 w-3.5 shrink-0 text-[var(--rst-accent)]" />
+                <span
+                  className={[
+                    'truncate text-[11.5px] font-semibold',
+                    dragState.enabled
+                      ? 'text-[var(--SmartThemeBodyColor)]'
+                      : 'text-[var(--rst-muted)] line-through',
+                  ].join(' ')}
+                >
+                  {dragState.label}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {dragState.isMarker ? (
+                  <span className="rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-1.5 py-0.5 text-[10px] text-[var(--rst-muted)]">
+                    {zh ? '占位符' : 'Marker'}
+                  </span>
+                ) : (
+                  <>
+                    {dragState.isInChat && (
+                      <span className="rounded border border-[var(--rst-accent)]/40 bg-[var(--rst-accent-soft)] px-1 py-0.5 font-mono text-[10px] text-[var(--rst-accent)]">
+                        @D{dragState.depth}
+                      </span>
+                    )}
+                    <span className="rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--rst-muted)]">
+                      {dragState.charLen > 0
+                        ? `${dragState.charLen}${zh ? '字' : 'c'}`
+                        : zh
+                          ? '空/分组'
+                          : 'empty'}
+                    </span>
+                  </>
+                )}
+                <span className="rounded-full bg-[var(--rst-accent)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
+                  #{dragState.targetIdx + 1}
+                </span>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

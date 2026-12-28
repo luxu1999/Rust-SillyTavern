@@ -268,3 +268,29 @@ html.rst-android .rst-touch-visible-action {
   opacity: 0.9 !important;
   align-self: center;
 }
+
+/* Long-press drag-to-reorder spring lift animation (Prompt Manager) */
+@keyframes rst-drag-pop {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  }
+  60% {
+    transform: scale(1.045);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.24);
+  }
+  100% {
+    transform: scale(1.032);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+  }
+}
+
+.rst-drag-holding {
+  transform: scale(1.012);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease;
+}
+
+.rst-drag-floating {
+  animation: rst-drag-pop 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: top, transform;
+}

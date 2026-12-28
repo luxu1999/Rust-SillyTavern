@@ -8,6 +8,22 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.6.6] - 2026-12-28
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 标准安装向导)** | [`dist-win/Rust-SillyTavern-Setup.exe`](./dist-win/Rust-SillyTavern-Setup.exe) | 9.23 MB | `0.6.6` | `9F9B2E73B10F54CF03E39EA260F4C247F9890C3636A78EC97084032427822202` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.91 MB | `0.6.6` (`versionCode=6006`) | `7C752BFCF7DC2CDA50B2DCFAA9134F785AEF212274D654141EF6DF4A99C05D27` |
+
+### ✨ 新增 / Added
+- **预设 Prompt Manager 新增「长按微微放大 + 拖动排序」交互（Windows 鼠标 & Android 触屏双端原生流畅支持）**（[AiConfigPanel.tsx](./frontend/src/features/presets/AiConfigPanel.tsx)、[theme.css](./frontend/src/styles/theme.css)）：
+  - 长按任意预设条目约 `300ms`（或按住条目左侧 `⋮⋮` 拖动手柄约 `140ms`），条目会触发**弹性微微放大浮起动画**（`rst-drag-floating`）与高光阴影边框，手机端附带轻微触感震动反馈，直观提示已进入可拖动排序状态。
+  - 拖动过程中实时显示当前落点序号（`#N`）与虚线占位槽，拖近列表顶部/底部边缘时自动平滑滚动，方便在包含上百条目的大型预设里快速跨屏排序；普通上下滑动列表时会自动取消长按，完全不干扰正常滚动，原有 `↑ / ↓` 单步微调按钮继续保留。
+
+---
+
 ## [v0.6.5] - 2026-12-26
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
