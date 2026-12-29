@@ -241,10 +241,11 @@ export const useM2Store = create<M2State>((set, get) => ({
     }
     const id = ++toastSeq;
     set({ toast: msg, toastNotice: { id, text: msg, kind } });
+    const durationMs = kind === 'error' ? 9000 : 4500;
     toastTimer = setTimeout(() => {
       if (get().toastNotice?.id === id) {
         set({ toast: null, toastNotice: null });
       }
-    }, 4500);
+    }, durationMs);
   },
 }));

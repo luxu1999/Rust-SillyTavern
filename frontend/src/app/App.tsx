@@ -165,28 +165,30 @@ export function App() {
           role="status"
           aria-live="polite"
           className={[
-            'fixed left-1/2 top-14 z-50 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-2xl backdrop-blur-md sm:max-w-lg',
+            'fixed left-1/2 top-14 z-50 flex w-[92vw] max-w-[92vw] -translate-x-1/2 items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-medium shadow-2xl backdrop-blur-md sm:w-auto sm:max-w-lg',
             toastNotice.kind === 'success'
-              ? 'border-emerald-400/60 bg-emerald-950/90 text-emerald-100'
+              ? 'border-emerald-400/70 bg-emerald-950/95 text-emerald-50'
               : toastNotice.kind === 'error'
-                ? 'border-red-400/60 bg-red-950/90 text-red-100'
-                : 'border-[var(--rst-accent)]/60 bg-slate-950/92 text-[var(--SmartThemeBodyColor)]',
+                ? 'border-red-400/75 bg-red-950/95 text-red-50'
+                : 'border-[var(--rst-accent)]/70 bg-slate-950/95 text-slate-100',
           ].join(' ')}
         >
           {toastNotice.kind === 'success' && (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
           )}
           {toastNotice.kind === 'error' && (
-            <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
           )}
           {toastNotice.kind === 'info' && (
-            <Info className="h-4 w-4 shrink-0 text-[var(--rst-accent)]" />
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--rst-accent)]" />
           )}
-          <span className="break-words">{toastNotice.text}</span>
+          <span className="max-h-[45vh] min-w-0 flex-1 overflow-y-auto break-words leading-relaxed [overflow-wrap:anywhere]">
+            {toastNotice.text}
+          </span>
           <button
             type="button"
             onClick={() => showToast(null)}
-            className="ml-1 shrink-0 rounded p-0.5 opacity-75 hover:bg-white/10 hover:opacity-100"
+            className="ml-0.5 shrink-0 rounded p-0.5 text-white/80 hover:bg-white/15 hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
           </button>

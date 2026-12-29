@@ -715,7 +715,7 @@ export function ChatStage() {
           showToast(res.output);
         }
       } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err));
+        showToast(err instanceof Error ? err.message : String(err), 'error');
       }
       return;
     }
@@ -766,7 +766,7 @@ export function ChatStage() {
         const res = await executeStScript(script);
         if (res.toast) showToast(res.toast);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err));
+        showToast(err instanceof Error ? err.message : String(err), 'error');
       }
     } else {
       await sendUserMessageAndGenerate(script);

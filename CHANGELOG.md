@@ -8,6 +8,23 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.6.7] - 2026-12-29
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 标准安装向导)** | [`dist-win/Rust-SillyTavern-Setup.exe`](./dist-win/Rust-SillyTavern-Setup.exe) | 9.23 MB | `0.6.7` | `1BC47B25C0035F5DE1919C1DC03C586C389D3ECCB1E76E7AE8695354793AE9AB` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.91 MB | `0.6.7` (`versionCode=6007`) | `60FFC792104949CA483EBD47FD86F7AB88F88B81124886EE8DCE59CD7C76580F` |
+
+### 🐛 修复 / Fixed
+- **彻底修复浅色主题下顶部 Toast 提示框「黑底黑字看不清」与长报错溢出裁切问题**（[App.tsx](./frontend/src/app/App.tsx)、[ChatStage.tsx](./frontend/src/components/ChatStage.tsx)、[m2Store.ts](./frontend/src/stores/m2Store.ts)）：
+  - `info` 提示框文字改为高对比亮白（`text-slate-100`），不再在浅色暖调主题（如「月亮浅眠」）下继承深色正文色导致黑底黑字看不清；
+  - 提示正文增加 `min-w-0 flex-1 [overflow-wrap:anywhere]` 与内部滚动，长 JSON / API 报错完整自动换行不再冲出右边框；
+  - 修复斜杠命令（如 `/sd` 生图）报错未传 `'error'` 级别的问题，现在统一以醒目红底白字错误框展示，并将错误提示停留时长延长至 `9 秒` 方便完整阅读。
+
+---
+
 ## [v0.6.6] - 2026-12-28
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
