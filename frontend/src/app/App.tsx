@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { CheckCircle2, AlertCircle, Info, X } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Copy, Info, X } from 'lucide-react';
 import { TopNavBar } from '@/components/TopNavBar';
 import { DrawerPanel } from '@/components/DrawerPanel';
 import { ChatStage } from '@/components/ChatStage';
@@ -31,6 +31,8 @@ export function App() {
   const activeBackgroundUrl = useM2Store((s) => s.activeBackgroundUrl);
   const toastNotice = useM2Store((s) => s.toastNotice);
   const showToast = useM2Store((s) => s.showToast);
+  const pauseToastTimer = useM2Store((s) => s.pauseToastTimer);
+  const resumeToastTimer = useM2Store((s) => s.resumeToastTimer);
 
   const bootstrapM3 = useM3Store((s) => s.bootstrapM3);
   const refreshChatSummary = useM3Store((s) => s.refreshChatSummary);
@@ -159,38 +161,54 @@ export function App() {
       <BranchTreeModal />
       <SettingSearchModal />
 
-      {/* Top-layer Floating Toast (always visible above drawers and modals) */}
+      {/* Top-layer Floating Toast (always visible above drawers and modals, theme-proof high contrast) */}
       {toastNotice && (
         <div
-          role="status"
-          aria-live="polite"
-          className={[
-            'fixed left-1/2 top-14 z-50 flex w-[92vw] max-w-[92vw] -translate-x-1/2 items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-medium shadow-2xl backdrop-blur-md sm:w-auto sm:max-w-lg',
-            toastNotice.kind === 'success'
-              ? 'border-emerald-400/70 bg-emerald-950/95 text-emerald-50'
-              : toastNotice.kind === 'error'
-                ? 'border-red-400/75 bg-red-950/95 text-red-50'
-                : 'border-[var(--rst-accent)]/70 bg-slate-950/95 text-slate-100',
-          ].join(' ')}
+          id="rst-toast-banner"
+          data-kind={toastNotice.kind}
+          role={toastNotice.kind === 'error' ? 'alert' : 'status'}
+          aria-live={toastNotice.kind === 'error' ? 'assertive' : 'polite'}
+          onMouseEnter={pauseToastTimer}
+          onMouseLeave={resumeToastTimer}
+          onTouchStart={pauseToastTimer}
+          onTouchEnd={resumeToastTimer}
+          className="fixed left-1/2 top-14 z-50 flex w-[92vw] max-w-[92vw] -translate-x-1/2 items-start gap-2.5 rounded-xl border-2 px-3.5 py-3 text-[12.5px] font-medium shadow-2xl sm:w-auto sm:max-w-xl"
         >
           {toastNotice.kind === 'success' && (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-200" />
           )}
           {toastNotice.kind === 'error' && (
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-200" />
           )}
           {toastNotice.kind === 'info' && (
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--rst-accent)]" />
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-300" />
           )}
-          <span className="max-h-[45vh] min-w-0 flex-1 overflow-y-auto break-words leading-relaxed [overflow-wrap:anywhere]">
+          <span className="max-h-[45vh] min-w-0 flex-1 select-text overflow-y-auto break-words leading-relaxed [overflow-wrap:anywhere]">
             {toastNotice.text}
           </span>
+          {toastNotice.kind === 'error' && (
+            <button
+              type="button"
+              title="复制报错信息"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(toastNotice.text);
+                } catch {
+                  // ignore clipboard failure
+                }
+              }}
+              className="shrink-0 rounded-md border border-white/30 bg-white/10 px-1.5 py-0.5 text-[11px] hover:bg-white/20"
+            >
+              <Copy className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             type="button"
+            title="关闭提示"
             onClick={() => showToast(null)}
-            className="ml-0.5 shrink-0 rounded p-0.5 text-white/80 hover:bg-white/15 hover:text-white"
+            className="shrink-0 rounded-md p-0.5 hover:bg-white/15"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
       )}

@@ -253,6 +253,7 @@ pub fn api_router() -> Router<AppState> {
         .route("/stt/transcribe", post(m4_api::stt_transcribe))
         .route("/image/generate", post(m4_api::generate_image))
         .route("/image/test", post(m4_api::test_image_connection))
+        .route("/image/models", post(m4_api::list_image_models))
         .route("/image/caption", post(m4_api::caption_image))
         .route("/sd/comfy/ping", post(m4_api::legacy_sd_comfy_ping))
         .route("/sd/comfy/generate", post(m4_api::legacy_sd_comfy_generate))

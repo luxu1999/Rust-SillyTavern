@@ -294,3 +294,35 @@ html.rst-android .rst-touch-visible-action {
   animation: rst-drag-pop 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: top, transform;
 }
+
+/* Theme-proof high-contrast Toast banner: immune to light/dark custom theme global color overrides */
+#rst-toast-banner {
+  background: #1e293b !important;
+  border-color: rgba(148, 163, 184, 0.75) !important;
+  color: #f8fafc !important;
+}
+#rst-toast-banner,
+#rst-toast-banner span,
+#rst-toast-banner button {
+  color: #f8fafc !important;
+}
+#rst-toast-banner[data-kind="error"] {
+  background: #991b1b !important;
+  border-color: #fca5a5 !important;
+  color: #ffffff !important;
+}
+#rst-toast-banner[data-kind="error"],
+#rst-toast-banner[data-kind="error"] span,
+#rst-toast-banner[data-kind="error"] button {
+  color: #ffffff !important;
+}
+#rst-toast-banner[data-kind="success"] {
+  background: #065f46 !important;
+  border-color: #6ee7b7 !important;
+  color: #ffffff !important;
+}
+#rst-toast-banner[data-kind="success"],
+#rst-toast-banner[data-kind="success"] span,
+#rst-toast-banner[data-kind="success"] button {
+  color: #ffffff !important;
+}

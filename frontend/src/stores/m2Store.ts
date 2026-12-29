@@ -61,6 +61,8 @@ interface M2State {
   setAutoJumpToLatestTop: (enabled: boolean) => Promise<void>;
   setBranchModalOpen: (open: boolean) => void;
   showToast: (msg: string | null, kind?: ToastKind) => void;
+  pauseToastTimer: () => void;
+  resumeToastTimer: () => void;
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -241,7 +243,27 @@ export const useM2Store = create<M2State>((set, get) => ({
     }
     const id = ++toastSeq;
     set({ toast: msg, toastNotice: { id, text: msg, kind } });
-    const durationMs = kind === 'error' ? 9000 : 4500;
+    const durationMs = kind === 'error' ? 15000 : 5000;
+    toastTimer = setTimeout(() => {
+      if (get().toastNotice?.id === id) {
+        set({ toast: null, toastNotice: null });
+      }
+    }, durationMs);
+  },
+
+  pauseToastTimer: () => {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+  },
+
+  resumeToastTimer: () => {
+    const notice = get().toastNotice;
+    if (!notice) return;
+    if (toastTimer) clearTimeout(toastTimer);
+    const id = notice.id;
+    const durationMs = notice.kind === 'error' ? 8000 : 3500;
     toastTimer = setTimeout(() => {
       if (get().toastNotice?.id === id) {
         set({ toast: null, toastNotice: null });

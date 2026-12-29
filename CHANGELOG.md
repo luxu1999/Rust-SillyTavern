@@ -8,6 +8,27 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.6.8] - 2026-12-29
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 标准安装向导)** | [`dist-win/Rust-SillyTavern-Setup.exe`](./dist-win/Rust-SillyTavern-Setup.exe) | 9.23 MB | `0.6.8` | `9874919BB85C818EDA722CC0E6E31C97B88EAAA5F22EB2E6B6B86015F28A978C` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.96 MB | `0.6.8` (`versionCode=6008`) | `5D4C5FFFD9FB86946692388BCDE33B57623932E4230F342CCC66CE0254373234` |
+
+### ✨ 新增 / Added
+- **生图面板新增一键「刷新模型」与可用生图模型下拉选择**（[m4_api.rs](./crates/server/src/routes/m4_api.rs)、[mod.rs](./crates/server/src/routes/mod.rs)、[m4Client.ts](./frontend/src/api/m4Client.ts)、[ImageGalleryTab.tsx](./frontend/src/features/extensions/ImageGalleryTab.tsx)）：
+  - 新增后端 `/api/image/models` 接口，支持根据当前生图 API 地址与专用生图 Key 自动拉取可用模型（兼容 OpenAI 中转站 `/v1/models`、Google Gemini、ComfyUI Checkpoint、Automatic1111 与 Pollinations），并智能将画图模型排在最前。
+  - 在「扩展中心 → 生图/图库」模型框右侧新增 **「刷新模型」** 按钮（保存专用生图密钥后也会自动拉取一次），直接从下拉列表一键选择精准模型 ID，彻底告别手输错名。
+
+### ✨ 改进 / Improved
+- **防主题污染高对比 Toast 提示框 + 15 秒长停留 + 一键复制报错**（[theme.css](./frontend/src/styles/theme.css)、[App.tsx](./frontend/src/app/App.tsx)、[m2Store.ts](./frontend/src/stores/m2Store.ts)）：
+  - 为 `#rst-toast-banner` 增加高优先级主题隔离样式，无论任何浅色/暗色自定义主题 CSS 都无法压暗报错字体（错误框固定深红底纯白高对比字）；
+  - 报错提示停留时长延长至 **`15 秒`**，鼠标悬停或手指按住时自动暂停倒计时，并支持选中文本与一键点击 **「复制」** 按钮复制完整报错内容。
+
+---
+
 ## [v0.6.7] - 2026-12-29
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases

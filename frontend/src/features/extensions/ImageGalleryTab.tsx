@@ -13,6 +13,7 @@ import {
   Wallpaper,
   FileJson,
   ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 import { api } from '@/api/client';
 import { m4Api, type GalleryItem } from '@/api/m4Client';
@@ -54,6 +55,8 @@ export function ImageGalleryTab() {
   const [generating, setGenerating] = useState(false);
   const [draftingPrompt, setDraftingPrompt] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [imageApiKeyDraft, setImageApiKeyDraft] = useState('');
   const [feedback, setFeedback] = useState<InlineFeedback | null>(null);
   const [lastGeneratedUrl, setLastGeneratedUrl] = useState<string | null>(null);
@@ -82,11 +85,51 @@ export function ImageGalleryTab() {
 
   const handleProviderChange = (nextProvider: ImageGenProvider) => {
     const def = PROVIDER_DEFAULTS[nextProvider];
+    setAvailableModels([]);
     void setCfg({
       provider: nextProvider,
       base_url: def.base_url,
       model: def.model,
     });
+  };
+
+  const handleFetchModels = async (overrideKey?: string) => {
+    if (fetchingModels) return;
+    setFetchingModels(true);
+    setFeedback(null);
+    try {
+      const res = await m4Api.listImageModels({
+        provider: cfg.provider,
+        base_url: cfg.base_url,
+        api_key_override: (overrideKey ?? imageApiKeyDraft).trim() || undefined,
+      });
+      setAvailableModels(res.models);
+      if (res.models.length === 0) {
+        const msg = zh
+          ? '接口连接成功，但未返回任何模型（可手动输入模型 ID）'
+          : 'Connected, but no models returned';
+        setFeedback({ kind: 'info', text: msg });
+        showToast(msg, 'info');
+      } else {
+        // Auto-select first returned model if current model is blank or default placeholder not in list
+        if (!cfg.model.trim() || (cfg.model === 'dall-e-3' && !res.models.includes('dall-e-3'))) {
+          const preferred =
+            res.models.find((m) => /gpt-image-2\.5$/i.test(m)) ?? res.models[0];
+          void setCfg({ model: preferred });
+        }
+        const msg = zh
+          ? `已刷新 ${res.models.length} 个可用生图模型，请在下拉框选择`
+          : `Loaded ${res.models.length} image models`;
+        setFeedback({ kind: 'success', text: msg });
+        showToast(msg, 'success');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setFeedback({ kind: 'error', text: msg });
+      showToast(msg, 'error');
+    } finally {
+      setFetchingModels(false);
+    }
   };
 
   const handleTestConnection = async () => {
@@ -286,24 +329,61 @@ export function ImageGalleryTab() {
             <option value="gemini">Google Gemini 原生生图</option>
             <option value="pollinations">Pollinations（免密钥）</option>
           </select>
-          <input
-            value={cfg.model}
-            onChange={(e) => void setCfg({ model: e.target.value })}
-            placeholder={
-              cfg.provider === 'comfyui'
-                ? zh
-                  ? '模型名（使用自定义工作流时可留空）'
-                  : 'Checkpoint (optional with custom workflow)'
-                : zh
-                  ? '生图模型 ID（如 dall-e-3 / moss-image）'
-                  : 'Image Model ID'
-            }
-            className="rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1.5 font-mono"
-          />
+          <div className="flex items-center gap-1.5">
+            <input
+              value={cfg.model}
+              onChange={(e) => void setCfg({ model: e.target.value })}
+              placeholder={
+                cfg.provider === 'comfyui'
+                  ? zh
+                    ? '模型名（使用自定义工作流时可留空）'
+                    : 'Checkpoint (optional with custom workflow)'
+                  : zh
+                    ? '生图模型 ID（或点右侧刷新选择）'
+                    : 'Image Model ID'
+              }
+              className="min-w-0 flex-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1.5 font-mono"
+            />
+            <button
+              type="button"
+              disabled={fetchingModels}
+              title={zh ? '根据当前 API 地址与密钥刷新可用生图模型列表' : 'Fetch available image models'}
+              onClick={() => void handleFetchModels()}
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1.5 text-[11px] font-medium hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)] disabled:opacity-50"
+            >
+              <RefreshCw className={['h-3.5 w-3.5', fetchingModels ? 'animate-spin text-[var(--rst-accent)]' : ''].join(' ')} />
+              <span>{fetchingModels ? (zh ? '刷新中' : 'Loading') : zh ? '刷新模型' : 'Models'}</span>
+            </button>
+          </div>
+          {availableModels.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 sm:col-span-2">
+              <span className="shrink-0 text-[11px] text-[var(--rst-muted)]">
+                {zh ? `可用模型 (${availableModels.length})：` : `Available (${availableModels.length}):`}
+              </span>
+              <select
+                value={availableModels.includes(cfg.model) ? cfg.model : ''}
+                onChange={(e) => {
+                  if (e.target.value) void setCfg({ model: e.target.value });
+                }}
+                className="min-w-0 flex-1 rounded border border-[var(--rst-accent)]/60 bg-[var(--rst-input-bg)] px-2 py-1.5 font-mono text-[11.5px]"
+              >
+                {!availableModels.includes(cfg.model) && (
+                  <option value="">
+                    {zh ? '— 请从刷新出的模型中选择一个 —' : '— Select a fetched model —'}
+                  </option>
+                )}
+                {availableModels.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <input
             value={cfg.base_url}
             onChange={(e) => void setCfg({ base_url: e.target.value })}
-            placeholder="Endpoint URL (e.g. http://127.0.0.1:8188)"
+            placeholder="Endpoint URL (e.g. https://1990api.top/v1)"
             className="rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1.5 font-mono sm:col-span-2"
           />
         </div>
@@ -331,10 +411,12 @@ export function ImageGalleryTab() {
               type="button"
               disabled={!imageApiKeyDraft.trim()}
               onClick={async () => {
-                await api.putSecret('image_api_key', imageApiKeyDraft.trim());
+                const nextKey = imageApiKeyDraft.trim();
+                await api.putSecret('image_api_key', nextKey);
                 await refreshSecrets();
                 setImageApiKeyDraft('');
-                showToast(zh ? '专用生图 API Key 已安全保存' : 'Saved image_api_key', 'success');
+                showToast(zh ? '专用生图 API Key 已安全保存，正在刷新可用模型…' : 'Saved image_api_key', 'success');
+                void handleFetchModels(nextKey);
               }}
               className="rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-input-bg)] px-2 py-1 text-[11px] hover:border-[var(--rst-accent)] disabled:opacity-40"
             >

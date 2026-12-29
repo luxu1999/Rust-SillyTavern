@@ -229,6 +229,16 @@ export const m4Api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  listImageModels: (payload: {
+    provider: 'openai' | 'a1111' | 'comfyui' | 'gemini' | 'pollinations';
+    base_url?: string;
+    secret_id?: string;
+    api_key_override?: string;
+  }) =>
+    reqJson<{ models: string[]; count: number; source: string }>('/api/image/models', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   captionImage: (payload: { image: ImageAttachment; llm: LlmConnectionPayload; prompt?: string }) =>
     reqJson<{ caption: string }>('/api/image/caption', {
       method: 'POST',

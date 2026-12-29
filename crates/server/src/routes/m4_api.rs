@@ -1500,6 +1500,236 @@ pub async fn test_image_connection(
     }
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ImageModelsPayload {
+    #[serde(default = "default_img_provider")]
+    pub provider: String,
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub secret_id: Option<String>,
+    #[serde(default)]
+    pub api_key_override: Option<String>,
+}
+
+fn is_likely_image_model(id: &str) -> bool {
+    let l = id.to_ascii_lowercase();
+    [
+        "image",
+        "dall",
+        "banana",
+        "flux",
+        "imagen",
+        "sdxl",
+        "sd3",
+        "stable-diffusion",
+        "midjourney",
+        "ideogram",
+        "recraft",
+        "kolors",
+        "moss",
+        "cogview",
+        "wanx",
+        "seedream",
+    ]
+    .iter()
+    .any(|kw| l.contains(kw))
+}
+
+pub async fn list_image_models(
+    State(state): State<AppState>,
+    Json(payload): Json<ImageModelsPayload>,
+) -> ApiResult<Json<Value>> {
+    let client = build_long_image_client(20).map_err(internal_err)?;
+    let override_key = payload
+        .api_key_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut models: Vec<String> = Vec::new();
+    let source: String;
+
+    match payload.provider.as_str() {
+        "pollinations" => {
+            source = "pollinations".to_string();
+            models = vec![
+                "flux".to_string(),
+                "flux-realism".to_string(),
+                "turbo".to_string(),
+            ];
+        }
+        "comfyui" => {
+            let base = if payload.base_url.trim().is_empty() {
+                "http://127.0.0.1:8188"
+            } else {
+                payload.base_url.trim().trim_end_matches('/')
+            };
+            source = format!("{base}/object_info/CheckpointLoaderSimple");
+            let resp = client
+                .get(&source)
+                .send()
+                .await
+                .map_err(|e| api_err(StatusCode::BAD_GATEWAY, format!("无法连接 ComfyUI: {e}")))?;
+            if !resp.status().is_success() {
+                return Err(api_err(
+                    StatusCode::BAD_GATEWAY,
+                    format!("ComfyUI HTTP {}", resp.status()),
+                ));
+            }
+            let val: Value = resp.json().await.unwrap_or_default();
+            if let Some(arr) = val["CheckpointLoaderSimple"]["input"]["required"]["ckpt_name"][0]
+                .as_array()
+            {
+                for item in arr {
+                    if let Some(name) = item.as_str()
+                        && !name.trim().is_empty()
+                    {
+                        models.push(name.trim().to_string());
+                    }
+                }
+            }
+        }
+        "a1111" => {
+            let base = if payload.base_url.trim().is_empty() {
+                "http://127.0.0.1:7860"
+            } else {
+                payload.base_url.trim().trim_end_matches('/')
+            };
+            source = format!("{base}/sdapi/v1/sd-models");
+            let resp = client
+                .get(&source)
+                .send()
+                .await
+                .map_err(|e| api_err(StatusCode::BAD_GATEWAY, format!("无法连接 WebUI: {e}")))?;
+            if !resp.status().is_success() {
+                return Err(api_err(
+                    StatusCode::BAD_GATEWAY,
+                    format!("WebUI HTTP {}", resp.status()),
+                ));
+            }
+            let val: Value = resp.json().await.unwrap_or_default();
+            if let Some(arr) = val.as_array() {
+                for item in arr {
+                    if let Some(name) = item["title"]
+                        .as_str()
+                        .or_else(|| item["model_name"].as_str())
+                        && !name.trim().is_empty()
+                    {
+                        models.push(name.trim().to_string());
+                    }
+                }
+            }
+        }
+        "gemini" => {
+            let base = if payload.base_url.trim().is_empty() {
+                "https://generativelanguage.googleapis.com/v1beta"
+            } else {
+                payload.base_url.trim().trim_end_matches('/')
+            };
+            let api_key = override_key.map(ToString::to_string).unwrap_or_else(|| {
+                resolve_image_secret(&state, payload.secret_id.as_deref(), "gemini_api_key")
+            });
+            if api_key.is_empty() {
+                return Err(api_err(
+                    StatusCode::BAD_REQUEST,
+                    "请先输入或保存 Gemini / 专用生图 API Key",
+                ));
+            }
+            let url = format!("{base}/models?key={api_key}");
+            source = format!("{base}/models");
+            let resp = client
+                .get(&url)
+                .send()
+                .await
+                .map_err(|e| api_err(StatusCode::BAD_GATEWAY, format!("拉取 Gemini 模型失败: {e}")))?;
+            if !resp.status().is_success() {
+                return Err(api_err(
+                    StatusCode::BAD_GATEWAY,
+                    format!(
+                        "Gemini HTTP {}: {}",
+                        resp.status(),
+                        resp.text().await.unwrap_or_default()
+                    ),
+                ));
+            }
+            let val: Value = resp.json().await.unwrap_or_default();
+            if let Some(arr) = val["models"].as_array() {
+                for item in arr {
+                    if let Some(name) = item["name"].as_str() {
+                        let clean = name.trim().trim_start_matches("models/");
+                        if !clean.is_empty() {
+                            models.push(clean.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        _ => {
+            let base = if payload.base_url.trim().is_empty() {
+                "https://api.openai.com/v1"
+            } else {
+                payload.base_url.trim().trim_end_matches('/')
+            };
+            let root = base.trim_end_matches("/images/generations");
+            let models_url = if root.ends_with("/v1") {
+                format!("{root}/models")
+            } else {
+                format!("{root}/v1/models")
+            };
+            source = models_url.clone();
+            let api_key = override_key.map(ToString::to_string).unwrap_or_else(|| {
+                resolve_image_secret(&state, payload.secret_id.as_deref(), "openai_api_key")
+            });
+            let mut req = client.get(&models_url);
+            if !api_key.is_empty() {
+                req = req.bearer_auth(&api_key);
+            }
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| api_err(StatusCode::BAD_GATEWAY, format!("拉取生图模型列表失败 ({models_url}): {e}")))?;
+            if !resp.status().is_success() {
+                return Err(api_err(
+                    StatusCode::BAD_GATEWAY,
+                    format!(
+                        "拉取生图模型失败 HTTP {}: {}",
+                        resp.status(),
+                        resp.text().await.unwrap_or_default()
+                    ),
+                ));
+            }
+            let val: Value = resp.json().await.unwrap_or_default();
+            if let Some(arr) = val["data"].as_array() {
+                for item in arr {
+                    if let Some(id) = item["id"].as_str()
+                        && !id.trim().is_empty()
+                    {
+                        models.push(id.trim().to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    // Deduplicate and sort image-specific models to the top while keeping all models selectable
+    let mut seen = std::collections::HashSet::new();
+    models.retain(|m| seen.insert(m.clone()));
+    models.sort_by(|a, b| {
+        let a_img = is_likely_image_model(a);
+        let b_img = is_likely_image_model(b);
+        b_img
+            .cmp(&a_img)
+            .then_with(|| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()))
+    });
+
+    Ok(Json(json!({
+        "models": models,
+        "count": models.len(),
+        "source": source,
+    })))
+}
+
 /// Legacy SillyTavern `/api/sd/comfy/ping` & `/api/sd/comfy/generate` & `/api/sd/txt2img` proxies
 /// for third-party JS image extensions.
 pub async fn legacy_sd_comfy_ping(Json(payload): Json<Value>) -> ApiResult<Json<Value>> {
