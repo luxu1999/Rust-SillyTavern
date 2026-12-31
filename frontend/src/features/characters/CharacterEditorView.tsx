@@ -1174,7 +1174,11 @@ export function CharacterEditorView({
             </label>
 
             {linkedWorldName && !matchedPrimaryWb && (
-              <div className="flex items-start gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-[var(--rst-warning)]">
+              <div
+                role="alert"
+                data-kind="warning"
+                className="rst-alert-banner flex items-start gap-2 rounded-xl border px-3 py-2 text-xs leading-relaxed shadow-sm"
+              >
                 <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>
                   {zh

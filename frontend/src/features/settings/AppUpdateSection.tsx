@@ -197,19 +197,23 @@ export function AppUpdateSection() {
       <div className="relative mt-3 space-y-2.5">
         {/* Error Banner */}
         {checkError && !checking && (
-          <div className="flex items-start justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-[var(--SmartThemeBodyColor)]">
+          <div
+            role="alert"
+            data-kind="warning"
+            className="rst-alert-banner flex items-start justify-between gap-2 rounded-xl border px-3 py-2 text-xs shadow-md"
+          >
             <div className="flex min-w-0 items-start gap-2">
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <div className="min-w-0 break-words">
                 <div className="font-medium">{zh ? '暂时无法连接 GitHub 检查更新' : 'Update check failed'}</div>
-                <div className="mt-0.5 text-[10px] text-[var(--rst-muted)]">{checkError}</div>
+                <div className="mt-0.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-all text-[11px] opacity-90">{checkError}</div>
               </div>
             </div>
             <a
               href="https://github.com/luxu1999/Rust-SillyTavern"
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] px-2 py-0.5 text-[10px] hover:border-[var(--rst-accent)]"
+              className="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[10px] hover:bg-white/15"
             >
               GitHub <ExternalLink className="h-2.5 w-2.5" />
             </a>
@@ -330,7 +334,13 @@ export function AppUpdateSection() {
                 )}
 
                 {progress.error && (
-                  <div className="text-[10px] text-red-500">{progress.error}</div>
+                  <div
+                    role="alert"
+                    data-kind="error"
+                    className="rst-alert-banner mt-1.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-all rounded-lg border px-2.5 py-1.5 text-[11px]"
+                  >
+                    {progress.error}
+                  </div>
                 )}
 
                 {androidInstallHint && (

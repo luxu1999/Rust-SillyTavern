@@ -295,34 +295,84 @@ html.rst-android .rst-touch-visible-action {
   will-change: top, transform;
 }
 
-/* Theme-proof high-contrast Toast banner: immune to light/dark custom theme global color overrides */
-#rst-toast-banner {
+/* Theme-proof high-contrast Toast & Inline Alert banners: immune to light/dark custom theme global color overrides */
+#rst-toast-banner,
+.rst-alert-banner {
   background: #1e293b !important;
   border-color: rgba(148, 163, 184, 0.75) !important;
   color: #f8fafc !important;
 }
 #rst-toast-banner,
 #rst-toast-banner span,
-#rst-toast-banner button {
+#rst-toast-banner button,
+.rst-alert-banner,
+.rst-alert-banner span,
+.rst-alert-banner div,
+.rst-alert-banner p,
+.rst-alert-banner strong,
+.rst-alert-banner a,
+.rst-alert-banner button,
+.rst-alert-banner svg {
   color: #f8fafc !important;
 }
-#rst-toast-banner[data-kind="error"] {
+#rst-toast-banner[data-kind="error"],
+.rst-alert-banner[data-kind="error"] {
   background: #991b1b !important;
   border-color: #fca5a5 !important;
   color: #ffffff !important;
 }
 #rst-toast-banner[data-kind="error"],
 #rst-toast-banner[data-kind="error"] span,
-#rst-toast-banner[data-kind="error"] button {
+#rst-toast-banner[data-kind="error"] button,
+.rst-alert-banner[data-kind="error"],
+.rst-alert-banner[data-kind="error"] span,
+.rst-alert-banner[data-kind="error"] div,
+.rst-alert-banner[data-kind="error"] p,
+.rst-alert-banner[data-kind="error"] strong,
+.rst-alert-banner[data-kind="error"] a,
+.rst-alert-banner[data-kind="error"] button,
+.rst-alert-banner[data-kind="error"] svg {
   color: #ffffff !important;
 }
-#rst-toast-banner[data-kind="success"] {
+#rst-toast-banner[data-kind="success"],
+.rst-alert-banner[data-kind="success"] {
   background: #065f46 !important;
   border-color: #6ee7b7 !important;
   color: #ffffff !important;
 }
 #rst-toast-banner[data-kind="success"],
 #rst-toast-banner[data-kind="success"] span,
-#rst-toast-banner[data-kind="success"] button {
+#rst-toast-banner[data-kind="success"] button,
+.rst-alert-banner[data-kind="success"],
+.rst-alert-banner[data-kind="success"] span,
+.rst-alert-banner[data-kind="success"] div,
+.rst-alert-banner[data-kind="success"] p,
+.rst-alert-banner[data-kind="success"] strong,
+.rst-alert-banner[data-kind="success"] a,
+.rst-alert-banner[data-kind="success"] button,
+.rst-alert-banner[data-kind="success"] svg {
   color: #ffffff !important;
+}
+#rst-toast-banner[data-kind="warning"],
+.rst-alert-banner[data-kind="warning"] {
+  background: #92400e !important;
+  border-color: #fcd34d !important;
+  color: #ffffff !important;
+}
+#rst-toast-banner[data-kind="warning"],
+#rst-toast-banner[data-kind="warning"] span,
+#rst-toast-banner[data-kind="warning"] button,
+.rst-alert-banner[data-kind="warning"],
+.rst-alert-banner[data-kind="warning"] span,
+.rst-alert-banner[data-kind="warning"] div,
+.rst-alert-banner[data-kind="warning"] p,
+.rst-alert-banner[data-kind="warning"] strong,
+.rst-alert-banner[data-kind="warning"] a,
+.rst-alert-banner[data-kind="warning"] button,
+.rst-alert-banner[data-kind="warning"] svg {
+  color: #ffffff !important;
+}
+.rst-alert-banner button,
+.rst-alert-banner a {
+  border-color: rgba(255, 255, 255, 0.35) !important;
 }

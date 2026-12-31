@@ -42,6 +42,7 @@ import {
   ImagePlus,
   ChevronUp,
   ChevronDown,
+  Copy,
 } from 'lucide-react';
 import { api, type SearchHit, type StoredMessage } from '@/api/client';
 import { m2Api, type RegexScript } from '@/api/m2Client';
@@ -1415,17 +1416,39 @@ export function ChatStage() {
           </div>
         )}
 
-        {/* Error Toast Banner */}
+        {/* Error Banner (theme-proof high contrast, scrollable, copyable) */}
         {lastError && (
-          <div className="flex items-center justify-between gap-2 border-b border-red-500/40 bg-red-500/15 px-4 py-2 text-xs text-red-200">
-            <span className="break-all">{lastError}</span>
-            <button
-              type="button"
-              onClick={clearError}
-              className="shrink-0 rounded px-2 py-0.5 hover:bg-white/10"
-            >
-              ✕
-            </button>
+          <div
+            role="alert"
+            data-kind="error"
+            className="rst-alert-banner mx-2 mt-2 flex items-start justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs shadow-lg"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span className="max-h-36 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-all leading-relaxed font-medium">
+              {lastError}
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(lastError);
+                  showToast(zh ? '已复制报错内容' : 'Copied error text', 'success');
+                }}
+                title={zh ? '复制报错内容' : 'Copy error'}
+                className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] hover:bg-white/15"
+              >
+                <Copy className="h-3 w-3" />
+                <span>{zh ? '复制' : 'Copy'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={clearError}
+                aria-label="Close"
+                className="rounded px-1.5 py-0.5 hover:bg-white/15"
+              >
+                ✕
+              </button>
+            </div>
           </div>
         )}
 

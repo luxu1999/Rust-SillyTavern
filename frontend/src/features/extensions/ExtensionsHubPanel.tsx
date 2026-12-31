@@ -1412,12 +1412,20 @@ export function ExtensionsHubPanel() {
                     </div>
                   </div>
                   {st?.status === 'error' && st.error && (
-                    <div className="break-all rounded border border-red-500/35 bg-red-500/10 px-2 py-1 font-mono text-[10px] text-[var(--rst-danger)]">
+                    <div
+                      role="alert"
+                      data-kind="error"
+                      className="rst-alert-banner max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-lg border px-2.5 py-1.5 font-mono text-[11px] leading-relaxed"
+                    >
                       {st.error}
                     </div>
                   )}
                   {upd?.status === 'error' && upd.error && (
-                    <div className="break-all rounded border border-red-500/30 bg-red-500/5 px-2 py-1 font-mono text-[10px] text-[var(--rst-danger)]">
+                    <div
+                      role="alert"
+                      data-kind="error"
+                      className="rst-alert-banner max-h-32 overflow-y-auto whitespace-pre-wrap break-all rounded-lg border px-2.5 py-1.5 font-mono text-[11px] leading-relaxed"
+                    >
                       {zh ? `更新检测失败：${upd.error}` : `Update check error: ${upd.error}`}
                     </div>
                   )}

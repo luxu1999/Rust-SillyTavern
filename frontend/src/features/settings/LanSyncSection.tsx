@@ -130,25 +130,28 @@ export function LanSyncSection() {
       </div>
 
       {status.running && status.url && (
-        <div className="space-y-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-2.5">
+        <div
+          data-kind="success"
+          className="rst-alert-banner space-y-1.5 rounded-xl border p-3 shadow-md"
+        >
           <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-xs font-semibold text-emerald-300">{status.url}</span>
+            <span className="font-mono text-xs font-semibold">{status.url}</span>
             <button
               type="button"
               onClick={() => {
                 void navigator.clipboard?.writeText(status.url ?? '');
                 showToast(zh ? '已复制同步地址' : 'Copied URL', 'success');
               }}
-              className="inline-flex items-center gap-1 rounded border border-emerald-400/40 px-2 py-0.5 text-[11px] text-emerald-200 hover:bg-emerald-500/20"
+              className="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] hover:bg-white/15"
             >
               <Copy className="h-3 w-3" /> {zh ? '复制' : 'Copy'}
             </button>
           </div>
-          <div className="text-[11px] text-emerald-200">
+          <div className="text-[11px]">
             {zh ? '6 位配对码 (PIN)：' : '6-Digit PIN: '}
             <strong className="font-mono text-sm tracking-widest">{status.pin}</strong>
           </div>
-          <p className="text-[10px] text-[var(--rst-muted)]">
+          <p className="text-[10px] opacity-90">
             {zh
               ? '同一 Wi-Fi 下，在手机端输入上方地址与配对码即可一键同步；或用手机浏览器直接打开该网址互传（严格不含 API Key）。'
               : 'On another device on the same Wi-Fi, enter the URL & PIN below or open the URL in a mobile browser.'}

@@ -362,40 +362,58 @@ export function ApiConnectionsPanel() {
         </div>
 
         {errMsg && (
-          <div className="rounded border border-red-500/40 bg-red-500/10 p-2 text-[11px] text-red-300">
-            {errMsg}
+          <div
+            role="alert"
+            data-kind="error"
+            className="rst-alert-banner rounded-xl border p-2.5 text-xs leading-relaxed shadow-md"
+          >
+            <div className="max-h-36 overflow-y-auto whitespace-pre-wrap break-all font-medium">
+              {errMsg}
+            </div>
           </div>
         )}
 
         {testResult && (
           <div
-            className={[
-              'rounded border p-2 text-[11px]',
-              testResult.ok
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
-                : 'border-red-500/40 bg-red-500/10 text-red-200',
-            ].join(' ')}
+            role={testResult.ok ? 'status' : 'alert'}
+            data-kind={testResult.ok ? 'success' : 'error'}
+            className="rst-alert-banner rounded-xl border p-2.5 text-xs leading-relaxed shadow-md"
           >
-            <div className="flex items-center gap-1.5 font-medium">
-              {testResult.ok ? (
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-              ) : (
-                <XCircle className="h-3.5 w-3.5 text-red-400" />
+            <div className="flex items-center justify-between gap-2 font-medium">
+              <div className="flex items-center gap-1.5">
+                {testResult.ok ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <XCircle className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>
+                  {testResult.ok
+                    ? zh
+                      ? `连通成功 (${testResult.latency_ms} ms)`
+                      : `Connected (${testResult.latency_ms} ms)`
+                    : zh
+                      ? `连通失败 (${testResult.latency_ms} ms)`
+                      : `Failed (${testResult.latency_ms} ms)`}
+                </span>
+              </div>
+              {testResult.error && (
+                <button
+                  type="button"
+                  onClick={() => void navigator.clipboard?.writeText(testResult.error ?? '')}
+                  className="rounded border px-1.5 py-0.5 text-[10px] hover:bg-white/15"
+                >
+                  {zh ? '复制' : 'Copy'}
+                </button>
               )}
-              <span>
-                {testResult.ok
-                  ? zh
-                    ? `连通成功 (${testResult.latency_ms} ms)`
-                    : `Connected (${testResult.latency_ms} ms)`
-                  : zh
-                    ? `连通失败 (${testResult.latency_ms} ms)`
-                    : `Failed (${testResult.latency_ms} ms)`}
-              </span>
             </div>
             {testResult.reply_preview && (
-              <p className="mt-1 opacity-85">{testResult.reply_preview}</p>
+              <p className="mt-1 opacity-90">{testResult.reply_preview}</p>
             )}
-            {testResult.error && <p className="mt-1 break-all">{testResult.error}</p>}
+            {testResult.error && (
+              <p className="mt-1 max-h-36 overflow-y-auto whitespace-pre-wrap break-all">
+                {testResult.error}
+              </p>
+            )}
           </div>
         )}
       </div>

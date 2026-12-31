@@ -8,6 +8,25 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.6.9] - 2026-12-31
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 标准安装向导)** | [`dist-win/Rust-SillyTavern-Setup.exe`](./dist-win/Rust-SillyTavern-Setup.exe) | 9.23 MB | `0.6.9` | `3727D8A0CFDDA34C19BF0E7DB6D4A989A9C97371EB31F37FDA2DB887C9A18690` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.96 MB | `0.6.9` (`versionCode=6009`) | `2518AB8E94BFB7E1B6B3996FF87A045AC3CBD6F73DCFE44394D8E028F81CD14A` |
+
+### 🐛 修复 / Fixed
+- **全客户端内嵌报错与提示横幅统一改用防主题污染高对比样式，彻底解决浅色主题下粉底粉字看不清的问题**（[theme.css](./frontend/src/styles/theme.css)、[ChatStage.tsx](./frontend/src/components/ChatStage.tsx)、[StatusBanner.tsx](./frontend/src/components/StatusBanner.tsx)、[ApiConnectionsPanel.tsx](./frontend/src/features/api/ApiConnectionsPanel.tsx)、[ExtensionsHubPanel.tsx](./frontend/src/features/extensions/ExtensionsHubPanel.tsx)、[AppUpdateSection.tsx](./frontend/src/features/settings/AppUpdateSection.tsx)、[CharacterEditorView.tsx](./frontend/src/features/characters/CharacterEditorView.tsx)、[LanSyncSection.tsx](./frontend/src/features/settings/LanSyncSection.tsx)）：
+  - 将 `#rst-toast-banner` 的防主题覆盖高对比体系抽象为通用 `.rst-alert-banner[data-kind="error|success|warning|info"]`（深红底亮白字 / 深绿底亮白字 / 深琥珀底亮白字 / 深石板底亮白字），覆盖聊天区顶部 `lastError` 横幅、通用 `StatusBanner`、API 连通测试报错框、插件运行/检测报错框、检查更新报错条、角色卡缺世界书警告条以及局域网同步提示卡。
+  - 修复在浅色暖调主题（如「月亮浅眠」）下内嵌报错框因 `bg-red-500/15 + text-red-200` 颜色重合导致“一片粉红看不到字”的视觉故障。
+
+### ✨ 改进 / Improved
+- **长报错支持内部滚动与一键复制**：聊天顶部报错横幅、`StatusBanner` 与 API 连通性测试报错框均限制最大高度并支持内部滚动（避免大段 JSON 报错遮挡聊天正文），新增一键 **「复制」** 按钮方便排查。
+
+---
+
 ## [v0.6.8] - 2026-12-29
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
