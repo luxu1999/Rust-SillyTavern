@@ -21,6 +21,7 @@ import {
 } from '@/api/client';
 import { m3Api } from '@/api/m3Client';
 import {
+  abortAllGenerateRaw,
   collectExtensionMacroValues,
   getActiveExtensionPrompts,
   stEventSource,
@@ -426,6 +427,9 @@ export const useAppStore = create<AppDataState>((set, get) => ({
         character = null;
       }
     }
+    if (get().activeChat?.id && get().activeChat?.id !== detail.id) {
+      abortAllGenerateRaw();
+    }
     set({ activeChat: detail, activeCharacter: character, lastError: null });
     void stEventSource.emit(ST_EVENT_TYPES.CHAT_CHANGED, detail.id);
   },
@@ -641,6 +645,9 @@ export const useAppStore = create<AppDataState>((set, get) => ({
       m3State.clearPendingAttachments();
     }
     notifyAndroidKeepAlive(true, 'Rust-SillyTavern 正在后台生成回复…');
+    // Abort any lingering background extension `generateRaw` requests immediately so the new
+    // main generation never queues behind a stale post-turn audit/rewrite call on the relay.
+    abortAllGenerateRaw();
     // Emit GENERATION_STARTED *before* snapshotting extension prompts (matches Official SillyTavern
     // lifecycle so plugins hooking GENERATION_STARTED update prompt slots for THIS exact turn).
     await stEventSource.emit(ST_EVENT_TYPES.GENERATION_STARTED, mode);
@@ -865,7 +872,9 @@ export const useAppStore = create<AppDataState>((set, get) => ({
             streamingTargetSwipeIndex: null,
             lastError: error,
           });
-          void stEventSource.emit(ST_EVENT_TYPES.GENERATION_ENDED, 0);
+          // Emit GENERATION_STOPPED (not GENERATION_ENDED) on error so post-generation plugins
+          // never mis-trigger audits or retries against a stale floor from an earlier turn.
+          void stEventSource.emit(ST_EVENT_TYPES.GENERATION_STOPPED, 0);
         },
       },
       activeAbortController.signal,
@@ -873,6 +882,7 @@ export const useAppStore = create<AppDataState>((set, get) => ({
   },
 
   abortActiveGeneration: async () => {
+    abortAllGenerateRaw();
     const state = get();
     if (!state.isGenerating || state.isAborting) return;
     const chat = state.activeChat;

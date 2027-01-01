@@ -21,9 +21,9 @@ use rst_llm::{
     test_connection as llm_test_connection,
 };
 use rst_prompt::{
-    AssembledPrompt, AuthorNoteConfig, ChatTurnInput, ImageAttachment, MacroContext,
-    PromptAssemblyInput, PromptMessage, PromptRole, TokenizerKind, assemble_chat_prompt,
-    count_tokens,
+    AssembledPrompt, AuthorNoteConfig, ChatTurnInput, ContextBreakdown, ImageAttachment,
+    MacroContext, PromptAssemblyInput, PromptMessage, PromptRole, PromptSectionTrace,
+    TokenizerKind, assemble_chat_prompt, count_tokens,
 };
 use rst_storage::{StoredMessage, embed_text_local, flatten_vars_to_strings};
 
@@ -658,6 +658,11 @@ fn build_impersonate_assembled_prompt(
         worldinfo_tokens: 0,
         worldinfo_budget: 0,
         worldinfo_skipped_by_budget: 0,
+        breakdown: ContextBreakdown {
+            preset: fixed_tokens,
+            chat_history: used_history_tokens,
+            ..ContextBreakdown::default()
+        },
         total_tokens: fixed_tokens + used_history_tokens,
         max_context: max_context as u32,
         max_tokens: 480,
@@ -1116,6 +1121,18 @@ fn build_prompt_bundle(
             Some(2) => PromptRole::Assistant,
             _ => PromptRole::System,
         };
+        let ext_tokens = count_tokens(&ext_p.value, params.tokenizer);
+        assembled.breakdown.extensions += ext_tokens + 4;
+        assembled.total_tokens += ext_tokens + 4;
+        let preview: String = ext_p.value.chars().take(140).collect();
+        assembled.sections.push(PromptSectionTrace {
+            identifier: format!("ext:{}", ext_p.key),
+            name: format!("Extension ({})", ext_p.key),
+            role,
+            tokens: ext_tokens,
+            char_len: ext_p.value.chars().count(),
+            preview,
+        });
         let msg = PromptMessage {
             role,
             content: ext_p.value.clone(),
@@ -1155,6 +1172,17 @@ fn build_prompt_bundle(
             .map(|d| format!("[Attachment: {}]\n{}", d.name, d.content))
             .collect::<Vec<_>>()
             .join("\n\n");
+        let doc_tokens = count_tokens(&docs, params.tokenizer);
+        assembled.breakdown.extensions += doc_tokens + 4;
+        assembled.total_tokens += doc_tokens + 4;
+        assembled.sections.push(PromptSectionTrace {
+            identifier: "text_attachments".to_string(),
+            name: "Text Attachments".to_string(),
+            role: PromptRole::System,
+            tokens: doc_tokens,
+            char_len: docs.chars().count(),
+            preview: docs.chars().take(140).collect(),
+        });
         let idx = assembled.messages.len().saturating_sub(1);
         assembled.messages.insert(
             idx,
@@ -1192,12 +1220,24 @@ fn build_prompt_bundle(
                     .map(|h| format!("- ({:.2}) {}", h.score, h.content))
                     .collect::<Vec<_>>()
                     .join("\n");
+                let rag_content = format!("[Recalled Memory (RAG)]\n{recalled}");
+                let rag_tokens = count_tokens(&rag_content, params.tokenizer);
+                assembled.breakdown.extensions += rag_tokens + 4;
+                assembled.total_tokens += rag_tokens + 4;
+                assembled.sections.push(PromptSectionTrace {
+                    identifier: "rag_memory".to_string(),
+                    name: "Vector RAG Recall".to_string(),
+                    role: PromptRole::System,
+                    tokens: rag_tokens,
+                    char_len: rag_content.chars().count(),
+                    preview: rag_content.chars().take(140).collect(),
+                });
                 let idx = assembled.messages.len().saturating_sub(rag.depth as usize);
                 assembled.messages.insert(
                     idx,
                     PromptMessage {
                         role: PromptRole::System,
-                        content: format!("[Recalled Memory (RAG)]\n{recalled}"),
+                        content: rag_content,
                         name: None,
                         images: Vec::new(),
                     },
@@ -1227,9 +1267,21 @@ fn build_prompt_bundle(
 
     // Layer 2 Quick Word-Count Override: highest-priority `@D0` segment-quota directive covering ALL presets
     if let Some(min_words) = effective_min_words {
+        let wc_content = build_word_count_d0_directive(min_words);
+        let wc_tokens = count_tokens(&wc_content, params.tokenizer);
+        assembled.breakdown.preset += wc_tokens + 4;
+        assembled.total_tokens += wc_tokens + 4;
+        assembled.sections.push(PromptSectionTrace {
+            identifier: "word_count_d0".to_string(),
+            name: "Word Count Directive (@D0)".to_string(),
+            role: PromptRole::System,
+            tokens: wc_tokens,
+            char_len: wc_content.chars().count(),
+            preview: wc_content.chars().take(140).collect(),
+        });
         let directive = PromptMessage {
             role: PromptRole::System,
-            content: build_word_count_d0_directive(min_words),
+            content: wc_content,
             name: None,
             images: Vec::new(),
         };

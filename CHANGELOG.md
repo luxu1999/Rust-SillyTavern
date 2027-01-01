@@ -8,6 +8,28 @@ Only **clean binaries** (zero personal presets, worldbooks, cards, chats, or API
 
 ---
 
+## [v0.7.0] - 2027-01-01
+
+### 📦 预编译纯净版安装包 / Prebuilt Clean Releases
+
+| 平台 / Platform | 文件路径 / File | 大小 / Size | 版本号 / Version | SHA-256 |
+| :--- | :--- | ---: | :--- | :--- |
+| **Windows (x64 标准安装向导)** | [`dist-win/Rust-SillyTavern-Setup.exe`](./dist-win/Rust-SillyTavern-Setup.exe) | 9.25 MB | `0.7.0` | `757FA9DAE190E679EEB9F4A6754D1CE175BCEF1D323EC56D3F1863052DD4091B` |
+| **Android (ARM64 纯净版)** | [`dist-android/Rust-SillyTavern-arm64.apk`](./dist-android/Rust-SillyTavern-arm64.apk) | 33.97 MB | `0.7.0` (`versionCode=7000`) | `601A36A00888EE4B44AA33BB77F1A7D408C9CFE5A168DC123E24D80C363FAFC4` |
+
+### ✨ 新增 / Added
+- **预设面板「作者注释」下方新增实时「当前对话上下文占用」与各模块百分比明细**（[assembler.rs](./crates/prompt/src/assembler.rs)、[generate.rs](./crates/server/src/routes/generate.rs)、[client.ts](./frontend/src/api/client.ts)、[AiConfigPanel.tsx](./frontend/src/features/presets/AiConfigPanel.tsx)）：
+  - 在 `AssembledPrompt` 中新增 `ContextBreakdown` 精确分模块 Token 统计（在合并连续 System 消息前即按原始来源归类，即使开启 `squash_system_messages` 依然精确），并把扩展插件注入（`st-purge` / `st-continuity-guard`）、文本附件、RAG 召回与字数控制指令一并计入 `breakdown`、`sections` 与 `total_tokens`。
+  - 在预设面板「作者注释 (Author's Note)」正下方实时渲染**彩色分段堆叠进度条**与各模块明细表（**预设提示词 / 角色卡 / 世界书 / 用户人设 / 作者注释 / 扩展插件与附件 / 对话历史**），同时显示各模块精确 Token 数、占当前已用上下文比例与占最大上下文上限比例，并附带一键「刷新」和直达「Prompt 审计」按钮。
+
+### 🐛 修复 / Fixed
+- **修复后台扩展 `generateRaw` 请求无法真正中止导致重新生成/发送后长时间排队才开始思考的问题**（[stShim.ts](./frontend/src/compat/stShim.ts)、[appStore.ts](./frontend/src/stores/appStore.ts)）：
+  - 为 `runGenerateRawViaRust` 接入 `AbortController` 与外部 `AbortSignal` 支持，并导出 `abortAllGenerateRaw()`；当用户点击「重新生成」、发送新消息、点击「停止生成」或切换聊天时，立刻在 HTTP 层真正断开在途的后台扩展 `generateRaw` 请求（后端释放 `llm_rx` 即刻终止上游连接），避免旧审校/重写请求堵住中转站并发队列。
+- **修复主模型报错 `onError` 时误发 `GENERATION_ENDED` 触发插件误动作的 Bug**（[appStore.ts](./frontend/src/stores/appStore.ts)）：
+  - `onError` 改为广播 `GENERATION_STOPPED`，防止失败回合被 `st-purge` / `st-continuity-guard` 误判为正常完成而对旧楼层发起额外调用。
+
+---
+
 ## [v0.6.9] - 2026-12-31
 
 ### 📦 预编译纯净版安装包 / Prebuilt Clean Releases

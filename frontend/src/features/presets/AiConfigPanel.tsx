@@ -19,17 +19,23 @@ import {
   Copy,
   Edit3,
   GripVertical,
+  RefreshCw,
+  PieChart,
+  FileSearch,
 } from 'lucide-react';
 import {
   api,
+  type AssembledPrompt,
   type ChatCompletionPreset,
   type PromptItem,
   type PromptRole,
   type StoredPreset,
 } from '@/api/client';
+import { collectExtensionMacroValues, getActiveExtensionPrompts } from '@/compat/stShim';
 import { StatusBanner, type InlineFeedback } from '@/components/StatusBanner';
 import { useAppStore } from '@/stores/appStore';
 import { useM2Store } from '@/stores/m2Store';
+import { useM3Store } from '@/stores/m3Store';
 import { useM4Store } from '@/stores/m4Store';
 import { useUiStore } from '@/stores/uiStore';
 
@@ -72,10 +78,20 @@ export function AiConfigPanel() {
   const locale = useUiStore((s) => s.locale);
   const presets = useAppStore((s) => s.presets);
   const activePresetId = useAppStore((s) => s.activePresetId);
+  const activeChat = useAppStore((s) => s.activeChat);
+  const activeCharacter = useAppStore((s) => s.activeCharacter);
+  const activePersonaId = useAppStore((s) => s.activePersonaId);
+  const activeWorldbookIds = useAppStore((s) => s.activeWorldbookIds);
+  const tokenizer = useAppStore((s) => s.tokenizer);
+  const activeWordCountSlot = useAppStore((s) => s.activeWordCountSlot);
+  const wordCountPresets = useAppStore((s) => s.wordCountPresets);
+  const openPromptInspector = useAppStore((s) => s.openPromptInspector);
   const authorNote = useAppStore((s) => s.authorNote);
   const setActivePresetId = useAppStore((s) => s.setActivePresetId);
   const setAuthorNote = useAppStore((s) => s.setAuthorNote);
   const refreshPresets = useAppStore((s) => s.refreshPresets);
+  const activeGroupId = useM3Store((s) => s.activeGroupId);
+  const ragConfig = useM4Store((s) => s.ragConfig);
   const showToast = useM2Store((s) => s.showToast);
   const reasoningAutoExpand = useM2Store((s) => s.reasoningAutoExpand);
   const hideReasoningBlock = useM2Store((s) => s.hideReasoningBlock);
@@ -99,6 +115,10 @@ export function AiConfigPanel() {
   const [pendingScrollPromptId, setPendingScrollPromptId] = useState<string | null>(null);
   const [holdingPromptId, setHoldingPromptId] = useState<string | null>(null);
   const [dragState, setDragState] = useState<PromptDragState | null>(null);
+  const [ctxStats, setCtxStats] = useState<AssembledPrompt | null>(null);
+  const [ctxLoading, setCtxLoading] = useState(false);
+  const [ctxError, setCtxError] = useState<string | null>(null);
+  const [ctxRefreshSeq, setCtxRefreshSeq] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const newPromptNameRef = useRef<HTMLInputElement>(null);
   const promptListRef = useRef<HTMLDivElement>(null);
@@ -110,6 +130,83 @@ export function AiConfigPanel() {
   const zh = locale === 'zh-CN';
 
   dragStateRef.current = dragState;
+
+  const activeChatId = activeChat?.id ?? null;
+  const activeChatMsgCount = activeChat?.messages.length ?? 0;
+  const activeChatTailSig = (() => {
+    if (!activeChat || activeChat.messages.length === 0) return '';
+    const last = activeChat.messages[activeChat.messages.length - 1];
+    return `${last.id}:${last.swipe_id}:${last.content.length}`;
+  })();
+  const activeWorldbookKey = activeWorldbookIds.join(',');
+
+  // Live context breakdown preview for the active chat (updates cleanly when chat, preset, WI, persona, or Author's Note changes)
+  useEffect(() => {
+    if (!activeChatId) {
+      setCtxStats(null);
+      setCtxError(null);
+      setCtxLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setCtxLoading(true);
+      setCtxError(null);
+      const m3 = useM3Store.getState();
+      const activeMinWords =
+        activeWordCountSlot !== null ? (wordCountPresets[activeWordCountSlot] ?? null) : null;
+      void api
+        .previewPrompt({
+          chat_id: activeChatId,
+          preset_id: activePresetId,
+          character_id: activeCharacter?.id ?? activeChat?.character_id ?? null,
+          group_id: activeGroupId,
+          persona_id: activePersonaId,
+          worldbook_ids: activeWorldbookIds,
+          author_note: authorNote.content.trim() ? authorNote : null,
+          extension_prompts: getActiveExtensionPrompts(),
+          extra_macros: collectExtensionMacroValues(),
+          image_attachments: m3.pendingImages,
+          text_attachments: m3.pendingDocs,
+          rag: ragConfig.enabled ? ragConfig : null,
+          tokenizer,
+          mode: 'normal',
+          min_word_count: activeMinWords,
+        })
+        .then((res) => {
+          if (!cancelled) {
+            setCtxStats(res);
+            setCtxLoading(false);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setCtxError(err instanceof Error ? err.message : String(err));
+            setCtxLoading(false);
+          }
+        });
+    }, 280);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    activeChatId,
+    activeChatMsgCount,
+    activeChatTailSig,
+    activePresetId,
+    activeCharacter?.id,
+    activePersonaId,
+    activeGroupId,
+    activeWorldbookKey,
+    authorNote.content,
+    authorNote.depth,
+    authorNote.role,
+    tokenizer,
+    activeWordCountSlot,
+    ragConfig.enabled,
+    ctxRefreshSeq,
+  ]);
 
   useEffect(() => {
     setDirty(false);
@@ -1298,6 +1395,236 @@ export function AiConfigPanel() {
           placeholder={zh ? '输入要按深度注入对话的作者注释…' : "Enter Author's Note…"}
           className="w-full rounded border border-[var(--SmartThemeBorderColor)] bg-black/30 p-2"
         />
+      </div>
+
+      {/* Live Context Usage & Per-Module Breakdown */}
+      <div className="space-y-2.5 rounded-lg border border-[var(--SmartThemeBorderColor)] bg-black/20 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-semibold text-[var(--SmartThemeBodyColor)]">
+            <PieChart className="h-3.5 w-3.5 text-[var(--rst-accent)]" />
+            <span>{zh ? '当前对话上下文占用' : 'Current Context Usage'}</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {activeChat && (
+              <button
+                type="button"
+                onClick={() => void openPromptInspector()}
+                className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-0.5 text-[11px] hover:border-[var(--rst-accent)] hover:text-[var(--rst-accent)]"
+                title={zh ? '打开 Prompt Inspector 查看完整明细' : 'Open Prompt Inspector'}
+              >
+                <FileSearch className="h-3 w-3" />
+                {zh ? '审计' : 'Inspect'}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!activeChat || ctxLoading}
+              onClick={() => setCtxRefreshSeq((n) => n + 1)}
+              className="inline-flex items-center gap-1 rounded border border-[var(--SmartThemeBorderColor)] bg-[var(--rst-card-bg)] px-2 py-0.5 text-[11px] hover:border-[var(--rst-accent)] disabled:opacity-40"
+              title={zh ? '重新统计上下文各模块占用' : 'Refresh context breakdown'}
+            >
+              <RefreshCw className={`h-3 w-3 ${ctxLoading ? 'animate-spin' : ''}`} />
+              {zh ? '刷新' : 'Refresh'}
+            </button>
+          </div>
+        </div>
+
+        {!activeChat ? (
+          <div className="rounded border border-dashed border-[var(--SmartThemeBorderColor)] px-2.5 py-2 text-[11px] text-[var(--rst-muted)]">
+            {zh
+              ? '打开任意对话后，可在此实时查看当前上下文总用量及预设、角色卡、世界书、扩展与历史对话占比。'
+              : 'Open a chat to view live context usage and per-module token breakdown.'}
+          </div>
+        ) : ctxError ? (
+          <div className="rounded border border-red-500/40 bg-red-500/10 px-2.5 py-1.5 text-[11px] text-red-400">
+            {zh ? `上下文统计失败：${ctxError}` : `Context calculation failed: ${ctxError}`}
+          </div>
+        ) : !ctxStats ? (
+          <div className="flex items-center gap-1.5 py-1 text-[11px] text-[var(--rst-muted)]">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>{zh ? '正在统计当前对话上下文…' : 'Calculating context usage…'}</span>
+          </div>
+        ) : (
+          (() => {
+            const maxCtx = Math.max(1, ctxStats.max_context || 1);
+            const totalTok = ctxStats.total_tokens || 0;
+            const totalPct = Math.min(100, (totalTok / maxCtx) * 100);
+            const remainingTok = Math.max(0, maxCtx - totalTok);
+            const bd = ctxStats.breakdown;
+            const modules = [
+              {
+                key: 'preset',
+                label: zh ? '预设提示词' : 'Preset',
+                tokens: bd?.preset ?? 0,
+                color: '#38bdf8',
+              },
+              {
+                key: 'character',
+                label: zh ? '角色卡' : 'Character',
+                tokens: bd?.character ?? 0,
+                color: '#a78bfa',
+              },
+              {
+                key: 'worldinfo',
+                label: zh
+                  ? `世界书 (${ctxStats.triggered_worldinfo.length})`
+                  : `World Info (${ctxStats.triggered_worldinfo.length})`,
+                tokens: bd?.worldinfo ?? ctxStats.worldinfo_tokens ?? 0,
+                color: '#34d399',
+              },
+              {
+                key: 'persona',
+                label: zh ? '用户人设' : 'Persona',
+                tokens: bd?.persona ?? 0,
+                color: '#f472b6',
+              },
+              {
+                key: 'author_note',
+                label: zh ? '作者注释' : "Author's Note",
+                tokens: bd?.author_note ?? 0,
+                color: '#fbbf24',
+              },
+              {
+                key: 'extensions',
+                label: zh ? '扩展插件 / 附件' : 'Extensions',
+                tokens: bd?.extensions ?? 0,
+                color: '#fb923c',
+              },
+              {
+                key: 'chat_history',
+                label: zh ? '对话历史' : 'Chat History',
+                tokens: bd?.chat_history ?? 0,
+                color: '#60a5fa',
+              },
+              ...(bd?.other
+                ? [
+                    {
+                      key: 'other',
+                      label: zh ? '其他' : 'Other',
+                      tokens: bd.other,
+                      color: '#94a3b8',
+                    },
+                  ]
+                : []),
+            ];
+            const sumBreakdown = modules.reduce((acc, m) => acc + m.tokens, 0);
+            const denomUsed = Math.max(1, sumBreakdown || totalTok);
+
+            return (
+              <div className="space-y-2">
+                {/* Summary numbers */}
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div className="font-mono text-[12px] font-semibold text-[var(--SmartThemeBodyColor)]">
+                    {totalTok.toLocaleString()}{' '}
+                    <span className="font-normal text-[var(--rst-muted)]">
+                      / {maxCtx.toLocaleString()} tokens
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 font-mono text-[11px]">
+                    <span
+                      className={
+                        totalPct >= 90
+                          ? 'font-semibold text-red-400'
+                          : totalPct >= 75
+                            ? 'font-semibold text-amber-400'
+                            : 'font-semibold text-[var(--rst-accent)]'
+                      }
+                    >
+                      {totalPct.toFixed(1)}%
+                    </span>
+                    <span className="text-[var(--rst-muted)]">
+                      {zh
+                        ? `余 ${remainingTok.toLocaleString()}`
+                        : `${remainingTok.toLocaleString()} left`}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Stacked multi-segment progress bar (proportion of max_context) */}
+                <div
+                  className="flex h-2.5 w-full overflow-hidden rounded-full bg-black/40"
+                  title={
+                    zh
+                      ? `总占用 ${totalTok.toLocaleString()} / ${maxCtx.toLocaleString()} tokens (${totalPct.toFixed(1)}%)`
+                      : `Total ${totalTok.toLocaleString()} / ${maxCtx.toLocaleString()} tokens (${totalPct.toFixed(1)}%)`
+                  }
+                >
+                  {modules
+                    .filter((m) => m.tokens > 0)
+                    .map((m) => {
+                      const widthPct = Math.max(0.6, (m.tokens / maxCtx) * 100);
+                      return (
+                        <div
+                          key={m.key}
+                          style={{
+                            width: `${Math.min(100, widthPct)}%`,
+                            backgroundColor: m.color,
+                          }}
+                          title={`${m.label}: ${m.tokens.toLocaleString()} tok (${((m.tokens / maxCtx) * 100).toFixed(1)}% 上限 / ${((m.tokens / denomUsed) * 100).toFixed(1)}% 已用)`}
+                        />
+                      );
+                    })}
+                </div>
+
+                {/* Per-module breakdown rows */}
+                <div className="grid grid-cols-1 gap-1 pt-0.5">
+                  {modules.map((m) => {
+                    const pctOfUsed = totalTok > 0 ? (m.tokens / denomUsed) * 100 : 0;
+                    const pctOfMax = (m.tokens / maxCtx) * 100;
+                    return (
+                      <div
+                        key={m.key}
+                        className="flex items-center justify-between gap-2 rounded bg-black/20 px-2 py-1 text-[11px]"
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: m.color }}
+                          />
+                          <span className="truncate text-[var(--SmartThemeBodyColor)]">
+                            {m.label}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px]">
+                          <span className="text-[var(--SmartThemeBodyColor)]">
+                            {m.tokens.toLocaleString()}
+                          </span>
+                          <span
+                            className="w-12 text-right text-[var(--rst-accent)]"
+                            title={zh ? '占当前已用上下文比例' : 'Share of used context'}
+                          >
+                            {pctOfUsed.toFixed(1)}%
+                          </span>
+                          <span
+                            className="w-14 text-right text-[var(--rst-muted)]"
+                            title={zh ? '占最大上下文上限比例' : 'Share of max context'}
+                          >
+                            ({pctOfMax.toFixed(1)}%)
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[var(--rst-muted)]">
+                  <span>
+                    {zh
+                      ? '列含义：Token 数 · 占已用比例 · (占上下文上限比例)'
+                      : 'Columns: tokens · % of used · (% of max context)'}
+                  </span>
+                  {ctxStats.trimmed_messages > 0 && (
+                    <span className="text-amber-400">
+                      {zh
+                        ? `已裁剪 ${ctxStats.trimmed_messages} 条较早历史`
+                        : `${ctxStats.trimmed_messages} older msgs trimmed`}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })()
+        )}
       </div>
 
       {/* Prompt Manager List (with full inline viewer & editor) */}

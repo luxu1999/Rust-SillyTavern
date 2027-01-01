@@ -264,6 +264,23 @@ export async function hydrateExtensionSettings() {
   }
 }
 
+const inFlightGenerateRawControllers = new Set<AbortController>();
+
+/**
+ * Immediately aborts all in-flight extension `generateRaw` HTTP requests so starting a new
+ * generation, stopping generation, or switching chats never stalls behind a lingering background call.
+ */
+export function abortAllGenerateRaw() {
+  for (const ctrl of Array.from(inFlightGenerateRawControllers)) {
+    try {
+      ctrl.abort();
+    } catch {
+      // ignore
+    }
+  }
+  inFlightGenerateRawControllers.clear();
+}
+
 async function runGenerateRawViaRust(input: unknown): Promise<string> {
   const opts =
     typeof input === 'string'
@@ -274,6 +291,7 @@ async function runGenerateRawViaRust(input: unknown): Promise<string> {
           prefill?: string;
           maxTokens?: number;
           responseLength?: number;
+          signal?: AbortSignal;
         });
   const prompt = String(opts.prompt ?? '').trim();
   if (!prompt) return '';
@@ -283,28 +301,49 @@ async function runGenerateRawViaRust(input: unknown): Promise<string> {
   const devToken = import.meta.env.VITE_DEV_TOKEN as string | undefined;
   if (devToken) headers['x-rst-token'] = devToken;
 
-  const res = await fetch('/api/llm/generate-raw', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers,
-    body: JSON.stringify({
-      llm: {
-        provider: conn.provider,
-        base_url: conn.base_url,
-        model: conn.model,
-      },
-      system_prompt: opts.systemPrompt ?? null,
-      prompt,
-      prefill: opts.prefill ?? null,
-      max_tokens: opts.maxTokens ?? opts.responseLength ?? null,
-    }),
-  });
-  if (!res.ok) {
-    const errText = await res.text().catch(() => `HTTP ${res.status}`);
-    throw new Error(errText || `HTTP ${res.status}`);
+  const controller = new AbortController();
+  inFlightGenerateRawControllers.add(controller);
+
+  const extSignal = opts.signal;
+  const onExternalAbort = () => controller.abort();
+  if (extSignal) {
+    if (extSignal.aborted) {
+      inFlightGenerateRawControllers.delete(controller);
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    extSignal.addEventListener('abort', onExternalAbort, { once: true });
   }
-  const data = (await res.json()) as { text?: string };
-  return data.text ?? '';
+
+  try {
+    const res = await fetch('/api/llm/generate-raw', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({
+        llm: {
+          provider: conn.provider,
+          base_url: conn.base_url,
+          model: conn.model,
+        },
+        system_prompt: opts.systemPrompt ?? null,
+        prompt,
+        prefill: opts.prefill ?? null,
+        max_tokens: opts.maxTokens ?? opts.responseLength ?? null,
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => `HTTP ${res.status}`);
+      throw new Error(errText || `HTTP ${res.status}`);
+    }
+    const data = (await res.json()) as { text?: string };
+    return data.text ?? '';
+  } finally {
+    inFlightGenerateRawControllers.delete(controller);
+    if (extSignal) {
+      extSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
 }
 
 interface CompatChatMessage {

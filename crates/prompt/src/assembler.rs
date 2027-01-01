@@ -80,6 +80,18 @@ pub struct PromptAssemblyInput<'a> {
     pub macro_ctx: MacroContext,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ContextBreakdown {
+    pub preset: usize,
+    pub character: usize,
+    pub worldinfo: usize,
+    pub persona: usize,
+    pub author_note: usize,
+    pub extensions: usize,
+    pub chat_history: usize,
+    pub other: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssembledPrompt {
     pub messages: Vec<PromptMessage>,
@@ -91,6 +103,8 @@ pub struct AssembledPrompt {
     pub worldinfo_budget: usize,
     #[serde(default)]
     pub worldinfo_skipped_by_budget: usize,
+    #[serde(default)]
+    pub breakdown: ContextBreakdown,
     pub total_tokens: usize,
     pub max_context: u32,
     pub max_tokens: u32,
@@ -186,7 +200,11 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
 
     // Collect in-chat depth injections from preset (`injection_position == 1`), World Info `@D`,
     // Character Depth Prompt (`extensions.depth_prompt`), and Author's Note.
+    let mut breakdown = ContextBreakdown::default();
     let mut depth_injections: Vec<DepthInjection> = wi_eval.at_depth.clone();
+    for wi_d in &wi_eval.at_depth {
+        breakdown.worldinfo += count_tokens(&wi_d.content, tokenizer) + 4;
+    }
 
     if let Some(card) = input.character
         && let Some(dp) = card
@@ -213,6 +231,7 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
         };
         let expanded = expand_macros(raw_dp, &mut macro_ctx);
         if !expanded.trim().is_empty() {
+            breakdown.character += count_tokens(&expanded, tokenizer) + 4;
             depth_injections.push(DepthInjection {
                 depth: dp_depth,
                 order: 100,
@@ -235,6 +254,7 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
         };
         let expanded = expand_macros(&p.description, &mut macro_ctx);
         if !expanded.trim().is_empty() {
+            breakdown.persona += count_tokens(&expanded, tokenizer) + 4;
             depth_injections.push(DepthInjection {
                 depth: p.depth,
                 order: 100,
@@ -264,22 +284,30 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
         if let Some(top) = persona_top_an
             && !top.trim().is_empty()
         {
+            breakdown.persona += count_tokens(&top, tokenizer);
             an_parts.push(top);
         }
         if !wi_eval.before_an.is_empty() {
-            an_parts.push(wi_eval.before_an.join("\n"));
+            let joined = wi_eval.before_an.join("\n");
+            breakdown.worldinfo += count_tokens(&joined, tokenizer);
+            an_parts.push(joined);
         }
         if let Some(an) = input.author_note
             && !an.content.trim().is_empty()
         {
-            an_parts.push(expand_macros(&an.content, &mut macro_ctx));
+            let expanded = expand_macros(&an.content, &mut macro_ctx);
+            breakdown.author_note += count_tokens(&expanded, tokenizer) + 4;
+            an_parts.push(expanded);
         }
         if !wi_eval.after_an.is_empty() {
-            an_parts.push(wi_eval.after_an.join("\n"));
+            let joined = wi_eval.after_an.join("\n");
+            breakdown.worldinfo += count_tokens(&joined, tokenizer);
+            an_parts.push(joined);
         }
         if let Some(bottom) = persona_bottom_an
             && !bottom.trim().is_empty()
         {
+            breakdown.persona += count_tokens(&bottom, tokenizer);
             an_parts.push(bottom);
         }
         if !an_parts.is_empty() {
@@ -317,6 +345,7 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
             if let Some(raw_content) = item.content.as_deref() {
                 let expanded = expand_macros(raw_content, &mut macro_ctx);
                 if !expanded.trim().is_empty() {
+                    breakdown.preset += count_tokens(&expanded, tokenizer) + 4;
                     depth_injections.push(DepthInjection {
                         depth: item.injection_depth.unwrap_or(4),
                         order: item.injection_order.unwrap_or(100),
@@ -352,6 +381,15 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
         if let Some(content) = maybe_text
             && !content.trim().is_empty()
         {
+            let seg_tok = count_tokens(&content, tokenizer) + 4;
+            match item.identifier.as_str() {
+                "worldInfoBefore" | "worldInfoAfter" => breakdown.worldinfo += seg_tok,
+                "personaDescription" => breakdown.persona += seg_tok,
+                "charDescription" | "charPersonality" | "scenario" | "dialogueExamples" => {
+                    breakdown.character += seg_tok;
+                }
+                _ => breakdown.preset += seg_tok,
+            }
             target_vec.push(TaggedMessage {
                 identifier: item.identifier.clone(),
                 name: if item.name.is_empty() {
@@ -375,6 +413,7 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
     {
         let expanded = expand_macros(&card.data.post_history_instructions, &mut macro_ctx);
         if !expanded.trim().is_empty() {
+            breakdown.character += count_tokens(&expanded, tokenizer) + 4;
             after_history.push(TaggedMessage {
                 identifier: "post_history_instructions".to_string(),
                 name: "Post-History Instructions".to_string(),
@@ -439,6 +478,7 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
         });
     }
     kept_turns_rev.reverse();
+    breakdown.chat_history = history_tokens;
     let mut history_msgs = kept_turns_rev;
 
     // Sort depth injections deterministically by `(depth DESC, order ASC)` and insert at `len - depth`.
@@ -500,6 +540,7 @@ pub fn assemble_chat_prompt(input: PromptAssemblyInput<'_>) -> AssembledPrompt {
         worldinfo_tokens: wi_eval.total_tokens,
         worldinfo_budget: wi_eval.budget_tokens,
         worldinfo_skipped_by_budget: wi_eval.skipped_by_budget,
+        breakdown,
         total_tokens,
         max_context,
         max_tokens,

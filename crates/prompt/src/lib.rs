@@ -10,8 +10,8 @@ pub mod tokenizer;
 pub mod worldinfo;
 
 pub use assembler::{
-    AssembledPrompt, AuthorNoteConfig, ChatTurnInput, ImageAttachment, PromptAssemblyInput,
-    PromptMessage, PromptRole, PromptSectionTrace, assemble_chat_prompt,
+    AssembledPrompt, AuthorNoteConfig, ChatTurnInput, ContextBreakdown, ImageAttachment,
+    PromptAssemblyInput, PromptMessage, PromptRole, PromptSectionTrace, assemble_chat_prompt,
 };
 pub use macros::{MacroContext, expand_macros};
 pub use regex_engine::{apply_prompt_regex_scripts, run_single_regex};

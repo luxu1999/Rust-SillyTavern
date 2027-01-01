@@ -296,6 +296,17 @@ export interface PromptMessage {
   name?: string;
 }
 
+export interface ContextBreakdown {
+  preset: number;
+  character: number;
+  worldinfo: number;
+  persona: number;
+  author_note: number;
+  extensions: number;
+  chat_history: number;
+  other: number;
+}
+
 export interface AssembledPrompt {
   messages: PromptMessage[];
   sections: PromptSectionTrace[];
@@ -303,6 +314,7 @@ export interface AssembledPrompt {
   worldinfo_tokens?: number;
   worldinfo_budget?: number;
   worldinfo_skipped_by_budget?: number;
+  breakdown?: ContextBreakdown;
   total_tokens: number;
   max_context: number;
   max_tokens: number;
